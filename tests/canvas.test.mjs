@@ -621,7 +621,8 @@ test("Noodle API client resolves organization and personal Noodles, Docs, HTML D
                     : new Response("Forbidden", { status: docsStatus });
             }
             if (parsed.pathname === "/orgs/example-org/workstreams/42/agent-participations" ||
-                parsed.pathname === "/orgs/example-org/workstreams/42/status-updates") {
+                parsed.pathname === "/orgs/example-org/workstreams/42/status-updates" ||
+                parsed.pathname === "/orgs/example-org/workstreams/42/starred-docs") {
                 return new Response("Error", { status: participationsStatus });
             }
             return new Response(JSON.stringify([]), { status: 200 });
@@ -631,11 +632,13 @@ test("Noodle API client resolves organization and personal Noodles, Docs, HTML D
     const fallbackOverview = await optionalParticipationsClient.fetchNoodleOverview(orgTarget);
     assert.deepEqual(fallbackOverview.agentParticipations, []);
     assert.deepEqual(fallbackOverview.statusUpdates, []);
+    assert.deepEqual(fallbackOverview.starred_document_ids, []);
     assert.deepEqual(await optionalParticipationsClient.fetchAgentParticipations(orgTarget), { agentParticipations: [] });
     participationsStatus = 502;
     const transientDegradedOverview = await optionalParticipationsClient.fetchNoodleOverview(orgTarget);
     assert.equal(transientDegradedOverview.agentParticipations, null);
     assert.equal(transientDegradedOverview.statusUpdates, null);
+    assert.equal(transientDegradedOverview.starred_document_ids, null);
     await assert.rejects(optionalParticipationsClient.fetchAgentParticipations(orgTarget), (err) => {
         assert.ok(err instanceof NoodleApiError);
         assert.equal(err.status, 502);
@@ -2953,7 +2956,32 @@ test("rehydrateSavedPanels restores exact loopback port, token, and activeSelect
     t.after(() => fallbackServer.close());
     assert.notEqual(fallbackServer.port, occupiedPort);
     assert.ok(fallbackServer.port > 0);
-    assert.equal(fallbackServer.token, idleToken);
+    assert.equal(fallbackServer.didFallbackPort, true);
+    assert.notEqual(fallbackServer.token, idleToken, "Fallback server rotates token so an occupied-port squatter cannot replay it");
+    assert.match(fallbackServer.token, /^[0-9a-f]{64}$/);
+
+    // Early onClose before session attaches drains on rehydrateSavedPanels, and callbacks during active rehydration await completion.
+    const preCloseController = createDocCanvas({
+        createCanvas: (c) => c,
+        CanvasError,
+        getSession: () => undefined,
+        apiClient: fakeApiClient,
+    });
+    await preCloseController.canvases[0].onClose({ instanceId: "panel-idle" });
+    let attachedSession = session;
+    const postCloseController = createDocCanvas({
+        createCanvas: (c) => c,
+        CanvasError,
+        getSession: () => attachedSession,
+        apiClient: fakeApiClient,
+    });
+    // Simulate early onClose before session attaches on the same controller instance:
+    attachedSession = undefined;
+    void postCloseController.canvases[0].onClose({ instanceId: "panel-idle" });
+    attachedSession = session;
+    assert.deepEqual(await postCloseController.rehydrateSavedPanels(), []);
+    const afterEarlyCloseDrain = JSON.parse(await readFile(targetFile, "utf8"));
+    assert.equal("panels" in afterEarlyCloseDrain, false);
 
     // Stale/corrupt target file never crashes rehydrateSavedPanels during startup.
     await restarted.canvas.onClose({ instanceId: "panel-idle" });
@@ -3331,9 +3359,14 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     function sendCdp(method, params = {}, sessionId = undefined) {
         const id = nextId++;
         return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                ws.removeEventListener("message", onMessage);
+                reject(new Error(`Timed out waiting for CDP ${method}`));
+            }, 15_000);
             const onMessage = (event) => {
                 const msg = JSON.parse(String(event.data));
                 if (msg.id === id) {
+                    clearTimeout(timer);
                     ws.removeEventListener("message", onMessage);
                     if (msg.error) reject(new Error(msg.error.message || "CDP error"));
                     else resolve(msg.result);
@@ -3353,8 +3386,12 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
         returnByValue: true,
         expression: `
             (async () => {
-                const waitFor = async (predicate) => {
+                const waitFor = async (predicate, label = "UI condition") => {
+                    const deadline = performance.now() + 5000;
                     while (!predicate()) {
+                        if (performance.now() > deadline) {
+                            throw new Error(\`Timed out waiting for \${label}\`);
+                        }
                         await new Promise((resolve) => requestAnimationFrame(resolve));
                     }
                 };

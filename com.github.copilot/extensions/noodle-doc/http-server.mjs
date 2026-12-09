@@ -121,7 +121,6 @@ export async function startNoodleCanvasServer({
     apiClient,
     onActiveTargetChanged,
 }) {
-    const token = new CanvasAuthToken(tokenValue);
     const sseClients = new Set();
     let currentTarget = initialTarget;
     let activeSelection = null;
@@ -180,6 +179,7 @@ export async function startNoodleCanvasServer({
     }
 
     let origin = "http://127.0.0.1";
+    let token = new CanvasAuthToken(tokenValue);
 
     const server = createServer(async (req, res) => {
         try {
@@ -359,6 +359,7 @@ export async function startNoodleCanvasServer({
                         writeJson(res, 405, { error: "Method not allowed." });
                         return;
                     }
+                    const requestTarget = currentTarget;
                     const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
                     if (contentType !== "application/json") {
                         writeJson(res, 415, { error: "Unsupported Media Type: expected application/json." });
@@ -369,7 +370,7 @@ export async function startNoodleCanvasServer({
                         return;
                     }
                     const body = await readJsonBody(req);
-                    const created = await apiClient.createDoc(currentTarget, {
+                    const created = await apiClient.createDoc(requestTarget, {
                         title: body.title ?? "Untitled",
                         type: body.type ?? "document",
                         parent_document_id: body.parent_document_id ?? body.parentDocumentId ?? null,
@@ -483,11 +484,14 @@ export async function startNoodleCanvasServer({
     const requestedPort = Number.isInteger(preferredPort) && preferredPort > 0 && preferredPort <= 65535
         ? preferredPort
         : 0;
+    let didFallbackPort = false;
     if (requestedPort > 0) {
         try {
             await listenOnLoopback(server, requestedPort);
         } catch (error) {
             if (error && (error.code === "EADDRINUSE" || error.code === "EACCES")) {
+                didFallbackPort = true;
+                token = new CanvasAuthToken();
                 await listenOnLoopback(server, 0);
             } else {
                 throw error;
@@ -505,6 +509,7 @@ export async function startNoodleCanvasServer({
     return {
         server,
         port,
+        didFallbackPort,
         origin,
         token: token.value,
         url,
@@ -522,6 +527,8 @@ export async function startNoodleCanvasServer({
                 }
             }
             sseClients.clear();
+            server.closeIdleConnections?.();
+            server.closeAllConnections?.();
             await new Promise((resolve) => server.close(() => resolve()));
         },
     };

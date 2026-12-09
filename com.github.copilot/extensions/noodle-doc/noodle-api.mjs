@@ -374,9 +374,11 @@ export function createNoodleApiClient({
                 }),
             ]);
 
-            const starredDocumentIds = Array.isArray(starredDocs)
-                ? starredDocs.filter((id) => typeof id === "string" && id)
-                : [];
+            const starredDocumentIds = starredDocs === null
+                ? null
+                : Array.isArray(starredDocs)
+                    ? starredDocs.filter((id) => typeof id === "string" && id)
+                    : [];
 
             return {
                 owner: coords.owner,

@@ -988,6 +988,7 @@ function initViewerApp() {
         const focusedToggleDoc = focusedInNav ? activeEl.getAttribute("data-toggle-doc-children") : null;
         const focusedKind = focusedInNav ? activeEl.getAttribute("data-select-kind") : null;
         const focusedId = focusedInNav ? activeEl.getAttribute("data-select-id") : null;
+        const focusedStarred = focusedInNav ? activeEl.hasAttribute("data-starred-item") : false;
 
         state.sidebarSignature = nextHtml;
         els.sidebarNav.innerHTML = nextHtml;
@@ -1010,12 +1011,20 @@ function initViewerApp() {
             }
         }
         if (focusedKind) {
-            const buttons = els.sidebarNav.querySelectorAll("[data-select-kind]");
-            for (const btn of buttons) {
-                if (btn.getAttribute("data-select-kind") === focusedKind && (btn.getAttribute("data-select-id") || "") === (focusedId || "")) {
-                    btn.focus({ preventScroll: true });
-                    break;
-                }
+            const buttons = [...els.sidebarNav.querySelectorAll("[data-select-kind]")];
+            const exactMatch = buttons.find(
+                (btn) =>
+                    btn.getAttribute("data-select-kind") === focusedKind &&
+                    (btn.getAttribute("data-select-id") || "") === (focusedId || "") &&
+                    btn.hasAttribute("data-starred-item") === focusedStarred,
+            );
+            const fallbackMatch = exactMatch || buttons.find(
+                (btn) =>
+                    btn.getAttribute("data-select-kind") === focusedKind &&
+                    (btn.getAttribute("data-select-id") || "") === (focusedId || ""),
+            );
+            if (fallbackMatch) {
+                fallbackMatch.focus({ preventScroll: true });
             }
         }
     }
@@ -1860,6 +1869,9 @@ function initViewerApp() {
                 if (overview.agentParticipations === null && Array.isArray(prevOverview.agentParticipations)) {
                     overview.agentParticipations = prevOverview.agentParticipations;
                 }
+                if (overview.starred_document_ids === null && Array.isArray(prevOverview.starred_document_ids)) {
+                    overview.starred_document_ids = prevOverview.starred_document_ids;
+                }
             }
             state.overview = overview;
             const noodleTitle = overview.noodle?.title || "Noodle / Doc";
@@ -1885,8 +1897,8 @@ function initViewerApp() {
             }
 
             buildSidebar();
-            if (state.doc?.id || (state.selected?.kind === "overview" && state.selected?.id)) {
-                syncStarPageButton(state.doc?.id || state.selected?.id || null, state.selected?.kind || "doc");
+            if (state.selected && (state.selected.kind === "doc" || state.selected.kind === "overview")) {
+                syncStarPageButton(state.selected.id || null, state.selected.kind);
             }
             if (contentGen !== state.contentGen) return;
             const committed = await loadSelectedContent({ preserveScroll, gen: contentGen });
@@ -1960,6 +1972,7 @@ function initViewerApp() {
 
     async function handleCreateDoc(parentDocumentId = null) {
         if (!state.overview || state.creatingDoc) return;
+        const originScope = getNoodleStorageScope(state.overview);
         state.creatingDoc = true;
         persistActiveDraftIfDirty();
         setSyncState("syncing", "Creating");
@@ -1973,6 +1986,9 @@ function initViewerApp() {
                     parent_document_id: parentDocumentId || null,
                 }),
             });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
             const created = response?.document || response?.doc || response || {};
             const createdId = created.id || null;
             const createdTitle = created.title || "Untitled";
@@ -1999,9 +2015,13 @@ function initViewerApp() {
             }
 
             if (createdId) {
+                persistActiveDraftIfDirty();
                 state.isEditing = false;
                 state.editSession = null;
                 state.savedLinkRange = null;
+                state.taskSaveId++;
+                state.savingTask = false;
+                state.pendingRefreshAfterSave = false;
                 state.doc = null;
                 state.selected = {
                     kind: "doc",
@@ -2017,6 +2037,9 @@ function initViewerApp() {
 
             await refreshAll({ preserveScroll: false, announceSelection: Boolean(createdId) });
         } catch (error) {
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
             setSyncState("error", "Error");
             const bannerHost = document.getElementById("doc-inline-banner") || els.contentContainer;
             if (bannerHost) {
@@ -2040,6 +2063,7 @@ function initViewerApp() {
         if (!state.overview || state.togglingStar || !els.starPageBtn) return;
         const docId = els.starPageBtn.getAttribute("data-star-doc-id");
         if (!docId) return;
+        const originScope = getNoodleStorageScope(state.overview);
         const currentlyStarred = getStarredDocumentIds(state.overview).includes(docId);
         state.togglingStar = true;
         els.starPageBtn.disabled = true;
@@ -2047,6 +2071,9 @@ function initViewerApp() {
             const response = await apiFetch(`/api/starred-docs/${encodeURIComponent(docId)}`, {
                 method: currentlyStarred ? "DELETE" : "PUT",
             });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
             const nextStarredIds = Array.isArray(response?.starred_document_ids)
                 ? response.starred_document_ids
                 : Array.isArray(response?.starredDocumentIds)
@@ -2054,17 +2081,18 @@ function initViewerApp() {
                     : currentlyStarred
                         ? getStarredDocumentIds(state.overview).filter((id) => id !== docId)
                         : [...getStarredDocumentIds(state.overview), docId];
-            if (state.overview) {
-                state.overview.starred_document_ids = nextStarredIds;
-                if ("starredDocumentIds" in state.overview) {
-                    state.overview.starredDocumentIds = nextStarredIds;
-                }
+            state.overview.starred_document_ids = nextStarredIds;
+            if ("starredDocumentIds" in state.overview) {
+                state.overview.starredDocumentIds = nextStarredIds;
             }
             if (currentlyStarred && state.selected?.source === "starred" && state.selected?.id === docId) {
                 state.selected.source = "pages";
             }
             buildSidebar();
         } catch (error) {
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
             setSyncState("error", "Error");
             const bannerEl = document.getElementById("doc-inline-banner");
             if (bannerEl) {
@@ -2076,7 +2104,11 @@ function initViewerApp() {
             }
         } finally {
             state.togglingStar = false;
-            syncStarPageButton(docId, state.selected?.kind || "doc");
+            const currentKind = state.selected?.kind || "overview";
+            const currentDocId = (currentKind === "doc" || currentKind === "overview")
+                ? (state.selected?.id || null)
+                : null;
+            syncStarPageButton(currentDocId, currentKind);
         }
     }
 
@@ -2552,11 +2584,22 @@ function initViewerApp() {
     });
 
     if (typeof EventSource === "function" && token) {
+        let hasConnectedOnce = false;
         const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
         es.onmessage = (ev) => {
             try {
                 const payload = JSON.parse(ev.data);
-                if (payload.type === "target_updated") {
+                if (payload.type === "connected") {
+                    const isReconnect = hasConnectedOnce;
+                    hasConnectedOnce = true;
+                    if (isReconnect || els.syncDot?.classList.contains("error")) {
+                        persistActiveDraftIfDirty();
+                        if (!state.savingTask && !state.isEditing) {
+                            state.loadedContentKey = null;
+                            refreshAll({ preserveScroll: true, announceSelection: Boolean(state.selected) });
+                        }
+                    }
+                } else if (payload.type === "target_updated") {
                     persistActiveDraftIfDirty();
                     state.isEditing = false;
                     state.editSession = null;
