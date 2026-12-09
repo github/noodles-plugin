@@ -78,7 +78,7 @@ async function workspace(t) {
             const fn = hooks.pop();
             await fn();
         }
-        await rm(directory, { recursive: true, force: true });
+        await rm(directory, { recursive: true, force: true, maxRetries: 3 });
     });
     return directory;
 }
@@ -2556,15 +2556,57 @@ async function openHeadlessChromiumPage(t, chromeBin, url) {
         stdio: ["ignore", "pipe", "pipe"],
         env: chromeEnv,
     });
-    const killChrome = () => {
+    let ws = null;
+    const waitForChromeExit = new Promise((resolve) => {
+        if (chromeProc.exitCode !== null) {
+            resolve();
+            return;
+        }
+        chromeProc.once("exit", () => resolve());
+        chromeProc.once("error", () => resolve());
+    });
+    let nextId = 1;
+    function sendCdp(method, params = {}, sessionId = undefined) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                ws?.removeEventListener("message", onMessage);
+                reject(new Error(`Timed out waiting for CDP ${method}`));
+            }, 15_000);
+            const onMessage = (event) => {
+                const msg = JSON.parse(String(event.data));
+                if (msg.id === id) {
+                    clearTimeout(timer);
+                    ws?.removeEventListener("message", onMessage);
+                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
+                    else resolve(msg.result);
+                }
+            };
+            ws.addEventListener("message", onMessage);
+            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        });
+    }
+
+    let closedChrome = false;
+    const closeChrome = async () => {
+        if (closedChrome) {
+            await waitForChromeExit;
+            return;
+        }
+        closedChrome = true;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            await sendCdp("Browser.close").catch(() => {});
+        }
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            ws.close();
+        }
         if (chromeProc.exitCode === null && !chromeProc.killed) {
             chromeProc.kill("SIGKILL");
         }
+        await waitForChromeExit;
     };
-    getPreRemoveHooks(t).push(async () => {
-        killChrome();
-    });
-    t.after(killChrome);
+    getPreRemoveHooks(t).push(closeChrome);
+    t.after(closeChrome);
 
     const browserWsUrl = await new Promise((resolve, reject) => {
         let stderr = "";
@@ -2589,38 +2631,11 @@ async function openHeadlessChromiumPage(t, chromeBin, url) {
         });
     });
 
-    const ws = new WebSocket(browserWsUrl);
+    ws = new WebSocket(browserWsUrl);
     await new Promise((resolve, reject) => {
         ws.addEventListener("open", resolve, { once: true });
         ws.addEventListener("error", reject, { once: true });
     });
-    t.after(() => {
-        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close();
-        }
-    });
-
-    let nextId = 1;
-    function sendCdp(method, params = {}, sessionId = undefined) {
-        const id = nextId++;
-        return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                ws.removeEventListener("message", onMessage);
-                reject(new Error(`Timed out waiting for CDP ${method}`));
-            }, 15_000);
-            const onMessage = (event) => {
-                const msg = JSON.parse(String(event.data));
-                if (msg.id === id) {
-                    clearTimeout(timer);
-                    ws.removeEventListener("message", onMessage);
-                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
-                    else resolve(msg.result);
-                }
-            };
-            ws.addEventListener("message", onMessage);
-            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-        });
-    }
 
     const { targetId } = await sendCdp("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
