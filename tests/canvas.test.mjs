@@ -59,9 +59,27 @@ const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
 const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
 const docUrl = `${noodleUrl}/documents/12345678-1234-1234-1234-123456789abc`;
 
+const beforeWorkspaceRemove = new WeakMap();
+
+function getPreRemoveHooks(t) {
+    let hooks = beforeWorkspaceRemove.get(t);
+    if (!hooks) {
+        hooks = [];
+        beforeWorkspaceRemove.set(t, hooks);
+    }
+    return hooks;
+}
+
 async function workspace(t) {
     const directory = await mkdtemp(join(tmpdir(), "noodle-canvas-test-"));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const hooks = getPreRemoveHooks(t);
+    t.after(async () => {
+        while (hooks.length > 0) {
+            const fn = hooks.pop();
+            await fn();
+        }
+        await rm(directory, { recursive: true, force: true });
+    });
     return directory;
 }
 
@@ -298,11 +316,15 @@ function harness(t, session, extraOptions = {}) {
         ...extraOptions,
     });
     if (t && typeof t.after === "function") {
-        t.after(() => {
-            for (const id of instances) {
-                config.canvases[0].onClose({ instanceId: id });
-            }
-        });
+        let cleaned = false;
+        const cleanup = async () => {
+            if (cleaned) return;
+            cleaned = true;
+            await Promise.all([...instances].map((id) => config.canvases[0].onClose({ instanceId: id })));
+            await config.flush();
+        };
+        getPreRemoveHooks(t).push(cleanup);
+        t.after(cleanup);
     }
     return {
         canvas: config.canvases[0],

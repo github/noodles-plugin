@@ -80,7 +80,7 @@ export function createTargetStore(path, sessionId) {
         return { state, target, panels };
     }
 
-    async function writeAtomically(url, panels) {
+    async function writeAtomically(url, panels, { ensureDir = true } = {}) {
         const hasPanels = panels && Object.keys(panels).length > 0;
         const payload = {
             version: 1,
@@ -90,7 +90,9 @@ export function createTargetStore(path, sessionId) {
         };
         const temporaryPath = `${path}.${randomUUID()}.tmp`;
         try {
-            await mkdir(dirname(path), { recursive: true });
+            if (ensureDir) {
+                await mkdir(dirname(path), { recursive: true });
+            }
             try {
                 await writeFile(temporaryPath, JSON.stringify(payload) + "\n", { mode: 0o600 });
                 await rename(temporaryPath, path);
@@ -189,7 +191,7 @@ export function createTargetStore(path, sessionId) {
         if (!loaded || !(instanceId in loaded.panels)) return false;
         const panels = { ...loaded.panels };
         delete panels[instanceId];
-        await writeAtomically(loaded.target.url, panels);
+        await writeAtomically(loaded.target.url, panels, { ensureDir: false });
         return true;
     }
 
@@ -199,5 +201,6 @@ export function createTargetStore(path, sessionId) {
         readPanels: () => enqueue(() => readPanels()),
         savePanel: (instanceId, panelState) => enqueue(() => savePanel(instanceId, panelState)),
         removePanel: (instanceId) => enqueue(() => removePanel(instanceId)),
+        flush: () => pending.then(() => {}, () => {}),
     };
 }

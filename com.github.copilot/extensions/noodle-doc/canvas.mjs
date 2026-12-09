@@ -40,7 +40,17 @@ export function createDocCanvas({
     const pendingOpens = new Map();
     const panelServers = new Map();
     const closedInstances = new Set();
+    const inFlightWork = new Set();
     let targetStore;
+
+    function trackWork(promise) {
+        const settled = Promise.resolve(promise).catch(() => {});
+        inFlightWork.add(settled);
+        settled.finally(() => {
+            inFlightWork.delete(settled);
+        });
+        return settled;
+    }
 
     function store(sessionId) {
         const session = getSession();
@@ -70,12 +80,12 @@ export function createDocCanvas({
         const { port, token } = extractServerEndpoint(serverEntry);
         const url = serverEntry?.getTargetUrl?.() ?? fallbackUrl;
         if (!port || !token || typeof url !== "string") return Promise.resolve();
-        return ts.savePanel(instanceId, {
+        return trackWork(ts.savePanel(instanceId, {
             url,
             port,
             token,
             activeSelection: activeSelection ?? null,
-        }).catch(() => {});
+        }));
     }
 
     async function resolveInitialPanelTitle(effectiveTarget) {
@@ -193,8 +203,18 @@ export function createDocCanvas({
         return rehydrated;
     }
 
+    async function flush() {
+        while (inFlightWork.size > 0) {
+            await Promise.all([...inFlightWork]);
+        }
+        if (targetStore?.flush) {
+            await targetStore.flush();
+        }
+    }
+
     return {
         rehydrateSavedPanels,
+        flush,
         hooks: {
             onUserPromptSubmitted: () => {
                 const additionalContext = describeOpenTargets(openTargets);
@@ -324,7 +344,7 @@ export function createDocCanvas({
                 } catch {
                     // Ignore store errors when closing before session initialization.
                 }
-                return Promise.all([closePanelServer(ctx.instanceId), removePromise]).then(() => {});
+                return trackWork(Promise.all([closePanelServer(ctx.instanceId), removePromise]).then(() => {}));
             },
         })],
     };
