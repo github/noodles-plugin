@@ -1,6 +1,6 @@
 ---
 name: noodles
-description: Work with GitHub Noodles, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle.
+description: Work with GitHub Noodles, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle, and for inline comment threads on a Doc.
 ---
 
 # Noodles
@@ -26,7 +26,8 @@ the other Pages and their types:
 
 Read a listed Context item with `noodle_get_context_item` before using,
 updating, or deleting it. Use the returned name when describing it. Follow
-relevant `link` items with the native tool for the destination.
+relevant `link` items with the native tool for the destination. For
+feedback left on a Markdown Doc, read its [inline comments](reference/comments.md#read-threads).
 
 ## Handoffs and setup
 
@@ -59,8 +60,10 @@ uncertain, check the current state before another attempt.
   don't move it or use its ID as `parent_document_id` or `before_document_id`.
 - See [HTML Docs](reference/html-docs.md) for creation and replacement,
   [Doodles](reference/doodles.md) for drawings and diagrams,
-  [Sections](reference/sections.md) for bookmark colors, and
-  [starred pages](reference/starred-pages.md) for personal stars and ordering.
+  [Sections](reference/sections.md) for bookmark colors,
+  [starred pages](reference/starred-pages.md) for personal stars and ordering,
+  and [inline comments](reference/comments.md) for reading, replying to,
+  editing, and resolving comment threads on a Markdown Doc.
 - Before deleting a Section, confirm whether to move its descendants up or
   delete them. Read decision history before removing a transition.
 
