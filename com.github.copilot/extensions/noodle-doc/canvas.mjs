@@ -2,7 +2,7 @@ import { isAbsolute, join } from "node:path";
 import { describeOpenTargets } from "./doc-context.mjs";
 import { createGitHubAuthResolver } from "./github-auth.mjs";
 import { startNoodleCanvasServer } from "./http-server.mjs";
-import { createNoodleApiClient } from "./noodle-api.mjs";
+import { createNoodleApiClient, extractTargetCoordinates } from "./noodle-api.mjs";
 import { createTargetStore } from "./target-store.mjs";
 
 const noodleWriteToolPattern = /^(?:[a-z0-9_-]+-)?noodle_(?:create|edit|update|replace|delete|add|star|unstar|reorder)_(?!agent_participation\b)[a-z0-9_]+$/;
@@ -55,12 +55,23 @@ export function createDocCanvas({
         return tracked;
     }
 
+    function canonicalNoodleKey(target) {
+        if (!target) return "";
+        try {
+            const coords = extractTargetCoordinates(target);
+            return `${coords.owner.toLowerCase()}/${coords.number}`;
+        } catch {
+            return target.noodleUrl ?? "";
+        }
+    }
+
     function broadcastPeerPanelsForNoodle(originInstanceId, mutatedTarget) {
-        const mutatedNoodleUrl = mutatedTarget?.noodleUrl;
+        const mutatedKey = canonicalNoodleKey(mutatedTarget);
         for (const [peerId, peerServer] of panelServers.entries()) {
             if (peerId === originInstanceId) continue;
-            const peerNoodleUrl = openTargets.get(peerId)?.noodleUrl ?? peerServer.getEffectiveTarget?.()?.noodleUrl;
-            if (!mutatedNoodleUrl || !peerNoodleUrl || peerNoodleUrl === mutatedNoodleUrl) {
+            const peerTarget = openTargets.get(peerId) ?? peerServer.getEffectiveTarget?.();
+            const peerKey = canonicalNoodleKey(peerTarget);
+            if (!mutatedKey || !peerKey || peerKey === mutatedKey) {
                 peerServer.broadcastEvent({ type: "refresh" });
             }
         }

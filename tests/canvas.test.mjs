@@ -2622,9 +2622,28 @@ async function openHeadlessChromiumPage(t, chromeBin, url) {
         });
     }
 
-    const { targetId } = await sendCdp("Target.createTarget", { url });
+    const { targetId } = await sendCdp("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
+    await sendCdp("Page.enable", {}, sessionId);
     await sendCdp("Runtime.enable", {}, sessionId);
+
+    const loadEventFired = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            ws.removeEventListener("message", onLoadEvent);
+            reject(new Error("Timed out waiting for Page.loadEventFired"));
+        }, 15_000);
+        const onLoadEvent = (event) => {
+            const msg = JSON.parse(String(event.data));
+            if (msg.sessionId === sessionId && msg.method === "Page.loadEventFired") {
+                clearTimeout(timer);
+                ws.removeEventListener("message", onLoadEvent);
+                resolve();
+            }
+        };
+        ws.addEventListener("message", onLoadEvent);
+    });
+    await sendCdp("Page.navigate", { url }, sessionId);
+    await loadEventFired;
     return { sendCdp, sessionId };
 }
 
