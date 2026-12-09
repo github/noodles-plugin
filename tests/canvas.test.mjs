@@ -3809,21 +3809,36 @@ test("Doodle viewport math, zoom clamping/stepping, fit-to-view centering, and c
     assert.ok(largeFit.zoom < 1 && largeFit.zoom >= DOODLE_MIN_ZOOM);
     assert.equal(largeFit.zoom, Math.min((800 - 100) / 2000, (600 - 100) / 1200));
 
-    // Point-only drawing shapes do not synthesize a (0, 0) box origin.
+    // Point-only and empty drawing shapes do not synthesize a (0, 0) box origin.
     const pointOnlyBounds = computeDoodleBounds({
-        shapes: [{ id: "stroke-1", kind: "drawing", points: [{ x: 1000, y: 800 }, { x: 1120, y: 860 }] }],
+        shapes: [
+            { id: "empty-stroke", kind: "drawing", points: [] },
+            { id: "stroke-1", kind: "drawing", points: [{ x: 1000, y: 800 }, { x: 1120, y: 860 }] },
+        ],
         connectors: [],
     });
     assert.equal(pointOnlyBounds.minX, 1000);
     assert.equal(pointOnlyBounds.minY, 800);
 
-    // Connector outline clipping lands on shape perimeter rather than center, and custom fills get contrasting label colors.
+    // Connector outline clipping lands on shape perimeter rather than center, and custom fills use WCAG relative contrast.
     const targetRect = { kind: "rectangle", box: { x: 200, y: 100, width: 100, height: 60 } };
     assert.deepEqual(intersectDoodleShapeOutline(targetRect, { x: 50, y: 130 }), { x: 200, y: 130 });
-    assert.equal(pickShapeLabelFill("#dbeafe", false), "#1f2328");
-    assert.equal(pickShapeLabelFill("#dcfce7", false), "#1f2328");
-    assert.equal(pickShapeLabelFill("#1e293b", false), "#f0f6fc");
-    assert.equal(pickShapeLabelFill("#dbeafe", true), "var(--fg-default)");
+    assert.equal(pickShapeLabelFill("#dbeafe", "rectangle"), "#1f2328");
+    assert.equal(pickShapeLabelFill("#dcfce7", "section"), "#1f2328");
+    assert.equal(pickShapeLabelFill("#00c000", "rounded"), "#1f2328");
+    assert.equal(pickShapeLabelFill("#1e293b", "rectangle"), "#f0f6fc");
+    assert.equal(pickShapeLabelFill("#dbeafe", "actor"), "var(--fg-default)");
+
+    // Empty drawing produces no fallback <rect>, 1-point drawing renders a dot <circle>.
+    const singleAndEmptyDrawingHtml = renderDoodleHtml({
+        shapes: [
+            { id: "d-empty", kind: "drawing", points: [] },
+            { id: "d-dot", kind: "drawing", points: [{ x: 42, y: 84 }] },
+        ],
+        connectors: [],
+    });
+    assert.doesNotMatch(singleAndEmptyDrawingHtml, /data-shape-id="d-empty"/);
+    assert.match(singleAndEmptyDrawingHtml, /<circle class="doodle-shape" data-shape-id="d-dot" cx="42" cy="84"/);
 
     assert.match(renderDoodleHtml({ shapes: [], connectors: [] }), /class="doodle-viewport is-empty"[\s\S]*This Doodle is empty\./);
 
@@ -4047,7 +4062,24 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
     assert.equal(clearRes.status, 200);
     assert.equal(app.source("panel-sel").selectedPassage, undefined);
     assert.equal(app.source("panel-sel").activeSelection.selectedPassage, undefined);
-    assert.equal(JSON.parse(app.prompt().additionalContext).noodleCanvasTargets[0].selectedPassage, undefined);
+    // Stale noodleUrl on POST /api/select is rejected with 409 Conflict without overwriting currentTarget
+    const staleTargetRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Stale Doc",
+            noodleUrl: "https://github.com/planning-tracking/noodles/other-org/99",
+            selectedPassage: passagePayload,
+        }),
+    });
+    assert.equal(staleTargetRes.status, 409);
+    assert.equal(app.source("panel-sel").selectedPassage, undefined);
 });
 
 test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + Preview/Code toggle, Doodle pan/zoom/fit controls, and text-selection-to-chat handoff", async (t) => {
@@ -4278,11 +4310,15 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     initialFrameRev: iframe.getAttribute("data-frame-rev"),
                 };
 
-                // Toggle to Code view, verify raw HTML source, then toggle back to Preview and verify remounted frame executes again.
-                document.querySelector('[data-html-view-mode="code"]').click();
+                // Toggle to Code view with keyboard focus, verify focus stays on Code button and raw HTML source renders, then toggle back to Preview.
+                const initialCodeBtn = document.querySelector('[data-html-view-mode="code"]');
+                initialCodeBtn.focus();
+                initialCodeBtn.click();
                 await waitFor(() => Boolean(document.querySelector(".html-code-view")), "HTML code view");
                 const codeViewText = document.querySelector(".html-code-content")?.textContent || "";
-                const codeBtnPressed = document.querySelector('[data-html-view-mode="code"]')?.getAttribute("aria-pressed");
+                const codeBtnAfterToggle = document.querySelector('[data-html-view-mode="code"]');
+                const codeBtnPressed = codeBtnAfterToggle?.getAttribute("aria-pressed");
+                const codeFocusPreserved = document.activeElement === codeBtnAfterToggle;
 
                 const secondProbePromise = waitNextHtmlProbe();
                 document.querySelector('[data-html-view-mode="preview"]').click();
@@ -4379,6 +4415,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     htmlChecks,
                     codeViewHasDoctype: codeViewText.includes("<!DOCTYPE html>"),
                     codeBtnPressed,
+                    codeFocusPreserved,
                     secondProbeOk: secondProbe.kpiText === "Interactive Metrics Ready",
                     remountedRev,
                     doodleNoDuplicateTitle,
@@ -4428,6 +4465,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     assert.equal(v.htmlChecks.fillsBelowHeader, true);
     assert.equal(v.codeViewHasDoctype, true);
     assert.equal(v.codeBtnPressed, "true");
+    assert.equal(v.codeFocusPreserved, true);
     assert.equal(v.secondProbeOk, true);
     assert.ok(Number(v.remountedRev) > Number(v.htmlChecks.initialFrameRev));
 

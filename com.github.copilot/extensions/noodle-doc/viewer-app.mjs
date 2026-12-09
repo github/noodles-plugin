@@ -732,9 +732,9 @@ export function computeDoodleBounds(board) {
                     maxY = Math.max(maxY, py);
                 }
             }
-            if (s.kind === "drawing" || (s.box === undefined && s.x === undefined && s.y === undefined)) {
-                continue;
-            }
+        }
+        if (s.kind === "drawing" || (hasPoints && s.box === undefined && s.x === undefined && s.y === undefined)) {
+            continue;
         }
         const sx = Number(s.box?.x ?? s.x ?? 0);
         const sy = Number(s.box?.y ?? s.y ?? 0);
@@ -801,8 +801,27 @@ function safeSvgPaint(rawColor, fallback) {
     return fallback;
 }
 
-export function pickShapeLabelFill(customFill, isSection) {
-    if (isSection || typeof customFill !== "string" || !customFill.startsWith("#")) {
+function srgbChannelToLinear(channel255) {
+    const s = Math.max(0, Math.min(255, channel255)) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminanceRgb(r, g, b) {
+    return 0.2126 * srgbChannelToLinear(r) + 0.7152 * srgbChannelToLinear(g) + 0.0722 * srgbChannelToLinear(b);
+}
+
+const darkTextLuminance = relativeLuminanceRgb(0x1f, 0x23, 0x28);
+const lightTextLuminance = relativeLuminanceRgb(0xf0, 0xf6, 0xfc);
+
+function wcagContrastRatio(l1, l2) {
+    const lighter = Math.max(l1, l2);
+    const darker = Math.min(l1, l2);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function pickShapeLabelFill(customFill, shapeKind) {
+    // Actor labels render beneath the figure on the canvas background rather than inside the shape fill.
+    if (shapeKind === "actor" || typeof customFill !== "string" || !customFill.startsWith("#")) {
         return "var(--fg-default)";
     }
     const hex = customFill.slice(1);
@@ -826,8 +845,10 @@ export function pickShapeLabelFill(customFill, isSection) {
     if (a < 102) {
         return "var(--fg-default)";
     }
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    return luminance >= 0.55 ? "#1f2328" : "#f0f6fc";
+    const bgLum = relativeLuminanceRgb(r, g, b);
+    const darkContrast = wcagContrastRatio(bgLum, darkTextLuminance);
+    const lightContrast = wcagContrastRatio(bgLum, lightTextLuminance);
+    return darkContrast >= lightContrast ? "#1f2328" : "#f0f6fc";
 }
 
 export function intersectDoodleShapeOutline(shape, towardPoint) {
@@ -904,21 +925,24 @@ export function renderDoodleHtml(board) {
                 : "var(--bg-default)";
         const customHexFill = safeSvgPaint(s.fill ?? s.color, "");
         const fill = customHexFill || defaultFill;
-        const labelFill = pickShapeLabelFill(customHexFill, isSection);
+        const labelFill = pickShapeLabelFill(customHexFill, kind);
         const stroke = safeSvgPaint(s.stroke ?? s.borderColor, "var(--border-default)");
         const dash = isSection || s.line?.dashed ? ' stroke-dasharray="5,4"' : "";
         const label = s.label !== undefined ? String(s.label) : (isSection ? "Section" : "");
 
-        if (kind === "drawing" && Array.isArray(s.points) && s.points.length > 1) {
-            const dPts = s.points
-                .map((pt) => {
-                    const px = Number(Array.isArray(pt) ? pt[0] : pt?.x);
-                    const py = Number(Array.isArray(pt) ? pt[1] : pt?.y);
-                    return Number.isFinite(px) && Number.isFinite(py) ? `${px},${py}` : "";
-                })
-                .filter(Boolean)
-                .join(" ");
-            if (dPts) {
+        if (kind === "drawing") {
+            const validPts = Array.isArray(s.points)
+                ? s.points
+                    .map((pt) => ({
+                        x: Number(Array.isArray(pt) ? pt[0] : pt?.x),
+                        y: Number(Array.isArray(pt) ? pt[1] : pt?.y),
+                    }))
+                    .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y))
+                : [];
+            if (validPts.length === 1) {
+                svgParts.push(`<circle class="doodle-shape" data-shape-id="${esc(s.id || "")}" cx="${validPts[0].x}" cy="${validPts[0].y}" r="2" fill="${stroke}"/>`);
+            } else if (validPts.length > 1) {
+                const dPts = validPts.map((pt) => `${pt.x},${pt.y}`).join(" ");
                 svgParts.push(`<polyline class="doodle-shape" data-shape-id="${esc(s.id || "")}" points="${dPts}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dash}/>`);
             }
             return;
@@ -1737,49 +1761,88 @@ function initViewerApp() {
         }
     }
 
-    let queuedSelectionPayload = null;
+    let targetEpoch = 0;
+    let queuedSelectionEntry = null;
     let selectionSyncLoop = null;
     let selectionSyncWaiters = [];
 
+    function resetSelectionSyncForTargetChange() {
+        targetEpoch++;
+        queuedSelectionEntry = null;
+        const abandoned = selectionSyncWaiters;
+        selectionSyncWaiters = [];
+        for (const w of abandoned) {
+            w.resolve();
+        }
+    }
+
+    function startSelectionSyncWorker() {
+        if (selectionSyncLoop || queuedSelectionEntry === null) return;
+        selectionSyncLoop = (async () => {
+            while (queuedSelectionEntry !== null) {
+                const entry = queuedSelectionEntry;
+                const waiters = selectionSyncWaiters;
+                queuedSelectionEntry = null;
+                selectionSyncWaiters = [];
+                if (entry.epoch !== targetEpoch) {
+                    for (const w of waiters) w.resolve();
+                    continue;
+                }
+                try {
+                    await apiFetch("/api/select", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(entry.payload),
+                    });
+                    if (
+                        entry.epoch === targetEpoch &&
+                        queuedSelectionEntry === null &&
+                        entry.contentGen === state.contentGen
+                    ) {
+                        state.pendingSelectionSync = false;
+                    }
+                    if (queuedSelectionEntry === null) {
+                        selectionSyncLoop = null;
+                    }
+                    for (const w of waiters) w.resolve();
+                } catch (error) {
+                    if (entry.epoch === targetEpoch) {
+                        state.pendingSelectionSync = true;
+                    }
+                    if (queuedSelectionEntry === null) {
+                        selectionSyncLoop = null;
+                    }
+                    for (const w of waiters) w.reject(error);
+                }
+                if (!selectionSyncLoop && queuedSelectionEntry !== null) {
+                    startSelectionSyncWorker();
+                    return;
+                }
+            }
+            selectionSyncLoop = null;
+        })();
+    }
+
     function notifySelection(selection) {
         if (!selection) return Promise.resolve();
-        queuedSelectionPayload = {
-            kind: selection.kind,
-            ...(selection.id ? { id: selection.id } : {}),
-            ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
-            ...(selection.title ? { title: selection.title } : {}),
-            ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
+        const noodleUrlValue = state.overview?.noodleUrl || "";
+        queuedSelectionEntry = {
+            epoch: targetEpoch,
+            contentGen: state.contentGen,
+            payload: {
+                kind: selection.kind,
+                ...(selection.id ? { id: selection.id } : {}),
+                ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
+                ...(selection.title ? { title: selection.title } : {}),
+                ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
+                ...(noodleUrlValue ? { noodleUrl: noodleUrlValue } : {}),
+            },
         };
         state.pendingSelectionSync = true;
 
         return new Promise((resolve, reject) => {
             selectionSyncWaiters.push({ resolve, reject });
-            if (!selectionSyncLoop) {
-                selectionSyncLoop = (async () => {
-                    while (queuedSelectionPayload !== null) {
-                        const nextPayload = queuedSelectionPayload;
-                        const waiters = selectionSyncWaiters;
-                        queuedSelectionPayload = null;
-                        selectionSyncWaiters = [];
-                        try {
-                            await apiFetch("/api/select", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify(nextPayload),
-                            });
-                            if (queuedSelectionPayload === null) {
-                                state.pendingSelectionSync = false;
-                            }
-                            for (const w of waiters) w.resolve();
-                        } catch (error) {
-                            state.pendingSelectionSync = true;
-                            for (const w of waiters) w.reject(error);
-                        }
-                    }
-                })().finally(() => {
-                    selectionSyncLoop = null;
-                });
-            }
+            startSelectionSyncWorker();
         });
     }
 
@@ -2915,6 +2978,7 @@ function initViewerApp() {
             const shouldRehydrateTarget = forceRehydrateSelection || targetUrlChanged;
             if (targetUrlChanged) {
                 persistActiveDraftIfDirty();
+                resetSelectionSyncForTargetChange();
                 state.isEditing = false;
                 state.editSession = null;
                 state.savedLinkRange = null;
@@ -3344,10 +3408,15 @@ function initViewerApp() {
         });
     }
 
+    let mutatingPassageAttachment = false;
+
     async function handleAttachSelectionToChat() {
+        if (mutatingPassageAttachment) return;
         const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
         if (!passage || passage.exceedsLimit || !state.selected) return;
-        state.selected = {
+        const originGen = state.contentGen;
+        const originEpoch = targetEpoch;
+        const nextSelected = {
             ...state.selected,
             selectedPassage: {
                 quote: passage.quote,
@@ -3355,30 +3424,72 @@ function initViewerApp() {
                 suffix: passage.suffix,
             },
         };
-        syncHeaderSelectionChip();
-        hideSelectionPill();
-        if (typeof window.getSelection === "function") {
-            window.getSelection()?.removeAllRanges();
-        }
+        mutatingPassageAttachment = true;
+        if (els.selectionAddToChatBtn) els.selectionAddToChatBtn.disabled = true;
+        setSyncState("syncing", "Saving");
         try {
-            await notifySelection(state.selected);
+            await notifySelection(nextSelected);
+            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
+            state.selected = nextSelected;
+            syncHeaderSelectionChip();
+            hideSelectionPill();
+            if (typeof window.getSelection === "function") {
+                window.getSelection()?.removeAllRanges();
+            }
             setSyncState("", "Live");
         } catch {
+            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
+            if (els.selectionAddToChatBtn) els.selectionAddToChatBtn.disabled = false;
             setSyncState("error", "Error");
+        } finally {
+            mutatingPassageAttachment = false;
         }
     }
 
     async function handleClearAttachedSelection() {
-        if (!state.selected?.selectedPassage) return;
+        if (mutatingPassageAttachment || !state.selected?.selectedPassage) return;
+        const originGen = state.contentGen;
+        const originEpoch = targetEpoch;
         const { selectedPassage: _removed, ...restSelected } = state.selected;
-        state.selected = restSelected;
-        syncHeaderSelectionChip();
+        mutatingPassageAttachment = true;
+        if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = true;
+        setSyncState("syncing", "Saving");
         try {
-            await notifySelection(state.selected);
+            await notifySelection(restSelected);
+            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
+            state.selected = restSelected;
+            syncHeaderSelectionChip();
             setSyncState("", "Live");
         } catch {
+            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
             setSyncState("error", "Error");
+        } finally {
+            mutatingPassageAttachment = false;
+            if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = false;
         }
+    }
+
+    async function writeTextToClipboard(text) {
+        if (navigator?.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+        if (typeof document.execCommand === "function" && document.body) {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            ta.style.pointerEvents = "none";
+            document.body.appendChild(ta);
+            try {
+                ta.select();
+                return Boolean(document.execCommand("copy"));
+            } finally {
+                ta.remove();
+            }
+        }
+        return false;
     }
 
     async function handleCopyQuoteFromSelection() {
@@ -3387,9 +3498,8 @@ function initViewerApp() {
         const formatted = formatMarkdownBlockquote(passage.fullQuote ?? passage.quote);
         if (!formatted) return;
         try {
-            if (navigator?.clipboard?.writeText) {
-                await navigator.clipboard.writeText(formatted);
-            }
+            const copied = await writeTextToClipboard(formatted);
+            if (!copied) return;
             if (els.selectionCopyQuoteBtn) {
                 els.selectionCopyQuoteBtn.classList.add("is-copied");
                 els.selectionCopyQuoteBtn.innerHTML = svgIcons.check;
@@ -3471,6 +3581,7 @@ function initViewerApp() {
         const htmlModeBtn = event.target.closest("[data-html-view-mode]");
         if (htmlModeBtn && state.htmlDoc) {
             event.preventDefault();
+            const restoreFocus = document.activeElement === htmlModeBtn;
             const nextMode = htmlModeBtn.getAttribute("data-html-view-mode") === "code" ? "code" : "preview";
             if (state.htmlViewMode !== nextMode) {
                 state.htmlViewMode = nextMode;
@@ -3490,6 +3601,9 @@ function initViewerApp() {
                     viewMode: state.htmlViewMode,
                     frameRev: state.htmlFrameNonce,
                 });
+                if (restoreFocus) {
+                    els.pageEditActions?.querySelector(`[data-html-view-mode="${nextMode}"]`)?.focus({ preventScroll: true });
+                }
             }
             return;
         }
@@ -3846,6 +3960,7 @@ function initViewerApp() {
                     }
                 } else if (payload.type === "target_updated") {
                     persistActiveDraftIfDirty();
+                    resetSelectionSyncForTargetChange();
                     hideSelectionPill();
                     setMainPaneFullBleed(false);
                     state.isEditing = false;

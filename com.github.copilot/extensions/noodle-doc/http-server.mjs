@@ -474,6 +474,15 @@ export async function startNoodleCanvasServer({
                         return;
                     }
                     const body = await readJsonBody(req);
+                    if (
+                        typeof body.noodleUrl === "string" &&
+                        body.noodleUrl &&
+                        currentTarget?.noodleUrl &&
+                        body.noodleUrl !== currentTarget.noodleUrl
+                    ) {
+                        writeJson(res, 409, { error: "Target Noodle changed before selection was applied." });
+                        return;
+                    }
                     activeSelection = validateSelectionInput(body);
                     hasExplicitSelection = true;
                     const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
