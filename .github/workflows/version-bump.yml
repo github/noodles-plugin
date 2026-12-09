@@ -1,0 +1,73 @@
+name: Version bump
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish without a leading v (for example: 0.5.2)."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      BRANCH: automation/version-bump-${{ inputs.version }}
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Prepare and push the version bump
+        run: |
+          current=$(node scripts/plugin-version.mjs --print)
+          if [[ "$VERSION" == "$current" ]]; then
+            echo "Version $VERSION already matches the repository." >&2
+            exit 1
+          fi
+          node scripts/plugin-version.mjs --set-version "$VERSION"
+          ref="refs/heads/$BRANCH"
+          expected=$(git ls-remote --heads origin "$ref" | cut -f1)
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add plugin.json .claude-plugin/{plugin,marketplace}.json .github/plugin/marketplace.json \
+            com.github.copilot/extensions/noodle-doc/manifest.json
+          git commit -m "Bump plugin version to $VERSION"
+          git push --force-with-lease="$ref:$expected" origin "HEAD:$ref"
+
+      - name: Run CI for the automation commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run ci.yml --ref "$BRANCH"
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pr=$(gh pr list --state open --base "$BASE_BRANCH" --head "$BRANCH" --json number --jq '.[0].number // empty')
+          title="Bump plugin version to $VERSION"
+          body=$(printf '## Summary\n\n%s.\n\n## Testing\n\n`node scripts/plugin-version.mjs --set-version %s` passed.' "$title" "$VERSION")
+          if [[ -n "$pr" ]]; then
+            gh pr edit "$pr" --title "$title" --body "$body"
+          else
+            gh pr create --draft --base "$BASE_BRANCH" --head "$BRANCH" --title "$title" --body "$body"
+          fi

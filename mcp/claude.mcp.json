@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "noodles-remote": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/x/noodles",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_PAT}"
+      }
+    }
+  }
+}

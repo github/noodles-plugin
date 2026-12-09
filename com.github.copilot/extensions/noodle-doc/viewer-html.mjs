@@ -1,0 +1,85 @@
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+export function renderViewerHtml({
+    initialTitle = "Noodle / Doc",
+} = {}) {
+    const escapedTitle = escapeHtml(initialTitle);
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapedTitle}</title>
+<link rel="stylesheet" href="/assets/viewer.css">
+</head>
+<body>
+<div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar">
+        <div class="workstream-sidebar-header noodle-nav-header">
+            <div class="workstream-brand">
+                <span class="workstream-brand-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M1 5.50025C3.5 11.5 4 2.00047 8.955 4.09083C9.6537 4.38559 10.196 4.95332 10.5991 5.70469C6.09414 9.46092 2.95039 17.9935 6.345 19.6833C10.3436 21.6737 13.0546 10.2819 10.5991 5.70469C12.2717 4.31003 14.132 3.57384 15.915 4.09083C22.5 6.00023 11.83 16.8664 15.915 19.6833C20 22.5002 23 13.0002 23 13.0002" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+                </span>
+                <span class="workstream-brand-label">Noodles</span>
+            </div>
+            <button type="button" class="icon-btn" id="sidebar-collapse-btn" title="Collapse navigation" aria-label="Collapse navigation" aria-controls="sidebar" aria-expanded="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M13.417 1.25H2.583C1.986 1.25 1.25 1.986 1.25 2.583v10.834C1.25 14.014 1.986 14.75 2.583 14.75h10.834c.736 0 1.333-.597 1.333-1.333V2.583C14.75 1.986 14.014 1.25 13.417 1.25" stroke="currentColor" stroke-width="1.333" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M6.6 1.8v12.4" stroke="currentColor" stroke-width="1.333" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+            </button>
+        </div>
+        <nav class="sidebar-nav workstream-navigation" id="sidebar-nav" aria-label="Noodle navigation">
+            <div class="workstream-top-nav">
+                <button type="button" class="nav-item active" id="noodle-home-btn" data-select-kind="overview" data-select-id="" data-select-title="${escapedTitle}" title="${escapedTitle}">
+                    <span class="nav-item-label">
+                        <span class="nav-row-icon noodle-book-icon" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"></path></svg>
+                        </span>
+                        <span class="nav-item-title" id="header-title">${escapedTitle}</span>
+                    </span>
+                    <span class="nav-item-trailing" id="home-presence-slot"></span>
+                </button>
+            </div>
+        </nav>
+        <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="160" aria-valuemax="440" aria-valuenow="240" tabindex="0"></div>
+    </aside>
+    <main class="main-pane" id="main-pane">
+        <header class="noodles-page-header-frame" id="page-header-frame">
+            <div class="page-header-left">
+                <button type="button" class="icon-btn" id="sidebar-expand-btn" title="Expand navigation" aria-label="Expand navigation" aria-controls="sidebar" aria-expanded="false" hidden>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M13.417 1.25H2.583C1.986 1.25 1.25 1.986 1.25 2.583v10.834C1.25 14.014 1.986 14.75 2.583 14.75h10.834c.736 0 1.333-.597 1.333-1.333V2.583C14.75 1.986 14.014 1.25 13.417 1.25" stroke="currentColor" stroke-width="1.333" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M4.8 5v6" stroke="currentColor" stroke-width="1.333" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+                </button>
+                <div class="page-header-tab" id="page-header-tab">
+                    <span id="page-header-icon" aria-hidden="true"></span>
+                    <span class="page-header-tab-title" id="page-header-title"></span>
+                </div>
+            </div>
+            <div class="page-header-actions">
+                <div class="sync-pill" id="sync-status" title="Live sync status">
+                    <span class="sync-dot" id="sync-dot"></span>
+                    <span id="sync-label">Connecting</span>
+                </div>
+                <div class="doc-header-actions" id="page-edit-actions"></div>
+                <button type="button" class="icon-btn" id="refresh-btn" title="Refresh now" aria-label="Refresh now">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"></path></svg>
+                </button>
+                <a class="icon-btn" id="external-link" href="https://noodles.github.com" target="_blank" rel="noopener noreferrer" title="Open on GitHub" aria-label="Open on GitHub">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"></path></svg>
+                </a>
+            </div>
+        </header>
+        <div class="content-container" id="content-container">
+            <div class="empty-state">Loading Noodle&hellip;</div>
+        </div>
+    </main>
+</div>
+<script type="module" src="/assets/viewer-app.mjs"></script>
+</body>
+</html>
+`;
+}

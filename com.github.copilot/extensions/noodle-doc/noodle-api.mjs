@@ -1,0 +1,707 @@
+import { resolveDocContext } from "./doc-context.mjs";
+
+const githubApiVersion = "2026-03-10";
+const defaultApiBaseUrl = "https://api.github.com";
+const validSegmentPattern = /^[a-zA-Z0-9._-]{1,128}$/;
+const uuidPattern = /^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/;
+const supportedPageTypes = new Set(["document", "html", "corkboard", "doodle"]);
+
+function isDoodle(type) {
+    return type === "corkboard" || type === "doodle";
+}
+
+function withDisplayTitle(doc, type) {
+    return isDoodle(type) && doc?.title === "Untitled corkboard"
+        ? { ...doc, title: "Untitled doodle" }
+        : doc;
+}
+
+export class NoodleApiError extends Error {
+    constructor(message, status = 500) {
+        super(message);
+        this.status = status;
+    }
+}
+
+export function extractTargetCoordinates(target) {
+    const locator = target?.locator ?? {};
+    if (typeof locator.owner === "string" && Number.isSafeInteger(locator.workstream_number)) {
+        return {
+            owner: locator.owner,
+            number: locator.workstream_number,
+            ownerType: locator.owner_type === "user" ? "user" : "organization",
+            documentId: typeof locator.document_id === "string" ? locator.document_id : undefined,
+        };
+    }
+    const parsed = new URL(target.noodleUrl);
+    const match = /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)$/.exec(parsed.pathname);
+    if (!match) {
+        throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
+    }
+    return {
+        owner: match[1],
+        number: Number(match[2]),
+        ownerType: undefined,
+        documentId: typeof locator.document_id === "string" ? locator.document_id : undefined,
+    };
+}
+
+export function validateIdSegment(value, label) {
+    if (typeof value !== "string" || !validSegmentPattern.test(value) || value === "." || value === "..") {
+        throw new NoodleApiError(`Invalid ${label}.`, 400);
+    }
+    return value;
+}
+
+export function validateDocumentUuid(value, label = "document ID") {
+    if (typeof value !== "string" || !uuidPattern.test(value)) {
+        throw new NoodleApiError(`Invalid ${label}.`, 400);
+    }
+    return value;
+}
+
+export function validateMarkdownEditOperation(operation) {
+    if (!operation || typeof operation !== "object") {
+        throw new NoodleApiError("Invalid markdown edit operation.", 400);
+    }
+    if (operation.type === "replace_document") {
+        if (typeof operation.markdown !== "string") {
+            throw new NoodleApiError("replace_document requires a markdown string.", 400);
+        }
+        return {
+            type: "replace_document",
+            markdown: operation.markdown,
+        };
+    }
+    if (operation.type === "replace_passage") {
+        if (typeof operation.old_markdown !== "string" || !operation.old_markdown || typeof operation.new_markdown !== "string") {
+            throw new NoodleApiError("replace_passage requires a non-empty old_markdown and a new_markdown string.", 400);
+        }
+        return {
+            type: "replace_passage",
+            old_markdown: operation.old_markdown,
+            new_markdown: operation.new_markdown,
+        };
+    }
+    throw new NoodleApiError("Unsupported markdown edit operation.", 400);
+}
+
+function normalizeExpectedBaseSequence(rawBaseSequence, { required = false } = {}) {
+    if (rawBaseSequence === undefined || rawBaseSequence === null || rawBaseSequence === "") {
+        if (required) {
+            throw new NoodleApiError("Missing expected_base_sequence.", 400);
+        }
+        return undefined;
+    }
+    if (typeof rawBaseSequence === "number") {
+        if (!Number.isFinite(rawBaseSequence) || !Number.isInteger(rawBaseSequence) || rawBaseSequence < 0) {
+            throw new NoodleApiError("Invalid expected_base_sequence.", 400);
+        }
+        return String(rawBaseSequence);
+    }
+    if (typeof rawBaseSequence === "string") {
+        const trimmed = rawBaseSequence.trim();
+        if (!/^\d+$/.test(trimmed)) {
+            throw new NoodleApiError("Invalid expected_base_sequence.", 400);
+        }
+        return trimmed;
+    }
+    throw new NoodleApiError("Invalid expected_base_sequence.", 400);
+}
+
+export function validateSelectionInput(body) {
+    if (!body || typeof body !== "object" || !["overview", "doc", "decision", "decisions", "updates", "status_update"].includes(body.kind)) {
+        throw new NoodleApiError("Invalid selection kind.", 400);
+    }
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (body.kind === "overview") {
+        if (body.id !== undefined && body.id !== null && body.id !== "" && (typeof body.id !== "string" || !uuidPattern.test(body.id))) {
+            throw new NoodleApiError("Invalid overview document ID.", 400);
+        }
+        return {
+            kind: "overview",
+            ...(typeof body.id === "string" && body.id ? { id: body.id } : {}),
+            ...(title ? { title } : {}),
+        };
+    }
+    if (body.kind === "decisions" || body.kind === "updates") {
+        return {
+            kind: body.kind,
+            ...(title ? { title } : {}),
+        };
+    }
+    if (body.kind === "doc") {
+        if (typeof body.id !== "string" || !uuidPattern.test(body.id)) {
+            throw new NoodleApiError("Invalid document ID.", 400);
+        }
+        const pageType = body.pageType === undefined ? "document" : body.pageType;
+        if (typeof pageType !== "string" || !supportedPageTypes.has(pageType)) {
+            throw new NoodleApiError("Unsupported page type.", 400);
+        }
+        return {
+            kind: "doc",
+            id: body.id,
+            pageType,
+            ...(title ? { title } : {}),
+        };
+    }
+    if (body.kind === "status_update") {
+        const statusUpdateId = validateIdSegment(body.id, "status update ID");
+        return {
+            kind: "status_update",
+            id: statusUpdateId,
+            ...(title ? { title } : {}),
+        };
+    }
+    const decisionId = validateIdSegment(body.id, "decision ID");
+    return {
+        kind: "decision",
+        id: decisionId,
+        ...(title ? { title } : {}),
+    };
+}
+
+function workstreamBasePath(owner, number, ownerType) {
+    const prefix = ownerType === "user" ? "users" : "orgs";
+    return `/${prefix}/${encodeURIComponent(owner)}/workstreams/${encodeURIComponent(String(number))}`;
+}
+
+function classifyStatusError(operation, status) {
+    switch (status) {
+        case 401:
+            return new NoodleApiError(`GitHub rejected the credential while trying to ${operation}.`, 401);
+        case 403:
+            return new NoodleApiError(`GitHub denied access to ${operation}. Verify repository/organization access and token scopes.`, 403);
+        case 404:
+            return new NoodleApiError(`Could not find the requested resource to ${operation}.`, 404);
+        case 409:
+            return new NoodleApiError("This document was updated elsewhere. Reload before saving your changes.", 409);
+        case 422:
+            return new NoodleApiError(`GitHub could not process the request to ${operation}. The target content or revision is invalid.`, 422);
+        case 429:
+            return new NoodleApiError(`GitHub rate limit reached while trying to ${operation}.`, 429);
+        default:
+            return new NoodleApiError(`GitHub returned status ${status} while trying to ${operation}.`, status);
+    }
+}
+
+export function createNoodleApiClient({
+    authResolver,
+    fetchImpl = globalThis.fetch,
+    apiBaseUrl = defaultApiBaseUrl,
+}) {
+    const resolvedOwnerTypes = new Map();
+    const etagCache = new Map();
+
+    async function requestJson(path, operation, { method = "GET", body, retryAuth = true } = {}) {
+        let token;
+        try {
+            token = await authResolver.resolveToken();
+        } catch (error) {
+            throw new NoodleApiError(
+                error instanceof Error && error.message
+                    ? error.message
+                    : "GitHub authentication unavailable. Sign in to GitHub in Copilot App, set GH_TOKEN, or run `gh auth login -h github.com`.",
+                401,
+            );
+        }
+        const url = new URL(path, apiBaseUrl).toString();
+        const isGet = method === "GET";
+        const cached = isGet ? etagCache.get(url) : undefined;
+        let response;
+        try {
+            response = await fetchImpl(url, {
+                method,
+                redirect: "manual",
+                headers: {
+                    Accept: "application/vnd.github+json",
+                    Authorization: `Bearer ${token}`,
+                    "X-GitHub-Api-Version": githubApiVersion,
+                    "User-Agent": "github-noodles-canvas",
+                    ...(cached?.etag ? { "If-None-Match": cached.etag } : {}),
+                    ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+                },
+                ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            });
+        } catch {
+            throw new NoodleApiError(`Network error while trying to ${operation}.`, 502);
+        }
+
+        if (isGet && response.status === 304 && cached) {
+            return cached.data;
+        }
+
+        if (response.status === 401 && retryAuth && typeof authResolver.clearCache === "function") {
+            authResolver.clearCache();
+            return requestJson(path, operation, { method, body, retryAuth: false });
+        }
+
+        if (!response.ok) {
+            throw classifyStatusError(operation, response.status);
+        }
+
+        if (!isGet) {
+            etagCache.clear();
+        }
+
+        if (response.status === 204) {
+            return {};
+        }
+
+        try {
+            const data = await response.json();
+            const etag = isGet ? response.headers?.get?.("etag") : undefined;
+            if (etag) {
+                etagCache.set(url, { etag, data });
+            }
+            return data;
+        } catch {
+            throw new NoodleApiError(`Invalid JSON response from GitHub while trying to ${operation}.`, 502);
+        }
+    }
+
+    async function resolveOwnerType(owner, explicitOwnerType) {
+        if (explicitOwnerType === "organization" || explicitOwnerType === "user") {
+            return explicitOwnerType;
+        }
+        const key = owner.toLowerCase();
+        if (resolvedOwnerTypes.has(key)) {
+            return resolvedOwnerTypes.get(key);
+        }
+        try {
+            const account = await requestJson(`/users/${encodeURIComponent(owner)}`, "resolve Noodle owner");
+            const type = String(account?.type ?? "").toLowerCase() === "user" ? "user" : "organization";
+            resolvedOwnerTypes.set(key, type);
+            return type;
+        } catch (error) {
+            if (error instanceof NoodleApiError && (error.status === 401 || error.status === 403 || error.status === 429)) {
+                throw error;
+            }
+            return "organization";
+        }
+    }
+
+    async function requestWorkstreamJson(target, subPath, operation, options) {
+        const coords = extractTargetCoordinates(target);
+        let ownerType = await resolveOwnerType(coords.owner, coords.ownerType);
+        let basePath = workstreamBasePath(coords.owner, coords.number, ownerType);
+        try {
+            const data = await requestJson(`${basePath}${subPath}`, operation, options);
+            return { coords, ownerType, basePath, data };
+        } catch (error) {
+            if (!coords.ownerType && error instanceof NoodleApiError && error.status === 404) {
+                const fallbackType = ownerType === "organization" ? "user" : "organization";
+                const fallbackBasePath = workstreamBasePath(coords.owner, coords.number, fallbackType);
+                const data = await requestJson(`${fallbackBasePath}${subPath}`, operation, options);
+                ownerType = fallbackType;
+                basePath = fallbackBasePath;
+                resolvedOwnerTypes.set(coords.owner.toLowerCase(), ownerType);
+                return { coords, ownerType, basePath, data };
+            }
+            throw error;
+        }
+    }
+
+    async function requestOptionalCollection(path, operation, { allowForbidden = false, allowTransientFailure = false, envelopeKey } = {}) {
+        try {
+            const data = await requestJson(path, operation);
+            if (Array.isArray(data)) return data;
+            if (envelopeKey && Array.isArray(data?.[envelopeKey])) return data[envelopeKey];
+            if (Array.isArray(data?.participations)) return data.participations;
+            if (Array.isArray(data?.status_updates)) return data.status_updates;
+            return [];
+        } catch (error) {
+            if (error instanceof NoodleApiError && error.status === 401) {
+                throw error;
+            }
+            if (error instanceof NoodleApiError && (error.status === 404 || (allowForbidden && error.status === 403))) {
+                return [];
+            }
+            if (allowTransientFailure) {
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    return {
+        async fetchNoodleOverview(target) {
+            const { coords, ownerType, basePath, data: noodle } = await requestWorkstreamJson(
+                target,
+                "",
+                "read Noodle metadata",
+            );
+
+            const [docs, decisions, statusUpdates, agentParticipations] = await Promise.all([
+                requestOptionalCollection(`${basePath}/docs`, "list Noodle Docs"),
+                requestOptionalCollection(`${basePath}/decisions`, "list Noodle decisions"),
+                requestOptionalCollection(`${basePath}/status-updates`, "list Noodle status updates", {
+                    allowForbidden: true,
+                    allowTransientFailure: true,
+                    envelopeKey: "status_updates",
+                }),
+                requestOptionalCollection(`${basePath}/agent-participations`, "list Noodle agent participations", {
+                    allowForbidden: true,
+                    allowTransientFailure: true,
+                    envelopeKey: "participations",
+                }),
+            ]);
+
+            return {
+                owner: coords.owner,
+                number: coords.number,
+                ownerType,
+                noodle: {
+                    id: noodle?.id ?? "",
+                    number: noodle?.number ?? coords.number,
+                    title: noodle?.title ?? `${coords.owner} / Noodle ${coords.number}`,
+                    description: noodle?.description ?? null,
+                    overview_document_id: noodle?.overview_document_id ?? null,
+                    html_url: noodle?.html_url ?? `https://noodles.github.com/${coords.owner}/${coords.number}`,
+                    updated_at: noodle?.updated_at ?? null,
+                    owner: noodle?.owner ? { login: noodle.owner.login } : { login: coords.owner },
+                },
+                docs: docs.map((doc) => withDisplayTitle(doc, doc?.type)),
+                decisions,
+                statusUpdates,
+                agentParticipations,
+            };
+        },
+
+        async fetchDoc(target, documentId, pageType = "document") {
+            const safeDocId = validateIdSegment(documentId, "document ID");
+            if (!supportedPageTypes.has(pageType)) {
+                throw new NoodleApiError("Unsupported page type.", 400);
+            }
+            const encodedDocId = encodeURIComponent(safeDocId);
+
+            if (pageType === "html") {
+                const { data: doc } = await requestWorkstreamJson(target, `/docs/${encodedDocId}/html`, "read HTML Doc");
+                return { kind: "html", document: doc };
+            }
+            if (isDoodle(pageType)) {
+                const { data: doodle } = await requestWorkstreamJson(target, `/docs/${encodedDocId}/corkboard`, "read Doodle");
+                return { kind: "doodle", document: withDisplayTitle(doodle, pageType) };
+            }
+            const { data: doc } = await requestWorkstreamJson(target, `/docs/${encodedDocId}`, "read Noodle Doc");
+            return { kind: "document", document: doc };
+        },
+
+        async fetchDecision(target, decisionId) {
+            const safeDecisionId = validateIdSegment(decisionId, "decision ID");
+            const encodedId = encodeURIComponent(safeDecisionId);
+            const { data: decision } = await requestWorkstreamJson(target, `/decisions/${encodedId}`, "read Noodle decision");
+            return { kind: "decision", decision };
+        },
+
+        async fetchStatusUpdate(target, statusUpdateId) {
+            const safeId = validateIdSegment(statusUpdateId, "status update ID");
+            const encodedId = encodeURIComponent(safeId);
+            const { data: statusUpdate } = await requestWorkstreamJson(target, `/status-updates/${encodedId}`, "read Noodle status update");
+            return { kind: "status_update", statusUpdate };
+        },
+
+        async fetchAgentParticipations(target) {
+            const coords = extractTargetCoordinates(target);
+            const ownerType = await resolveOwnerType(coords.owner, coords.ownerType);
+            const basePath = workstreamBasePath(coords.owner, coords.number, ownerType);
+            const agentParticipations = await requestOptionalCollection(
+                `${basePath}/agent-participations`,
+                "list Noodle agent participations",
+                { allowForbidden: true, envelopeKey: "participations" },
+            );
+            return { agentParticipations };
+        },
+
+        async replaceNoodleDocMarkdown(target, documentId, markdownOrOptions = {}, maybeExpectedBaseSequence = undefined) {
+            const safeDocId = validateDocumentUuid(documentId);
+            const options = typeof markdownOrOptions === "string"
+                ? { markdown: markdownOrOptions, expectedBaseSequence: maybeExpectedBaseSequence }
+                : (markdownOrOptions ?? {});
+            const normalizedOperation = options.operation !== undefined && options.operation !== null
+                ? validateMarkdownEditOperation(options.operation)
+                : validateMarkdownEditOperation({ type: "replace_document", markdown: options.markdown });
+            const expectedBaseSequence = normalizeExpectedBaseSequence(
+                options.expectedBaseSequence ?? options.expected_base_sequence,
+                { required: true },
+            );
+            const encodedDocId = encodeURIComponent(safeDocId);
+            const body = {
+                operation: normalizedOperation,
+                ...(expectedBaseSequence !== undefined ? { expected_base_sequence: expectedBaseSequence } : {}),
+            };
+            const { data } = await requestWorkstreamJson(
+                target,
+                `/docs/${encodedDocId}/markdown`,
+                "update Noodle Doc markdown",
+                { method: "PATCH", body },
+            );
+            return data;
+        },
+
+        async editDocMarkdown(target, documentId, options = {}) {
+            return this.replaceNoodleDocMarkdown(target, documentId, options);
+        },
+
+        async updateNoodleDocTitle(target, documentId, titleOrOptions = {}) {
+            const safeDocId = validateDocumentUuid(documentId);
+            const rawTitle = typeof titleOrOptions === "string" ? titleOrOptions : titleOrOptions?.title;
+            const trimmedTitle = typeof rawTitle === "string" ? rawTitle.trim() : "";
+            if (!trimmedTitle) {
+                throw new NoodleApiError("Document title must be a non-empty string.", 400);
+            }
+            const encodedDocId = encodeURIComponent(safeDocId);
+            const { data } = await requestWorkstreamJson(
+                target,
+                `/docs/${encodedDocId}`,
+                "update Noodle Doc title",
+                { method: "PATCH", body: { title: trimmedTitle } },
+            );
+            return data;
+        },
+
+        async updateDocTitle(target, documentId, titleOrOptions = {}) {
+            return this.updateNoodleDocTitle(target, documentId, titleOrOptions);
+        },
+
+        async patchNoodleDoc(target, documentId, options = {}) {
+            return executePatchNoodleDoc(this, target, documentId, options);
+        },
+    };
+}
+
+function isApiClientLike(candidate) {
+    return Boolean(
+        candidate &&
+        typeof candidate === "object" &&
+        !candidate.noodleUrl &&
+        !candidate.locator &&
+        (typeof candidate.replaceNoodleDocMarkdown === "function" ||
+            typeof candidate.editDocMarkdown === "function" ||
+            typeof candidate.updateNoodleDocTitle === "function" ||
+            typeof candidate.updateDocTitle === "function" ||
+            typeof candidate.patchNoodleDoc === "function" ||
+            typeof candidate.fetchDoc === "function"),
+    );
+}
+
+export async function replaceNoodleDocMarkdown(clientOrTarget, ...rest) {
+    if (isApiClientLike(clientOrTarget)) {
+        const [target, documentId, markdownOrOptions, maybeExpectedBaseSequence] = rest;
+        const fn = clientOrTarget.replaceNoodleDocMarkdown ?? clientOrTarget.editDocMarkdown;
+        return fn.call(clientOrTarget, target, documentId, markdownOrOptions, maybeExpectedBaseSequence);
+    }
+    const [documentId, docIdOrOptions, maybeExpectedBaseSequence] = rest;
+    const options = typeof docIdOrOptions === "object" && docIdOrOptions !== null
+        ? docIdOrOptions
+        : { markdown: docIdOrOptions, expectedBaseSequence: maybeExpectedBaseSequence };
+    const client = options.apiClient ?? createNoodleApiClient({
+        authResolver: options.authResolver,
+        fetchImpl: options.fetchImpl,
+        apiBaseUrl: options.apiBaseUrl,
+    });
+    return client.replaceNoodleDocMarkdown(clientOrTarget, documentId, options);
+}
+
+export async function updateNoodleDocTitle(clientOrTarget, ...rest) {
+    if (isApiClientLike(clientOrTarget)) {
+        const [target, documentId, titleOrOptions] = rest;
+        const fn = clientOrTarget.updateNoodleDocTitle ?? clientOrTarget.updateDocTitle;
+        return fn.call(clientOrTarget, target, documentId, titleOrOptions);
+    }
+    const [documentId, docIdOrTitle, maybeOptions = {}] = rest;
+    const options = typeof docIdOrTitle === "object" && docIdOrTitle !== null
+        ? docIdOrTitle
+        : { ...maybeOptions, title: docIdOrTitle };
+    const client = options.apiClient ?? createNoodleApiClient({
+        authResolver: options.authResolver,
+        fetchImpl: options.fetchImpl,
+        apiBaseUrl: options.apiBaseUrl,
+    });
+    return client.updateNoodleDocTitle(clientOrTarget, documentId, options);
+}
+
+async function executePatchNoodleDoc(apiClient, target, documentId, options = {}) {
+    const safeDocId = validateDocumentUuid(documentId);
+    const hasOperation = options?.operation !== undefined && options?.operation !== null;
+    const hasMarkdown = options?.markdown !== undefined && options?.markdown !== null;
+    const hasTitle = options?.title !== undefined && options?.title !== null;
+    if (!hasOperation && !hasMarkdown && !hasTitle) {
+        throw new NoodleApiError("Provide markdown or title to update.", 400);
+    }
+
+    const normalizedOperation = hasOperation
+        ? validateMarkdownEditOperation(options.operation)
+        : hasMarkdown
+            ? validateMarkdownEditOperation({ type: "replace_document", markdown: options.markdown })
+            : null;
+    const expectedBaseSequence = normalizedOperation
+        ? normalizeExpectedBaseSequence(options?.expectedBaseSequence ?? options?.expected_base_sequence, { required: true })
+        : undefined;
+    const trimmedTitle = hasTitle && typeof options.title === "string" ? options.title.trim() : "";
+    if (hasTitle && !trimmedTitle) {
+        throw new NoodleApiError("Document title must be a non-empty string.", 400);
+    }
+
+    let doc = null;
+    if (normalizedOperation) {
+        const replaceFn = apiClient?.replaceNoodleDocMarkdown ?? apiClient?.editDocMarkdown;
+        if (typeof replaceFn !== "function") {
+            throw new NoodleApiError("Markdown update is not supported by this API client.", 500);
+        }
+        doc = await replaceFn.call(apiClient, target, safeDocId, {
+            operation: normalizedOperation,
+            markdown: normalizedOperation.type === "replace_document" ? normalizedOperation.markdown : undefined,
+            expectedBaseSequence,
+        });
+    }
+
+    let titleWarning = null;
+    if (hasTitle) {
+        const titleFn = apiClient?.updateNoodleDocTitle ?? apiClient?.updateDocTitle;
+        try {
+            if (typeof titleFn !== "function") {
+                throw new NoodleApiError("Title update is not supported by this API client.", 500);
+            }
+            const titledDoc = await titleFn.call(apiClient, target, safeDocId, { title: trimmedTitle });
+            doc = doc
+                ? { ...doc, ...(titledDoc && typeof titledDoc === "object" ? titledDoc : {}), title: titledDoc?.title ?? trimmedTitle }
+                : titledDoc;
+        } catch (error) {
+            if (!doc) {
+                throw error;
+            }
+            titleWarning = error instanceof Error && error.message
+                ? error.message
+                : "Markdown was saved, but updating the document title failed.";
+        }
+    }
+
+    return {
+        kind: "document",
+        doc,
+        document: doc,
+        titleWarning,
+    };
+}
+
+export async function patchNoodleDoc(clientOrTarget, targetOrDocId, docIdOrOptions, maybeOptions) {
+    if (isApiClientLike(clientOrTarget)) {
+        if (typeof clientOrTarget.patchNoodleDoc === "function") {
+            return clientOrTarget.patchNoodleDoc(targetOrDocId, docIdOrOptions, maybeOptions);
+        }
+        return executePatchNoodleDoc(clientOrTarget, targetOrDocId, docIdOrOptions, maybeOptions);
+    }
+    const options = docIdOrOptions ?? {};
+    const client = options.apiClient ?? createNoodleApiClient({
+        authResolver: options.authResolver,
+        fetchImpl: options.fetchImpl,
+        apiBaseUrl: options.apiBaseUrl,
+    });
+    return executePatchNoodleDoc(client, clientOrTarget, targetOrDocId, options);
+}
+
+function docReadToolForPageType(pageType) {
+    if (pageType === "html") return "noodle_get_doc_html";
+    if (isDoodle(pageType)) return "noodle_get_doodle";
+    return "noodle_get_doc";
+}
+
+export function buildActiveTarget(initialTarget, selection) {
+    if (!selection || typeof selection !== "object") {
+        return initialTarget;
+    }
+    const baseUrl = initialTarget.noodleUrl;
+    if (selection.kind === "doc" && typeof selection.id === "string") {
+        const updated = resolveDocContext(`${baseUrl}/documents/${selection.id}`);
+        const pageType = supportedPageTypes.has(selection.pageType) ? selection.pageType : "document";
+        updated.readTool = docReadToolForPageType(pageType);
+        const title = typeof selection.title === "string" ? selection.title.trim() : "";
+        if (title) {
+            updated.displayTitle = `${updated.displayTitle.replace(/ \/ Doc$/, "")} / ${title}`;
+        }
+        updated.activeSelection = {
+            kind: "doc",
+            document_id: selection.id,
+            page_type: pageType,
+            ...(title ? { title } : {}),
+        };
+        return updated;
+    }
+    if (selection.kind === "overview") {
+        const updated = resolveDocContext(baseUrl);
+        const title = typeof selection.title === "string" ? selection.title.trim() : "";
+        updated.activeSelection = {
+            kind: "overview",
+            ...(typeof selection.id === "string" && selection.id ? { overview_document_id: selection.id } : {}),
+            ...(title ? { title } : {}),
+        };
+        return updated;
+    }
+    if (selection.kind === "decisions") {
+        const updated = resolveDocContext(baseUrl);
+        const coords = extractTargetCoordinates(initialTarget);
+        return {
+            ...updated,
+            displayTitle: `${coords.owner} / Noodle ${coords.number} / Decisions`,
+            readTool: "noodle_list_decisions",
+            readArguments: { ...updated.locator },
+            activeSelection: { kind: "decisions" },
+        };
+    }
+    if (selection.kind === "updates") {
+        const updated = resolveDocContext(baseUrl);
+        const coords = extractTargetCoordinates(initialTarget);
+        return {
+            ...updated,
+            displayTitle: `${coords.owner} / Noodle ${coords.number} / Updates`,
+            readTool: null,
+            requiredToolInputProperties: [],
+            readArguments: null,
+            activeSelection: { kind: "updates" },
+        };
+    }
+    if (selection.kind === "status_update" && typeof selection.id === "string") {
+        const updated = resolveDocContext(baseUrl);
+        const coords = extractTargetCoordinates(initialTarget);
+        const title = typeof selection.title === "string" ? selection.title.trim() : "";
+        return {
+            ...updated,
+            displayTitle: `${coords.owner} / Noodle ${coords.number} / Update${title ? `: ${title}` : ""}`,
+            readTool: null,
+            requiredToolInputProperties: [],
+            readArguments: null,
+            activeSelection: {
+                kind: "status_update",
+                status_update_id: selection.id,
+                ...(title ? { title } : {}),
+            },
+        };
+    }
+    if (selection.kind === "decision" && typeof selection.id === "string") {
+        const updated = resolveDocContext(baseUrl);
+        const coords = extractTargetCoordinates(initialTarget);
+        const title = typeof selection.title === "string" ? selection.title.trim() : "";
+        const decisionLocator = {
+            ...(coords.ownerType ? {
+                owner: coords.owner,
+                ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
+                workstream_number: coords.number,
+            } : { url: baseUrl }),
+            decision_id: selection.id,
+        };
+        return {
+            ...updated,
+            displayTitle: `${coords.owner} / Noodle ${coords.number} / Decision${title ? `: ${title}` : ""}`,
+            locator: decisionLocator,
+            readTool: "noodle_get_decision",
+            readArguments: decisionLocator,
+            activeSelection: {
+                kind: "decision",
+                decision_id: selection.id,
+                ...(title ? { title } : {}),
+            },
+        };
+    }
+    return initialTarget;
+}

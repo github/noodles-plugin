@@ -1,0 +1,416 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import {
+    buildActiveTarget,
+    extractTargetCoordinates,
+    NoodleApiError,
+    patchNoodleDoc,
+    validateDocumentUuid,
+    validateSelectionInput,
+} from "./noodle-api.mjs";
+import { renderViewerHtml } from "./viewer-html.mjs";
+
+export const canvasTokenHeader = "x-noodles-canvas-token";
+const maxRequestBodyBytes = 16384;
+const maxDocBodyBytes = 1048576;
+
+const staticAssets = new Map([
+    ["/assets/viewer.css", {
+        url: new URL("./viewer.css", import.meta.url),
+        contentType: "text/css; charset=utf-8",
+    }],
+    ["/assets/Fraunces-variable.woff2", {
+        url: new URL("./Fraunces-variable.woff2", import.meta.url),
+        contentType: "font/woff2",
+    }],
+    ["/assets/viewer-app.mjs", {
+        url: new URL("./viewer-app.mjs", import.meta.url),
+        contentType: "text/javascript; charset=utf-8",
+    }],
+    ["/assets/markdown-render.mjs", {
+        url: new URL("./markdown-render.mjs", import.meta.url),
+        contentType: "text/javascript; charset=utf-8",
+    }],
+    ["/assets/viewer-editor.mjs", {
+        url: new URL("./viewer-editor.mjs", import.meta.url),
+        contentType: "text/javascript; charset=utf-8",
+    }],
+]);
+
+export class CanvasAuthToken {
+    constructor(value = randomBytes(32).toString("hex")) {
+        this.value = value;
+        this.bytes = Buffer.from(this.value, "utf8");
+    }
+
+    matches(candidate) {
+        if (typeof candidate !== "string") return false;
+        const supplied = Buffer.from(candidate, "utf8");
+        return supplied.length === this.bytes.length && timingSafeEqual(supplied, this.bytes);
+    }
+}
+
+function checkOrigin(req, origin) {
+    const expectedHost = new URL(origin).host;
+    return req.headers.host === expectedHost &&
+        (req.headers.origin === undefined || req.headers.origin === origin);
+}
+
+function writeJson(res, status, payload) {
+    res.writeHead(status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(payload));
+}
+
+async function readJsonBody(req, maxBytes = maxRequestBodyBytes) {
+    let totalBytes = 0;
+    const chunks = [];
+    for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > maxBytes) {
+            throw new NoodleApiError("Request body exceeded maximum size.", 413);
+        }
+        chunks.push(buf);
+    }
+    const text = Buffer.concat(chunks).toString("utf8").trim();
+    if (!text) return {};
+    try {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new NoodleApiError("Invalid JSON request body.", 400);
+        }
+        return parsed;
+    } catch (error) {
+        if (error instanceof NoodleApiError) throw error;
+        throw new NoodleApiError("Invalid JSON request body.", 400);
+    }
+}
+
+export async function startNoodleCanvasServer({
+    initialTarget,
+    apiClient,
+    onActiveTargetChanged,
+}) {
+    const token = new CanvasAuthToken();
+    const sseClients = new Set();
+    let currentTarget = initialTarget;
+    let activeSelection = null;
+    let hasExplicitSelection = false;
+
+    const coords = extractTargetCoordinates(initialTarget);
+    if (coords.documentId) {
+        activeSelection = { kind: "doc", id: coords.documentId };
+    }
+
+    function broadcastEvent(event) {
+        const data = `data: ${JSON.stringify(event)}\n\n`;
+        for (const client of sseClients) {
+            try {
+                client.write(data);
+            } catch {
+                sseClients.delete(client);
+            }
+        }
+    }
+
+    function updateTarget(nextTarget) {
+        const sameTargetUrl = currentTarget?.url === nextTarget?.url;
+        currentTarget = nextTarget;
+        if (!sameTargetUrl || !activeSelection) {
+            hasExplicitSelection = false;
+            const nextCoords = extractTargetCoordinates(nextTarget);
+            activeSelection = nextCoords.documentId
+                ? { kind: "doc", id: nextCoords.documentId }
+                : { kind: "overview" };
+        }
+        const effectiveTarget = hasExplicitSelection && activeSelection
+            ? buildActiveTarget(currentTarget, activeSelection)
+            : currentTarget;
+        onActiveTargetChanged?.(effectiveTarget, hasExplicitSelection);
+        broadcastEvent(sameTargetUrl
+            ? { type: "refresh" }
+            : { type: "target_updated", targetUrl: currentTarget.url });
+        return effectiveTarget;
+    }
+
+    let origin = "http://127.0.0.1";
+
+    const server = createServer(async (req, res) => {
+        try {
+            if (!checkOrigin(req, origin)) {
+                res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+                res.end("Forbidden");
+                return;
+            }
+
+            const requestUrl = new URL(req.url ?? "/", origin);
+            const { pathname, searchParams } = requestUrl;
+
+            if (pathname === "/" || pathname === "/index.html") {
+                if (req.method !== "GET" && req.method !== "HEAD") {
+                    res.writeHead(405, { Allow: "GET, HEAD" });
+                    res.end();
+                    return;
+                }
+                const html = renderViewerHtml();
+                res.writeHead(200, {
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                });
+                if (req.method === "HEAD") {
+                    res.end();
+                } else {
+                    res.end(html);
+                }
+                return;
+            }
+
+            if (pathname.startsWith("/assets/")) {
+                const asset = staticAssets.get(pathname);
+                if (!asset) {
+                    res.writeHead(404, {
+                        "Content-Type": "text/plain; charset=utf-8",
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    });
+                    res.end("Not found");
+                    return;
+                }
+                if (req.method !== "GET" && req.method !== "HEAD") {
+                    res.writeHead(405, {
+                        Allow: "GET, HEAD",
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    });
+                    res.end();
+                    return;
+                }
+                const body = await readFile(asset.url);
+                res.writeHead(200, {
+                    "Content-Type": asset.contentType,
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                });
+                if (req.method === "HEAD") {
+                    res.end();
+                } else {
+                    res.end(body);
+                }
+                return;
+            }
+
+            if (pathname.startsWith("/api/")) {
+                const bearerMatch = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "");
+                const headerToken = req.headers[canvasTokenHeader] ?? bearerMatch?.[1];
+                const suppliedToken = pathname === "/api/events"
+                    ? (searchParams.get("token") ?? headerToken)
+                    : headerToken;
+
+                if (!token.matches(suppliedToken)) {
+                    writeJson(res, 403, { error: "Forbidden: invalid or missing canvas token." });
+                    return;
+                }
+
+                if (pathname === "/api/events") {
+                    if (req.method !== "GET") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    res.writeHead(200, {
+                        "Content-Type": "text/event-stream; charset=utf-8",
+                        "Cache-Control": "no-cache, no-transform",
+                        Connection: "keep-alive",
+                    });
+                    res.flushHeaders();
+                    sseClients.add(res);
+                    res.write(`data: ${JSON.stringify({ type: "connected", activeSelection })}\n\n`);
+                    req.on("close", () => {
+                        sseClients.delete(res);
+                    });
+                    return;
+                }
+
+                if (pathname === "/api/noodle") {
+                    if (req.method !== "GET") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const overview = await apiClient.fetchNoodleOverview(currentTarget);
+                    writeJson(res, 200, {
+                        ...overview,
+                        targetUrl: currentTarget.url,
+                        noodleUrl: currentTarget.noodleUrl,
+                        requestedDocumentId: extractTargetCoordinates(currentTarget).documentId ?? null,
+                        activeSelection,
+                    });
+                    return;
+                }
+
+                if (pathname === "/api/presence") {
+                    if (req.method !== "GET") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const result = await apiClient.fetchAgentParticipations(currentTarget);
+                    writeJson(res, 200, result);
+                    return;
+                }
+
+                if (pathname === "/api/doc") {
+                    if (req.method === "GET") {
+                        const docId = searchParams.get("id");
+                        const pageType = searchParams.get("type") || "document";
+                        if (!docId) {
+                            writeJson(res, 400, { error: "Missing document id." });
+                            return;
+                        }
+                        const result = await apiClient.fetchDoc(currentTarget, docId, pageType);
+                        writeJson(res, 200, result);
+                        return;
+                    }
+                    if (req.method === "PATCH") {
+                        const requestTarget = currentTarget;
+                        const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                        if (contentType !== "application/json") {
+                            writeJson(res, 415, { error: "Unsupported Media Type: expected application/json." });
+                            return;
+                        }
+                        const body = await readJsonBody(req, maxDocBodyBytes);
+                        const rawDocId = body.documentId ?? body.document_id ?? body.id;
+                        if (!rawDocId) {
+                            writeJson(res, 400, { error: "Missing document id." });
+                            return;
+                        }
+                        const docId = validateDocumentUuid(rawDocId);
+                        const result = await patchNoodleDoc(apiClient, requestTarget, docId, {
+                            markdown: body.markdown,
+                            operation: body.operation,
+                            expectedBaseSequence: body.expectedBaseSequence ?? body.expected_base_sequence,
+                            title: body.title,
+                        });
+                        if (body.title !== undefined && body.title !== null && !result.titleWarning) {
+                            const updatedTitle = result.doc?.title ?? String(body.title).trim();
+                            if (currentTarget?.noodleUrl === requestTarget?.noodleUrl && activeSelection && activeSelection.id === docId) {
+                                activeSelection = {
+                                    ...activeSelection,
+                                    title: updatedTitle,
+                                };
+                                hasExplicitSelection = true;
+                                const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
+                                onActiveTargetChanged?.(updatedTarget, true);
+                            }
+                        }
+                        writeJson(res, 200, result);
+                        return;
+                    }
+                    writeJson(res, 405, { error: "Method not allowed." });
+                    return;
+                }
+
+                if (pathname === "/api/decision") {
+                    if (req.method !== "GET") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const decisionId = searchParams.get("id");
+                    if (!decisionId) {
+                        writeJson(res, 400, { error: "Missing decision id." });
+                        return;
+                    }
+                    const result = await apiClient.fetchDecision(currentTarget, decisionId);
+                    writeJson(res, 200, result);
+                    return;
+                }
+
+                if (pathname === "/api/status-update") {
+                    if (req.method !== "GET") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const updateId = searchParams.get("id");
+                    if (!updateId) {
+                        writeJson(res, 400, { error: "Missing status update id." });
+                        return;
+                    }
+                    const result = await apiClient.fetchStatusUpdate(currentTarget, updateId);
+                    writeJson(res, 200, result);
+                    return;
+                }
+
+                if (pathname === "/api/select") {
+                    if (req.method !== "POST") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                    if (contentType !== "application/json") {
+                        writeJson(res, 415, { error: "Unsupported Media Type: expected application/json." });
+                        return;
+                    }
+                    const body = await readJsonBody(req);
+                    activeSelection = validateSelectionInput(body);
+                    hasExplicitSelection = true;
+                    const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
+                    onActiveTargetChanged?.(updatedTarget, true);
+                    writeJson(res, 200, {
+                        ok: true,
+                        target: updatedTarget,
+                    });
+                    return;
+                }
+
+                writeJson(res, 404, { error: "Not found." });
+                return;
+            }
+
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Not found");
+        } catch (error) {
+            const status = error instanceof NoodleApiError ? error.status : 500;
+            const message = error instanceof NoodleApiError
+                ? error.message
+                : "Unexpected error while loading Noodle content.";
+            if (!res.headersSent) {
+                writeJson(res, status, { error: message });
+            } else {
+                res.end();
+            }
+        }
+    });
+
+    await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+    });
+
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    origin = `http://127.0.0.1:${port}`;
+    const url = `${origin}/#token=${token.value}`;
+
+    return {
+        server,
+        port,
+        origin,
+        token: token.value,
+        url,
+        updateTarget,
+        broadcastEvent,
+        async close() {
+            for (const client of sseClients) {
+                try {
+                    client.end();
+                } catch {
+                    // ignore
+                }
+            }
+            sseClients.clear();
+            await new Promise((resolve) => server.close(() => resolve()));
+        },
+    };
+}

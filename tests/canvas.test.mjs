@@ -1,0 +1,2755 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
+import test from "node:test";
+import { access, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { resolveDocContext, describeOpenTargets } from "../com.github.copilot/extensions/noodle-doc/doc-context.mjs";
+import { createTargetStore } from "../com.github.copilot/extensions/noodle-doc/target-store.mjs";
+import { createDocCanvas, isNoodleWriteTool } from "../com.github.copilot/extensions/noodle-doc/canvas.mjs";
+import { createGitHubAuthResolver, filterCredentialEnv, validateOpaqueToken } from "../com.github.copilot/extensions/noodle-doc/github-auth.mjs";
+import {
+    buildActiveTarget,
+    createNoodleApiClient,
+    extractTargetCoordinates,
+    NoodleApiError,
+    patchNoodleDoc,
+    replaceNoodleDocMarkdown,
+    updateNoodleDocTitle,
+} from "../com.github.copilot/extensions/noodle-doc/noodle-api.mjs";
+import { CanvasAuthToken, canvasTokenHeader, startNoodleCanvasServer } from "../com.github.copilot/extensions/noodle-doc/http-server.mjs";
+import { renderViewerHtml } from "../com.github.copilot/extensions/noodle-doc/viewer-html.mjs";
+import {
+    buildMarkdownPassageEdit,
+    buildTaskToggleEdit,
+    renderInlineMarkdown,
+    renderMarkdownToHtml,
+    toggleTaskMarkdown,
+} from "../com.github.copilot/extensions/noodle-doc/markdown-render.mjs";
+import {
+    applyMarkdownInputRule,
+    encodeMarkdownDestination,
+    executeWysiwygCommand,
+    markBlockDirty,
+    matchMarkdownInputRule,
+    parseHtmlToNodeTree,
+    renderWysiwygToolbarHtml,
+    resolveEditorKeyShortcut,
+    sanitizeLinkUrl,
+    serializeEditableDomToMarkdown,
+    wysiwygToolbarItems,
+} from "../com.github.copilot/extensions/noodle-doc/viewer-editor.mjs";
+import {
+    collectContainerChainForDoc,
+    createPresencePoller,
+    formatParticipationTooltip,
+    groupAgentParticipations,
+    presencePollIntervalMs,
+    renderPresencePills,
+    renderSidebarNavHtml,
+    syncSidebarCollapsedDom,
+} from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
+
+const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
+const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
+const docUrl = `${noodleUrl}/documents/12345678-1234-1234-1234-123456789abc`;
+
+async function workspace(t) {
+    const directory = await mkdtemp(join(tmpdir(), "noodle-canvas-test-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    return directory;
+}
+
+test("Doc and Noodle targets use their distinct MCP locator contracts", () => {
+    const doc = resolveDocContext(docUrl);
+    assert.equal(doc.url, docUrl);
+    assert.equal(doc.noodleUrl, noodleUrl);
+    assert.equal(doc.readTool, "noodle_get_doc");
+    assert.deepEqual(doc.requiredToolInputProperties, ["owner_type"]);
+    assert.deepEqual(doc.locator, {
+        url: noodleUrl, document_id: "12345678-1234-1234-1234-123456789abc",
+    });
+    assert.deepEqual(doc.readArguments, { url: noodleUrl, document_id: doc.locator.document_id });
+    assert.equal(doc.displayTitle, "example-org / Noodle 42 / Doc");
+    const noodle = resolveDocContext(`${noodleUrl}/`);
+    assert.equal(noodle.readTool, "noodle_get");
+    assert.deepEqual(noodle.locator, { url: noodleUrl });
+    assert.deepEqual(noodle.readArguments, { url: noodleUrl });
+    assert.equal(noodle.displayTitle, "example-org / Noodle 42");
+});
+
+test("query strings and fragments are removed from the target and MCP context", () => {
+    assert.deepEqual(resolveDocContext(`${docUrl}?view=example#heading`), resolveDocContext(docUrl));
+});
+
+test("neutral links remain neutral and explicit organization links preserve ownership", () => {
+    for (const suffix of ["", "/", "/issues", "/pulls",
+        "/documents/12345678-1234-1234-1234-123456789abc",
+        "/documents/12345678-1234-1234-1234-123456789abc/issues",
+        "/documents/12345678-1234-1234-1234-123456789abc/pulls?view=example#heading"]) {
+        assert.deepEqual(resolveDocContext(`https://noodles.github.com/example-org/42${suffix}`),
+            resolveDocContext(`${noodleUrl}${suffix}`));
+        const legacy = resolveDocContext(`${legacyNoodleUrl}${suffix}`);
+        assert.equal(legacy.noodleUrl, legacyNoodleUrl);
+        assert.deepEqual(legacy.locator, {
+            owner: "example-org", workstream_number: 42,
+            ...(suffix.startsWith("/documents/") ? { document_id: "12345678-1234-1234-1234-123456789abc" } : {}),
+        });
+        assert.deepEqual(legacy.readArguments, suffix.startsWith("/documents/")
+            ? legacy.locator
+            : { owner: "example-org", noodle_number: 42 });
+        assert.deepEqual(legacy.requiredToolInputProperties, ["owner"]);
+    }
+    for (const owner of ["orgs", "users"]) {
+        const target = resolveDocContext(`https://noodles.github.com/${owner}/42`);
+        assert.deepEqual(target.locator, { url: `https://github.com/planning-tracking/noodles/${owner}/42` });
+        assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
+    }
+});
+
+test("personal targets preserve their owner type across saved target restoration", async (t) => {
+    const url = "https://github.com/users/example-user/planning/workstreams/42";
+    const target = resolveDocContext(`${url}/documents/12345678-1234-1234-1234-123456789abc`);
+    assert.equal(target.noodleUrl, url);
+    assert.deepEqual(target.locator, {
+        owner: "example-user", owner_type: "user", workstream_number: 42,
+        document_id: "12345678-1234-1234-1234-123456789abc",
+    });
+    assert.deepEqual(target.readArguments, target.locator);
+    assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
+    assert.deepEqual(resolveDocContext(url).readArguments, {
+        owner: "example-user", owner_type: "user", noodle_number: 42,
+    });
+    const path = join(await workspace(t), "target.json");
+    await createTargetStore(path, "session-a").select(target.url);
+    assert.deepEqual(await createTargetStore(path, "session-a").read(), target);
+});
+
+test("neutral targets stay URL-based in source and prompt context after restoration", async (t) => {
+    const session = { sessionId: "session-a", workspacePath: await workspace(t) };
+    for (const suffix of ["", "/documents/12345678-1234-1234-1234-123456789abc"]) {
+        const app = harness(t, session);
+        const opened = await app.open("panel", `https://noodles.github.com/example-user/42${suffix}`);
+        assert.equal(opened.title, `example-user / Noodle 42${suffix ? " / Doc" : ""}`);
+        const restored = harness(t, session);
+        assert.equal((await restored.open("restored")).title, opened.title);
+        const expected = {
+            url: "https://github.com/planning-tracking/noodles/example-user/42",
+            ...(suffix ? { document_id: "12345678-1234-1234-1234-123456789abc" } : {}),
+        };
+        const source = restored.source("restored");
+        const prompt = JSON.parse(restored.prompt().additionalContext).noodleCanvasTargets[0];
+        for (const target of [source, prompt]) {
+            assert.deepEqual(target.locator, expected);
+            assert.deepEqual(target.readArguments, expected);
+            assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
+        }
+    }
+});
+
+test("short-link lookalikes and malformed paths are rejected", () => {
+    for (const value of [
+        "http://noodles.github.com/example-org/42",
+        "https://noodles.github.com.example.com/example-org/42",
+        "https://noodles.github.com@evil.example/example-org/42",
+        "https://user@noodles.github.com/example-org/42",
+        "https://noodles.github.com:444/example-org/42",
+        "https://noodles.github.com./example-org/42",
+        "https://noodles.github.com/example-org",
+        "https://noodles.github.com/example-org/0",
+        "https://noodles.github.com/example-org/9007199254740992",
+        "https://noodles.github.com/orgs/example-org/planning/workstreams/42",
+        "https://noodles.github.com/users/example-user/42",
+        "https://noodles.github.com/example-org/42/documents/invalid",
+        "https://noodles.github.com/example-org/42/%ZZ",
+        "https://noodles.github.com/example-org%2fother/42",
+        "https://github.com/example-org/42",
+        "https://github.com/planning-tracking/noodles/example-org",
+        "https://github.com/planning-tracking/noodles/example-org/0",
+        "https://github.com/planning-tracking/workstreams/example-org/42",
+        "https://github.com//planning-tracking/noodles/example-user/42",
+        "https://github.com/planning-tracking//noodles/example-user/42",
+        "https://noodles.github.com//example-user/42",
+        ...["https://noodles.github.com/example-org/42", noodleUrl, legacyNoodleUrl].flatMap((base) =>
+            ["/../43", "/%2e%2e/43", "/..\\43", "/documents/id%2fother"].map((suffix) => base + suffix)),
+    ]) {
+        assert.throws(() => resolveDocContext(value));
+    }
+});
+
+test("literal tabs and newlines cannot change the selected URL coordinates", () => {
+    for (const control of ["\t", "\r", "\n"]) {
+        for (const base of ["https://noodles.github.com/example-org/42", noodleUrl, legacyNoodleUrl]) {
+            for (const value of [
+                `${base}/.${control}./.${control}./other-org/7`,
+                `${base.slice(0, -2)}4${control}2`,
+                `${base}?view=${control}example`,
+                `${base}#${control}heading`,
+            ]) {
+                assert.throws(() => resolveDocContext(value), {
+                    message: "Use a credential-free HTTPS GitHub Noodle or Doc URL.",
+                });
+            }
+        }
+    }
+});
+
+test("unsafe URLs and unsupported locators are rejected without echoing input", () => {
+    for (const value of [
+        "invalid-sensitive-input", "", null, undefined,
+        docUrl.replace("https:", "http:"),
+        docUrl.replace("https:", "javascript:"),
+        docUrl.replace("github.com", "github.com.example.com"),
+        docUrl.replace("github.com", "example.com"),
+        docUrl.replace("https://", "https://user:secret@"),
+        docUrl.replace("github.com", "github.com:444"),
+        noodleUrl.replace("/42", "/0"),
+        noodleUrl.replace("/42", "/-1"),
+        noodleUrl.replace("/42", "/9007199254740992"),
+        `${noodleUrl}/documents/invalid`,
+        `${docUrl}/extra`,
+        "https://github.com/login",
+    ]) {
+        assert.throws(() => resolveDocContext(value), (error) => {
+            assert.doesNotMatch(error.message, /sensitive-input|secret/);
+            return true;
+        });
+    }
+});
+
+test("prompt context labels exact opened targets without claiming navigation", () => {
+    assert.equal(describeOpenTargets(new Map()), undefined);
+    const result = JSON.parse(describeOpenTargets(new Map([["panel", resolveDocContext(docUrl)]])));
+    const { displayTitle, ...target } = resolveDocContext(docUrl);
+    assert.deepEqual(result.noodleCanvasTargets[0], { instanceId: "panel", ...target });
+    assert.match(result.observation, /no selection reported/);
+});
+
+test("first open requires a target and recreation restores the session selection", async (t) => {
+    const directory = await workspace(t);
+    const path = join(directory, "state", "target.json");
+    const store = createTargetStore(path, "session-a");
+    assert.equal(await store.read(), undefined);
+    await assert.rejects(store.select(), /Supply a Noodle or Doc URL/);
+    await store.select(`${docUrl}?view=example#heading`);
+    assert.equal((await createTargetStore(path, "session-a").select()).url, docUrl);
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { version: 1, sessionId: "session-a", url: docUrl });
+    if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600);
+    await assert.rejects(createTargetStore(path, "session-b").select(), /session mismatch/);
+});
+
+test("invalid targets preserve saved state and the selection queue recovers", async (t) => {
+    const path = join(await workspace(t), "target.json");
+    const store = createTargetStore(path, "session-a");
+    await store.select(docUrl);
+    const before = await readFile(path, "utf8");
+    await assert.rejects(store.select("https://example.com/"));
+    assert.equal(await readFile(path, "utf8"), before);
+    assert.equal((await store.select()).url, docUrl);
+});
+
+test("corrupt and unsupported saved selections surface errors and can be replaced explicitly", async (t) => {
+    const path = join(await workspace(t), "target.json");
+    for (const value of [
+        "not json", "null", '{"version":99}', '{"version":1,"sessionId":"session-a","url":"https://example.com"}',
+    ]) {
+        await writeFile(path, value);
+        const store = createTargetStore(path, "session-a");
+        await assert.rejects(store.select());
+        assert.equal(await readFile(path, "utf8"), value);
+        assert.equal((await store.select(docUrl)).url, docUrl);
+    }
+});
+
+test("concurrent selections persist in request order", async (t) => {
+    const store = createTargetStore(join(await workspace(t), "target.json"), "session-a");
+    const results = await Promise.all([store.select(docUrl), store.select(noodleUrl), store.select()]);
+    assert.deepEqual(results.map((target) => target.url), [docUrl, noodleUrl, noodleUrl]);
+    assert.equal((await store.read()).url, noodleUrl);
+});
+
+test("unreadable state and unwritable workspace fail explicitly", async (t) => {
+    const directory = await workspace(t);
+    await assert.rejects(createTargetStore(directory, "session-a").read(), /Could not read/);
+    const file = join(directory, "file");
+    await writeFile(file, "");
+    await assert.rejects(createTargetStore(join(file, "target.json"), "session-a").select(docUrl), /Could not save/);
+});
+
+class CanvasError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+    }
+}
+
+function harness(t, session, extraOptions = {}) {
+    const instances = new Set();
+    const config = createDocCanvas({
+        createCanvas: (canvas) => canvas,
+        CanvasError,
+        getSession: () => session,
+        apiClient: {},
+        ...extraOptions,
+    });
+    if (t && typeof t.after === "function") {
+        t.after(() => {
+            for (const id of instances) {
+                config.canvases[0].onClose({ instanceId: id });
+            }
+        });
+    }
+    return {
+        canvas: config.canvases[0],
+        hooks: config.hooks,
+        prompt: () => config.hooks.onUserPromptSubmitted(),
+        postToolUse: (input) => config.hooks.onPostToolUse(input),
+        attach: (value) => { session = value; },
+        open(instanceId, url) {
+            instances.add(instanceId);
+            return config.canvases[0].open({ sessionId: session?.sessionId ?? "session-a", instanceId, input: url === undefined ? {} : { url } });
+        },
+        source(instanceId) {
+            return config.canvases[0].actions[0].handler({ sessionId: session.sessionId, instanceId });
+        },
+    };
+}
+
+test("early callbacks fail promptly, then opening works after joinSession attaches", async (t) => {
+    const app = harness(t);
+    assert.equal(app.prompt(), undefined);
+    await assert.rejects(app.open("panel", docUrl), { code: "session_initializing" });
+    app.attach({ sessionId: "session-a", workspacePath: await workspace(t) });
+    const opened = await app.open("panel", docUrl);
+    assert.match(opened.url, /^http:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]{64}$/);
+    assert.equal(opened.targetUrl, docUrl);
+});
+
+test("missing workspace and cross-session callbacks cannot select or expose targets", async (t) => {
+    const app = harness(t, { sessionId: "session-a" });
+    await assert.rejects(app.open("panel", docUrl), { code: "workspace_unavailable" });
+    app.attach({ sessionId: "session-a", workspacePath: "relative-path" });
+    await assert.rejects(app.open("panel", docUrl), { code: "workspace_unavailable" });
+    await assert.rejects(app.canvas.open({ sessionId: "session-b", instanceId: "panel", input: { url: docUrl } }), { code: "session_mismatch" });
+});
+
+test("fresh panels and extension recreation restore the selected target and hook context", async (t) => {
+    const session = { sessionId: "session-a", workspacePath: await workspace(t) };
+    const app = harness(t, session);
+    assert.equal(app.canvas.id, "noodle-doc");
+    assert.equal(app.canvas.inputSchema.additionalProperties, false);
+    assert.equal(app.canvas.actions[0].name, "get_source");
+    assert.throws(() => app.source("missing"), { code: "target_not_open" });
+    await app.open("doc", docUrl);
+    await app.open("noodle", noodleUrl);
+    assert.equal(app.source("doc").readTool, "noodle_get_doc");
+    assert.equal(app.source("noodle").readTool, "noodle_get");
+    const context = JSON.parse(app.prompt().additionalContext);
+    assert.equal(context.noodleCanvasTargets.length, 2);
+    await assert.rejects(app.open("doc", "invalid"), { code: "target_open_failed" });
+    assert.equal(app.source("doc").url, docUrl);
+    app.canvas.onClose({ instanceId: "doc" });
+    assert.throws(() => app.source("doc"), { code: "target_not_open" });
+    app.canvas.onClose({ instanceId: "noodle" });
+    assert.equal(app.prompt(), undefined);
+    const restarted = harness(t, session);
+    assert.equal((await restarted.open("fresh")).targetUrl, noodleUrl);
+    assert.equal(restarted.source("fresh").url, noodleUrl);
+    assert.equal(JSON.parse(restarted.prompt().additionalContext).noodleCanvasTargets[0].url, noodleUrl);
+});
+
+test("rehydrating an explicit target is idempotent and keeps precise per-panel context", async (t) => {
+    const session = { sessionId: "session-a", workspacePath: await workspace(t) };
+    const app = harness(t, session);
+    await app.open("panel", docUrl);
+    const restarted = harness(t, session);
+    const first = await restarted.open("panel", docUrl);
+    const second = await restarted.open("panel", docUrl);
+    assert.equal(first.url, second.url);
+    assert.equal(first.targetUrl, docUrl);
+    assert.equal(JSON.parse(restarted.prompt().additionalContext).noodleCanvasTargets.length, 1);
+});
+
+test("closing during a pending reopen keeps the panel out of prompt and source context", async (t) => {
+    const app = harness(t, { sessionId: "session-a", workspacePath: await workspace(t) });
+    await app.open("panel", docUrl);
+    const reopening = app.open("panel", noodleUrl);
+    app.canvas.onClose({ instanceId: "panel" });
+    assert.equal(app.prompt(), undefined);
+    assert.throws(() => app.source("panel"), { code: "target_not_open" });
+    await assert.rejects(reopening, { code: "target_open_cancelled" });
+    assert.equal(app.prompt(), undefined);
+    assert.throws(() => app.source("panel"), { code: "target_not_open" });
+    assert.equal((await app.open("fresh")).targetUrl, noodleUrl);
+});
+
+test("an older pending open cannot publish after the same panel is closed and opened again", async (t) => {
+    const app = harness(t, { sessionId: "session-a", workspacePath: await workspace(t) });
+    await app.open("panel", docUrl);
+    const reopening = app.open("panel", noodleUrl);
+    app.canvas.onClose({ instanceId: "panel" });
+    const latest = app.open("panel", docUrl);
+    await assert.rejects(reopening, { code: "target_open_cancelled" });
+    assert.equal(app.prompt(), undefined);
+    assert.throws(() => app.source("panel"), { code: "target_not_open" });
+    assert.equal((await latest).targetUrl, docUrl);
+    assert.equal(app.source("panel").url, docUrl);
+    assert.equal(JSON.parse(app.prompt().additionalContext).noodleCanvasTargets.length, 1);
+});
+
+test("extension manifest declares the com.github.noodles session github authentication capability", async () => {
+    const manifestUrl = new URL("../com.github.copilot/extensions/noodle-doc/manifest.json", import.meta.url);
+    const manifest = JSON.parse(await readFile(manifestUrl, "utf8"));
+    assert.equal(manifest.id, "com.github.noodles");
+    assert.deepEqual(manifest.engines, { "github-app": "^0.2.0" });
+    assert.deepEqual(manifest.activations, [{
+        id: "session",
+        owner: "session",
+        entry: { node: "./extension.mjs" },
+        authentication: { resources: ["github"] },
+    }]);
+});
+
+test("GitHub auth resolver prefers @github/copilot-app, falls back to env and gh CLI, and never leaks secrets", async () => {
+    const appResolver = createGitHubAuthResolver({
+        importCopilotApp: async () => ({
+            getHost: async () => ({
+                authentication: {
+                    getSessionAccount: async () => ({ id: "acct-2", host: "github.com" }),
+                    listAccounts: async () => [
+                        { id: "acct-1", host: "enterprise.example.com" },
+                        { id: "acct-2", host: "github.com" },
+                    ],
+                    getAccessToken: async ({ accountId }) => ({ accessToken: `app-token-${accountId}` }),
+                },
+            }),
+        }),
+        env: { GH_TOKEN: "env-token-should-not-win" },
+    });
+    assert.equal(await appResolver.resolveToken(), "app-token-acct-2");
+
+    const envResolver = createGitHubAuthResolver({
+        importCopilotApp: async () => { throw new Error("not allowlisted"); },
+        env: { GH_TOKEN: "  gh-env-token-123  " },
+    });
+    assert.equal(await envResolver.resolveToken(), "gh-env-token-123");
+
+    let ghCalls = 0;
+    let capturedEnv = null;
+    const cliResolver = createGitHubAuthResolver({
+        importCopilotApp: async () => ({ getHost: () => null }),
+        env: { GH_TOKEN: "   ", GITHUB_TOKEN: "\n", PATH: "/usr/bin" },
+        runGh: async (args, options) => {
+            ghCalls++;
+            capturedEnv = options.env;
+            assert.deepEqual(args, ["auth", "token", "-h", "github.com"]);
+            return "gho_cli_token_abc\n";
+        },
+    });
+    assert.equal(await cliResolver.resolveToken(), "gho_cli_token_abc");
+    assert.equal(await cliResolver.resolveToken(), "gho_cli_token_abc");
+    assert.equal(ghCalls, 1);
+    assert.equal("GH_TOKEN" in capturedEnv, false);
+    assert.equal("GITHUB_TOKEN" in capturedEnv, false);
+    assert.equal(capturedEnv.PATH, "/usr/bin");
+
+    cliResolver.clearCache();
+    assert.equal(await cliResolver.resolveToken(), "gho_cli_token_abc");
+    assert.equal(ghCalls, 2);
+
+    const failingResolver = createGitHubAuthResolver({
+        importCopilotApp: async () => { throw new Error("secret-host-token"); },
+        env: {},
+        runGh: async () => "invalid token with spaces and secret-cli-output",
+    });
+    await assert.rejects(failingResolver.resolveToken(), (err) => {
+        assert.doesNotMatch(err.message, /secret-host-token|secret-cli-output/);
+        assert.match(err.message, /GitHub authentication unavailable/);
+        return true;
+    });
+
+    assert.equal(validateOpaqueToken("valid_token_123"), "valid_token_123");
+    assert.equal(validateOpaqueToken("bad token"), null);
+    assert.equal(validateOpaqueToken(""), null);
+    assert.deepEqual(filterCredentialEnv({ GH_TOKEN: "x", github_token: "y", HOME: "/tmp" }), { HOME: "/tmp" });
+});
+
+test("Noodle API client resolves organization and personal Noodles, Docs, HTML Docs, Doodles, and Decisions", async () => {
+    const requests = [];
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-secret-token" },
+        fetchImpl: async (url, options) => {
+            requests.push({ url, headers: options.headers });
+            const parsed = new URL(url);
+            if (parsed.pathname === "/users/example-user") {
+                return new Response(JSON.stringify({ login: "example-user", type: "User" }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42") {
+                return new Response(JSON.stringify({
+                    id: "ws-42",
+                    number: 42,
+                    title: "Personal Roadmap",
+                    overview_document_id: "00000000-0000-0000-0000-000000000001",
+                    html_url: "https://noodles.github.com/example-user/42",
+                    owner: { login: "example-user" },
+                }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/docs") {
+                return new Response(JSON.stringify([
+                    { id: "doc-1", title: "Untitled corkboard", type: "document", parent_id: null, position: 0, html_url: "https://noodles.github.com/example-user/42/documents/doc-1" },
+                    { id: "html-1", title: "Dashboard", type: "html", parent_id: null, position: 1, html_url: "https://noodles.github.com/example-user/42/documents/html-1" },
+                    { id: "board-1", title: "Untitled corkboard", type: "corkboard", parent_id: null, position: 2, html_url: "https://noodles.github.com/example-user/42/documents/board-1" },
+                    { id: "board-2", title: "Untitled corkboard notes", type: "doodle" },
+                ]), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/decisions") {
+                return new Response(JSON.stringify([
+                    { id: "dec-1", title: "Use loopback server", status: "resolved" },
+                ]), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/status-updates") {
+                return new Response(JSON.stringify({
+                    status_updates: [
+                        { id: "upd-1", title: "Week 1 Update", status: "on_track", markdown: "All systems green." },
+                    ],
+                }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/status-updates/upd-1") {
+                return new Response(JSON.stringify({
+                    id: "upd-1",
+                    title: "Week 1 Update",
+                    status: "on_track",
+                    markdown: "All systems green.",
+                }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/agent-participations") {
+                return new Response(JSON.stringify({
+                    participations: [
+                        {
+                            actor: { login: "octocat", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4" },
+                            client_display_name: "Copilot App",
+                            summary: "Reviewing spec",
+                            document: { id: "doc-1" },
+                        },
+                    ],
+                }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/docs/doc-1") {
+                return new Response(JSON.stringify({ id: "doc-1", title: "Spec", format: "markdown", markdown: "# Hello" }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/docs/html-1/html") {
+                return new Response(JSON.stringify({ id: "html-1", title: "Dashboard", html: "<h1>Metrics</h1>", base_sequence: "2" }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/docs/board-1/corkboard") {
+                return new Response(JSON.stringify({ id: "board-1", title: "Untitled corkboard", shapes: [], connectors: [] }), { status: 200 });
+            }
+            if (parsed.pathname === "/users/example-user/workstreams/42/decisions/dec-1") {
+                return new Response(JSON.stringify({ id: "dec-1", title: "Use loopback server", status: "resolved", markdown: "Decided." }), { status: 200 });
+            }
+            return new Response("Not Found", { status: 404 });
+        },
+    });
+
+    const neutralTarget = resolveDocContext("https://noodles.github.com/example-user/42");
+    const overview = await client.fetchNoodleOverview(neutralTarget);
+    assert.equal(overview.ownerType, "user");
+    assert.equal(overview.noodle.title, "Personal Roadmap");
+    assert.deepEqual(overview.docs.map((doc) => doc.title), [
+        "Untitled corkboard", "Dashboard", "Untitled doodle", "Untitled corkboard notes",
+    ]);
+    assert.equal(overview.decisions.length, 1);
+    assert.equal(overview.statusUpdates.length, 1);
+    assert.equal(overview.statusUpdates[0].title, "Week 1 Update");
+    assert.equal(overview.agentParticipations.length, 1);
+    assert.equal(overview.agentParticipations[0].actor.login, "octocat");
+    assert.equal(overview.agentParticipations[0].document.id, "doc-1");
+
+    const updRes = await client.fetchStatusUpdate(neutralTarget, "upd-1");
+    assert.equal(updRes.kind, "status_update");
+    assert.equal(updRes.statusUpdate.title, "Week 1 Update");
+
+    const presenceRes = await client.fetchAgentParticipations(neutralTarget);
+    assert.equal(presenceRes.agentParticipations.length, 1);
+    assert.equal(presenceRes.agentParticipations[0].actor.login, "octocat");
+
+    let participationsStatus = 403;
+    let docsStatus = 200;
+    const optionalParticipationsClient = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-secret-token" },
+        fetchImpl: async (url) => {
+            const parsed = new URL(url);
+            if (parsed.pathname === "/orgs/example-org/workstreams/42") {
+                return new Response(JSON.stringify({ id: "ws-42", number: 42, title: "Org Noodle" }), { status: 200 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/docs") {
+                return docsStatus === 200
+                    ? new Response(JSON.stringify([]), { status: 200 })
+                    : new Response("Forbidden", { status: docsStatus });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/agent-participations" ||
+                parsed.pathname === "/orgs/example-org/workstreams/42/status-updates") {
+                return new Response("Error", { status: participationsStatus });
+            }
+            return new Response(JSON.stringify([]), { status: 200 });
+        },
+    });
+    const orgTarget = resolveDocContext(noodleUrl);
+    const fallbackOverview = await optionalParticipationsClient.fetchNoodleOverview(orgTarget);
+    assert.deepEqual(fallbackOverview.agentParticipations, []);
+    assert.deepEqual(fallbackOverview.statusUpdates, []);
+    assert.deepEqual(await optionalParticipationsClient.fetchAgentParticipations(orgTarget), { agentParticipations: [] });
+    participationsStatus = 502;
+    const transientDegradedOverview = await optionalParticipationsClient.fetchNoodleOverview(orgTarget);
+    assert.equal(transientDegradedOverview.agentParticipations, null);
+    assert.equal(transientDegradedOverview.statusUpdates, null);
+    await assert.rejects(optionalParticipationsClient.fetchAgentParticipations(orgTarget), (err) => {
+        assert.ok(err instanceof NoodleApiError);
+        assert.equal(err.status, 502);
+        return true;
+    });
+    docsStatus = 403;
+    await assert.rejects(optionalParticipationsClient.fetchNoodleOverview(orgTarget), (err) => {
+        assert.ok(err instanceof NoodleApiError);
+        assert.equal(err.status, 403);
+        return true;
+    });
+
+    const docRes = await client.fetchDoc(neutralTarget, "doc-1", "document");
+    assert.equal(docRes.kind, "document");
+    assert.equal(docRes.document.markdown, "# Hello");
+
+    const htmlRes = await client.fetchDoc(neutralTarget, "html-1", "html");
+    assert.equal(htmlRes.kind, "html");
+    assert.equal(htmlRes.document.html, "<h1>Metrics</h1>");
+
+    for (const type of ["corkboard", "doodle"]) {
+        const doodle = await client.fetchDoc(neutralTarget, "board-1", type);
+        assert.equal(doodle.kind, "doodle");
+        assert.equal(doodle.document.title, "Untitled doodle");
+    }
+
+    const decRes = await client.fetchDecision(neutralTarget, "dec-1");
+    assert.equal(decRes.kind, "decision");
+    assert.equal(decRes.decision.title, "Use loopback server");
+
+    assert.ok(requests.every((r) => r.headers.Authorization === "Bearer test-secret-token"));
+});
+
+test("loopback server enforces token, Host/Origin checks, serves viewer HTML, and tracks in-panel navigation", async (t) => {
+    const session = { sessionId: "session-a", workspacePath: await workspace(t) };
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    const secondDocId = "87654321-4321-4321-4321-cba987654321";
+
+    let activeAgentParticipations = [
+        {
+            actor: { login: "octocat", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4" },
+            client_display_name: "Copilot App",
+            summary: "Drafting overview",
+            document: { id: docId },
+        },
+    ];
+
+    const fakeApiClient = {
+        fetchNoodleOverview: async () => ({
+            owner: "example-org",
+            number: 42,
+            ownerType: "organization",
+            noodle: {
+                id: "noodle-42",
+                number: 42,
+                title: "Platform Noodle",
+                overview_document_id: docId,
+                html_url: "https://noodles.github.com/example-org/42",
+                owner: { login: "example-org" },
+            },
+            docs: [
+                { id: secondDocId, title: "Architecture Spec", type: "document", parent_id: null, position: 0 },
+            ],
+            decisions: [
+                { id: "dec-99", title: "Adopt Token Loopback", status: "resolved" },
+            ],
+            statusUpdates: [
+                { id: "upd-77", title: "Weekly Rollout", status: "on_track", markdown: "All green." },
+            ],
+            agentParticipations: activeAgentParticipations,
+        }),
+        fetchDoc: async (_target, id) => ({
+            kind: "document",
+            document: { id, title: id === secondDocId ? "Architecture Spec" : "Platform Noodle", markdown: "# Content", base_sequence: "5" },
+        }),
+        fetchDecision: async (_target, id) => ({
+            kind: "decision",
+            decision: { id, title: "Adopt Token Loopback", status: "resolved", markdown: "Approved." },
+        }),
+        fetchStatusUpdate: async (_target, id) => ({
+            kind: "status_update",
+            statusUpdate: { id, title: "Weekly Rollout", status: "on_track", markdown: "All green." },
+        }),
+        fetchAgentParticipations: async () => ({
+            agentParticipations: activeAgentParticipations,
+        }),
+    };
+
+    const app = harness(t, session, { apiClient: fakeApiClient });
+    const opened = await app.open("panel", noodleUrl);
+    assert.equal(opened.title, "Platform Noodle");
+    const openedDoc = await app.open("doc-panel", `${noodleUrl}/documents/${secondDocId}`);
+    assert.equal(openedDoc.title, "Architecture Spec");
+    const parsedUrl = new URL(opened.url);
+    const origin = parsedUrl.origin;
+    const token = new URLSearchParams(parsedUrl.hash.slice(1)).get("token");
+    assert.ok(token && token.length === 64);
+
+    const htmlRes = await fetch(`${origin}/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /Noodle \/ Doc/);
+    assert.match(html, /<link rel="stylesheet" href="\/assets\/viewer\.css">/);
+    assert.match(html, /<script type="module" src="\/assets\/viewer-app\.mjs"><\/script>/);
+    assert.doesNotMatch(html, /example-org/);
+    assert.doesNotMatch(html, new RegExp(token));
+
+    for (const [assetPath, expectedType] of [
+        ["/assets/viewer.css", "text/css; charset=utf-8"],
+        ["/assets/Fraunces-variable.woff2", "font/woff2"],
+        ["/assets/viewer-app.mjs", "text/javascript; charset=utf-8"],
+        ["/assets/viewer-editor.mjs", "text/javascript; charset=utf-8"],
+        ["/assets/markdown-render.mjs", "text/javascript; charset=utf-8"],
+    ]) {
+        const assetRes = await fetch(`${origin}${assetPath}`);
+        assert.equal(assetRes.status, 200);
+        assert.equal(assetRes.headers.get("content-type"), expectedType);
+        assert.equal(assetRes.headers.get("cache-control"), "no-store");
+        assert.equal(assetRes.headers.get("x-content-type-options"), "nosniff");
+        const assetText = await assetRes.text();
+        assert.ok(assetText.length > 0);
+        assert.doesNotMatch(assetText, new RegExp(token));
+
+        const headRes = await fetch(`${origin}${assetPath}`, { method: "HEAD" });
+        assert.equal(headRes.status, 200);
+        assert.equal(await headRes.text(), "");
+
+        const postAssetRes = await fetch(`${origin}${assetPath}`, { method: "POST" });
+        assert.equal(postAssetRes.status, 405);
+        assert.equal(postAssetRes.headers.get("allow"), "GET, HEAD");
+    }
+
+    assert.equal((await fetch(`${origin}/assets/unknown.mjs`)).status, 404);
+
+    const badAssetOriginStatus = await new Promise((resolve, reject) => {
+        httpRequest(`${origin}/assets/viewer-app.mjs`, {
+            headers: { Origin: "https://evil.example.com" },
+        }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+        }).on("error", reject).end();
+    });
+    assert.equal(badAssetOriginStatus, 403);
+
+    const unauthRes = await fetch(`${origin}/api/noodle`);
+    assert.equal(unauthRes.status, 403);
+    const wrongTokenRes = await fetch(`${origin}/api/noodle`, {
+        headers: { [canvasTokenHeader]: "0".repeat(64) },
+    });
+    assert.equal(wrongTokenRes.status, 403);
+
+    const badOriginStatus = await new Promise((resolve, reject) => {
+        httpRequest(`${origin}/api/noodle`, {
+            headers: {
+                [canvasTokenHeader]: token,
+                Origin: "https://evil.example.com",
+            },
+        }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+        }).on("error", reject).end();
+    });
+    assert.equal(badOriginStatus, 403);
+
+    const noodleRes = await fetch(`${origin}/api/noodle`, {
+        headers: { [canvasTokenHeader]: token },
+    });
+    assert.equal(noodleRes.status, 200);
+    const noodleData = await noodleRes.json();
+    assert.equal(noodleData.noodle.title, "Platform Noodle");
+
+    const docRes = await fetch(`${origin}/api/doc?id=${secondDocId}&type=document`, {
+        headers: { [canvasTokenHeader]: token },
+    });
+    assert.equal(docRes.status, 200);
+    assert.equal((await docRes.json()).document.title, "Architecture Spec");
+
+    const selectRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: secondDocId,
+            title: "Architecture Spec",
+            pageType: "document",
+        }),
+    });
+    assert.equal(selectRes.status, 200);
+
+    const activeSource = app.source("panel");
+    assert.equal(activeSource.readTool, "noodle_get_doc");
+    assert.equal(activeSource.locator.document_id, secondDocId);
+    assert.equal(activeSource.activeSelection.title, "Architecture Spec");
+    assert.match(activeSource.observation, /Selected in the panel/);
+
+    const promptContext = JSON.parse(app.prompt().additionalContext);
+    assert.equal(promptContext.noodleCanvasTargets[0].locator.document_id, secondDocId);
+    assert.match(promptContext.observation, /activeSelection/);
+
+    for (const [pageType, expectedTool] of [
+        ["html", "noodle_get_doc_html"],
+        ["corkboard", "noodle_get_doodle"],
+        ["doodle", "noodle_get_doodle"],
+        ["document", "noodle_get_doc"],
+    ]) {
+        const typeRes = await fetch(`${origin}/api/select`, {
+            method: "POST",
+            headers: {
+                [canvasTokenHeader]: token,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                kind: "doc",
+                id: secondDocId,
+                title: "Typed Page",
+                pageType,
+            }),
+        });
+        assert.equal(typeRes.status, 200);
+        assert.equal(app.source("panel").readTool, expectedTool);
+    }
+
+    const selectDecRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "decision",
+            id: "dec-99",
+            title: "Adopt Token Loopback",
+        }),
+    });
+    assert.equal(selectDecRes.status, 200);
+    assert.equal(app.source("panel").readTool, "noodle_get_decision");
+    assert.equal(app.source("panel").locator.decision_id, "dec-99");
+
+    // Reopening the same target URL preserves in-panel activeSelection in both get_source and onUserPromptSubmitted.
+    for (const [selectPayload, expectedTool, checkTarget] of [
+        [
+            { kind: "doc", id: secondDocId, title: "Architecture Spec", pageType: "document" },
+            "noodle_get_doc",
+            (target) => assert.equal(target.locator.document_id, secondDocId),
+        ],
+        [
+            { kind: "decisions", title: "Decisions" },
+            "noodle_list_decisions",
+            (target) => assert.equal(target.activeSelection.kind, "decisions"),
+        ],
+    ]) {
+        const reopenSelectRes = await fetch(`${origin}/api/select`, {
+            method: "POST",
+            headers: {
+                [canvasTokenHeader]: token,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(selectPayload),
+        });
+        assert.equal(reopenSelectRes.status, 200);
+
+        await app.open("panel", noodleUrl);
+
+        const preservedOverview = await (await fetch(`${origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: token },
+        })).json();
+        assert.equal(preservedOverview.activeSelection.kind, selectPayload.kind);
+
+        const reopenedSource = app.source("panel");
+        assert.equal(reopenedSource.readTool, expectedTool);
+        assert.equal(reopenedSource.activeSelection.kind, selectPayload.kind);
+        assert.equal(reopenedSource.observation, "Selected in the panel.");
+        checkTarget(reopenedSource);
+
+        const reopenedPrompt = JSON.parse(app.prompt().additionalContext);
+        assert.equal(reopenedPrompt.noodleCanvasTargets[0].readTool, expectedTool);
+        assert.equal(reopenedPrompt.noodleCanvasTargets[0].activeSelection.kind, selectPayload.kind);
+        checkTarget(reopenedPrompt.noodleCanvasTargets[0]);
+    }
+
+    assert.equal((await fetch(`${origin}/api/presence`)).status, 403);
+    assert.equal((await fetch(`${origin}/api/presence`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token },
+    })).status, 405);
+    activeAgentParticipations = [
+        {
+            actor: { login: "hubot", avatar_url: "https://avatars.githubusercontent.com/u/2?v=4" },
+            client_display_name: "Copilot CLI",
+            summary: "Updating architecture spec",
+            document: { id: secondDocId },
+        },
+    ];
+    const presenceHttpRes = await fetch(`${origin}/api/presence`, {
+        headers: { [canvasTokenHeader]: token },
+    });
+    assert.equal(presenceHttpRes.status, 200);
+    const presencePayload = await presenceHttpRes.json();
+    assert.equal(presencePayload.agentParticipations.length, 1);
+    assert.equal(presencePayload.agentParticipations[0].actor.login, "hubot");
+
+    assert.equal((await fetch(`${origin}/api/status-update`, {
+        headers: { [canvasTokenHeader]: token },
+    })).status, 400);
+    const statusUpdateRes = await fetch(`${origin}/api/status-update?id=upd-77`, {
+        headers: { [canvasTokenHeader]: token },
+    });
+    assert.equal(statusUpdateRes.status, 200);
+    assert.equal((await statusUpdateRes.json()).statusUpdate.title, "Weekly Rollout");
+
+    for (const [kind, id, title, expectedReadTool] of [
+        ["decisions", undefined, "Decisions", "noodle_list_decisions"],
+        ["updates", undefined, "Updates", null],
+        ["status_update", "upd-77", "Weekly Rollout", null],
+    ]) {
+        const navSelectRes = await fetch(`${origin}/api/select`, {
+            method: "POST",
+            headers: {
+                [canvasTokenHeader]: token,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ kind, ...(id ? { id } : {}), title }),
+        });
+        assert.equal(navSelectRes.status, 200);
+        assert.equal(app.source("panel").activeSelection.kind, kind);
+        assert.equal(app.source("panel").readTool, expectedReadTool);
+        if (expectedReadTool === null) {
+            assert.equal(app.source("panel").readArguments, null);
+            assert.deepEqual(app.source("panel").requiredToolInputProperties, []);
+        }
+    }
+
+    const legacyDecisionsTarget = buildActiveTarget(resolveDocContext(legacyNoodleUrl), { kind: "decisions" });
+    assert.equal(legacyDecisionsTarget.readTool, "noodle_list_decisions");
+    assert.deepEqual(legacyDecisionsTarget.readArguments, { owner: "example-org", workstream_number: 42 });
+
+    for (const invalidBody of [
+        { kind: "doc", id: "not-a-uuid" },
+        { kind: "doc", id: secondDocId, pageType: "unknown-type" },
+        { kind: "decision", id: "../bad/id" },
+        { kind: "status_update", id: "../bad/id" },
+        { kind: "overview", id: "not-a-uuid" },
+    ]) {
+        const badSelect = await fetch(`${origin}/api/select`, {
+            method: "POST",
+            headers: {
+                [canvasTokenHeader]: token,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(invalidBody),
+        });
+        assert.equal(badSelect.status, 400);
+    }
+});
+
+test("modular viewer shell, Markdown renderer, and presence helpers render safely without inline script monoliths", async () => {
+    const html = renderViewerHtml({ initialTitle: 'Spec <"Alpha">' });
+    assert.match(html, /<title>Spec &lt;&quot;Alpha&quot;&gt;<\/title>/);
+    assert.doesNotMatch(html, /class="app-header"/);
+    assert.doesNotMatch(html, /class="sidebar-tabs"/);
+    assert.match(html, /class="workstream-sidebar-header noodle-nav-header"/);
+    assert.match(html, /viewBox="0 0 24 24"[^>]*><path d="M1 5\.50025C3\.5 11\.5 4 2\.00047 8\.955 4\.09083/);
+    assert.match(html, /class="workstream-top-nav"/);
+    assert.match(html, /id="noodle-home-btn"/);
+    assert.match(html, /class="noodles-page-header-frame"/);
+    assert.match(html, /id="sidebar-expand-btn"[^>]*\bhidden\b/);
+    assert.doesNotMatch(html, /<aside[^>]*class="[^"]*\bcollapsed\b/);
+    assert.match(html, /class="sidebar-resizer"[^>]*role="separator"[^>]*aria-orientation="vertical"[^>]*aria-valuemin="160"[^>]*aria-valuemax="440"[^>]*aria-valuenow="240"/);
+
+    const cssText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer.css", import.meta.url), "utf8");
+    assert.match(cssText, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+    assert.match(cssText, /--bg-inset:\s*var\(--background-color-neutral-muted,\s*var\(--background-color-control-transparent-hover,\s*rgba\(175,\s*184,\s*193,\s*0\.2\)\)\);/);
+    assert.match(cssText, /--bg-selected:\s*var\(--background-color-control-transparent-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);/);
+    assert.doesNotMatch(cssText, /--background-color-inset/);
+    assert.match(cssText, /:root:not\(\[data-color-mode="light"\]\):not\(\[data-theme-tone="light"\]\)/);
+    assert.match(cssText, /html\[data-color-mode="dark"\],\s*html\[data-theme-tone="dark"\]/);
+    assert.match(cssText, /\.app-shell\s*\{[\s\S]*?background:\s*var\(--bg-default\);/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--border-muted\);[\s\S]*?background:\s*var\(--bg-default\);/);
+    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*0;[\s\S]*?border-radius:\s*0;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?box-shadow:\s*none;/);
+    assert.match(cssText, /\.workstream-brand\s*\{[\s\S]*?font-family:\s*var\(--font-mono-stack\);[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;[\s\S]*?color:\s*var\(--fg-muted\);/);
+    assert.match(cssText, /\.workstream-top-nav\s*\{[\s\S]*?margin-bottom:\s*12px;[\s\S]*?border-bottom:\s*none;/);
+    assert.match(cssText, /\.nav-group-label\s*\{[\s\S]*?font-size:\s*12px;[\s\S]*?text-transform:\s*none;/);
+    assert.match(cssText, /\.nav-item\.active\s*\{[\s\S]*?background:\s*var\(--bg-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);[\s\S]*?color:\s*var\(--fg-default\);[\s\S]*?font-weight:\s*500;/);
+    assert.doesNotMatch(cssText, /\.leaf-page-label::before/);
+    assert.match(cssText, /\.nav-section-header\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;/);
+    assert.match(cssText, /\.bookmark-blue\s*\{\s*color:\s*#0969da;\s*\}/);
+    assert.match(cssText, /@font-face\s*\{[\s\S]*?font-family:\s*"Fraunces";[\s\S]*?src:\s*url\("\/assets\/Fraunces-variable\.woff2"\)\s*format\("woff2"\);/);
+    assert.match(cssText, /--font-display-stack:\s*"Fraunces",\s*Georgia,\s*"Times New Roman",\s*serif;/);
+    assert.doesNotMatch(cssText, /--font-sans-display/);
+    assert.match(cssText, /\.page-header-tab\s*\{[\s\S]*?padding:\s*4px 10px;[\s\S]*?border-radius:\s*6px;[\s\S]*?background:\s*var\(--bg-inset\);[\s\S]*?color:\s*var\(--fg-default\);/);
+    assert.match(cssText, /\.content-container\s*\{[\s\S]*?max-width:\s*700px;[\s\S]*?padding:\s*16px 32px 64px;/);
+    assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-stack\);[\s\S]*?font-size:\s*16px;/);
+    assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-display-stack\);[\s\S]*?font-variation-settings:\s*'WONK'\s*0,\s*'SOFT'\s*100;\s*\}/);
+    assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;[\s\S]*?color:\s*color-mix\(in srgb,\s*var\(--fg-default\)\s*85%,\s*transparent\);/);
+    assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h2\s*\{[\s\S]*?font-size:\s*25px;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h3\s*\{[\s\S]*?font-size:\s*21px;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h4\s*\{[\s\S]*?font-size:\s*18px;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body li\.task-list-item input\[type="checkbox"\]\s*\{[\s\S]*?appearance:\s*none;[\s\S]*?border-radius:\s*4px;/);
+    assert.match(cssText, /\.markdown-body code\s*\{[\s\S]*?font-size:\s*0\.875em;[\s\S]*?padding:\s*0\.125em 0\.375em;[\s\S]*?border-radius:\s*6px;/);
+    assert.match(cssText, /\.markdown-body blockquote\s*\{[\s\S]*?margin:\s*20px 0;[\s\S]*?padding:\s*0 16px;[\s\S]*?border-left:\s*4px solid var\(--border-muted\);/);
+    assert.match(cssText, /\.markdown-body a\s*\{[\s\S]*?text-decoration:\s*underline;[\s\S]*?text-underline-offset:\s*0\.15em;/);
+    assert.match(cssText, /\.sidebar:not\(\.collapsed\)\.compact-rail/);
+    assert.match(cssText, /@media\s*\(max-width:\s*680px\)/);
+    assert.match(cssText, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto/);
+    assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?flex:\s*1\s+1\s+auto;[\s\S]*?text-overflow:\s*ellipsis;/);
+    assert.doesNotMatch(cssText, /\.nav-item\.has-trailing\s+\.nav-item-title/);
+
+    const renderedMd = renderMarkdownToHtml([
+        "# Heading",
+        "",
+        "Line one",
+        "Line two with **bold",
+        "spanning lines**, `code`, [safe](https://github.com), and [bad](javascript:alert(1)).",
+        "",
+        "- Top item",
+        "  - [ ] Nested open task",
+        "  - [x] Nested done task",
+        "",
+        "| Col | Val |",
+        "| --- | --- |",
+        "| A | `1` |",
+    ].join("\n"));
+    assert.match(renderedMd, /<h1>Heading<\/h1>/);
+    assert.match(renderedMd, /Line one<br>Line two with <strong>bold<br>spanning lines<\/strong>/);
+    assert.match(renderedMd, /href="https:\/\/github\.com\/"/);
+    assert.match(renderedMd, /href="#"/);
+    assert.doesNotMatch(renderedMd, /javascript:/);
+    assert.match(renderedMd, /<ul[^>]*>[\s\S]*<ul[^>]*>/);
+    assert.match(renderedMd, /<input type="checkbox" disabled aria-labelledby="task-item-label-0">/);
+    assert.match(renderedMd, /<input type="checkbox" disabled aria-labelledby="task-item-label-1" checked>/);
+    assert.match(renderedMd, /<table><thead><tr><th>Col<\/th><th>Val<\/th><\/tr><\/thead>/);
+
+    const prefixedMd = renderMarkdownToHtml("- [x] Scoped task", { idPrefix: "update-2-task-label" });
+    assert.match(prefixedMd, /<input type="checkbox" disabled aria-labelledby="update-2-task-label-0" checked>/);
+    assert.match(prefixedMd, /<span class="task-item-text" id="update-2-task-label-0">Scoped task<\/span>/);
+
+    // Balanced parentheses, optional link/image titles, and backslash-escaped punctuation.
+    const inlineHardened = renderInlineMarkdown(
+        String.raw`See [Wiki](https://en.wikipedia.org/wiki/Foo_(bar) "Wiki Title"), ![Diagram](https://example.com/a_(b).png 'Img Title'), and literal \*not italic\* \_not em\_ \~not strike\~ \`not code\` \[not link\](https://example.com) \\backslash`,
+        { includeSourceSpans: true },
+    );
+    assert.match(inlineHardened, /<a href="https:\/\/en\.wikipedia\.org\/wiki\/Foo_\(bar\)" title="Wiki Title" data-md-href="https:\/\/en\.wikipedia\.org\/wiki\/Foo_\(bar\)" data-md-title="Wiki Title" target="_blank" rel="noopener noreferrer">Wiki<\/a>/);
+    assert.match(inlineHardened, /<a href="https:\/\/example\.com\/a_\(b\)\.png" title="Img Title" data-md-image-alt="Diagram" data-md-image-src="https:\/\/example\.com\/a_\(b\)\.png" data-md-title="Img Title" target="_blank" rel="noopener noreferrer">Image: Diagram &#8599;<\/a>/);
+    assert.doesNotMatch(inlineHardened, /<em>/);
+    assert.doesNotMatch(inlineHardened, /<del>/);
+    assert.doesNotMatch(inlineHardened, /<code>/);
+    assert.match(inlineHardened, /<span data-md-escaped="\*">\*<\/span>not italic<span data-md-escaped="\*">\*<\/span>/);
+    assert.match(inlineHardened, /<span data-md-escaped="\[">\[<\/span>not link<span data-md-escaped="\]">\]<\/span>\(https:\/\/example\.com\)/);
+    assert.match(inlineHardened, /<span data-md-escaped="\\">\\<\/span>backslash/);
+
+    const plainEscaped = renderInlineMarkdown("Literal \\*stars\\*, \\`ticks\\`, `code\\`, ``a ` b``, and \\\\slash");
+    assert.equal(plainEscaped, "Literal *stars*, `ticks`, <code>code\\</code>, <code>a ` b</code>, and \\slash");
+    assert.equal(
+        renderInlineMarkdown("Trailing&#32;spaces&#x20;and&#160;non-breaking&nbsp;spaces"),
+        "Trailing spaces and\u00a0non-breaking\u00a0spaces",
+    );
+
+    // Block-level line range annotations (`includeBlockLines: true`) for dirty block serialization.
+    const blockAnnotated = renderMarkdownToHtml([
+        "# Title",                  // line 0
+        "",                         // line 1
+        "First para line 1",        // line 2
+        "First para line 2",        // line 3
+        "",                         // line 4
+        "- Item A",                 // line 5
+        "  - Subitem A1",           // line 6
+        "",                         // line 7
+        "1. Step one",              // line 8
+        "2. Step two",              // line 9
+        "",                         // line 10
+        "> Quote line 1",           // line 11
+        "> Quote line 2",           // line 12
+        "",                         // line 13
+        "```js",                    // line 14
+        "const x = 1;",             // line 15
+        "```",                      // line 16
+        "",                         // line 17
+        "| H1 | H2 |",              // line 18
+        "| --- | --- |",            // line 19
+        "| C1 | C2 |",              // line 20
+        "",                         // line 21
+        "---",                      // line 22
+    ].join("\n"), { includeBlockLines: true });
+    assert.match(blockAnnotated, /<h1 data-md-start-line="0" data-md-end-line="0">Title<\/h1>/);
+    assert.match(blockAnnotated, /<p data-md-start-line="2" data-md-end-line="3">First para line 1<br>First para line 2<\/p>/);
+    assert.match(blockAnnotated, /<ul data-md-start-line="5" data-md-end-line="6">/);
+    assert.doesNotMatch(blockAnnotated, /<ul data-md-start-line="6"/);
+    assert.match(blockAnnotated, /<ol data-md-start-line="8" data-md-end-line="9">/);
+    assert.match(blockAnnotated, /<blockquote data-md-start-line="11" data-md-end-line="12">/);
+    assert.match(blockAnnotated, /<pre data-md-start-line="14" data-md-end-line="16"><code data-lang="js" data-code-lang="js">const x = 1;<\/code><\/pre>/);
+    assert.match(blockAnnotated, /<table data-md-start-line="18" data-md-end-line="20">/);
+    assert.match(blockAnnotated, /<hr data-md-start-line="22" data-md-end-line="22">/);
+
+    // viewer-app.mjs does not retain the old 15s full-refresh timer and only invalidates presence when array arrives.
+    const viewerAppSource = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer-app.mjs", import.meta.url), "utf8");
+    assert.doesNotMatch(viewerAppSource, /scheduleNextPoll/);
+    assert.doesNotMatch(viewerAppSource, /15000/);
+    assert.match(viewerAppSource, /if\s*\(Array\.isArray\(overview\.agentParticipations\)\)\s*\{\s*presencePoller\?\.invalidateInFlight\(\);/);
+
+    // Collapsible Sections and collapsible parent page trees in the sidebar.
+    const treeOverview = {
+        noodle: { id: "noodle-42", title: "Platform", overview_document_id: "home-doc" },
+        docs: [
+            { id: "sec-1", type: "section", title: "Architecture", color: "blue", status: "on_track", position: 1 },
+            { id: "doc-parent", type: "document", title: "Parent Spec", section_id: "sec-1", position: 1 },
+            { id: "doc-child", type: "document", title: "Nested Child", parent_id: "doc-parent", section_id: "sec-1", position: 1 },
+            { id: "doc-root", type: "document", title: "Root Note", position: 1 },
+        ],
+        decisions: [],
+        statusUpdates: [],
+        agentParticipations: [],
+    };
+    const expandedSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "doc", id: "doc-child" },
+        collapsedSectionIds: new Set(),
+        collapsedDocIds: new Set(),
+    });
+    assert.match(expandedSidebar, /<button type="button" class="nav-section-header" data-toggle-section-id="sec-1" aria-expanded="true">/);
+    assert.match(expandedSidebar, /<span class="bookmark-dot bookmark-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2\.75C3 1\.784/);
+    assert.match(expandedSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="true"/);
+    assert.match(expandedSidebar, /data-select-id="doc-parent"/);
+    assert.match(expandedSidebar, /data-select-id="doc-child"/);
+    assert.doesNotMatch(expandedSidebar, /data-select-kind="doc"[\s\S]*?class="nav-row-icon"/);
+
+    // Collapsing the parent page hides its nested child while keeping the parent row and section visible.
+    const collapsedParentSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "overview", id: "home-doc" },
+        collapsedSectionIds: new Set(),
+        collapsedDocIds: new Set(["doc-parent"]),
+    });
+    assert.match(collapsedParentSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="false"/);
+    assert.match(collapsedParentSidebar, /data-select-id="doc-parent"/);
+    assert.doesNotMatch(collapsedParentSidebar, /data-select-id="doc-child"/);
+
+    // Collapsing the section hides all pages inside that section while keeping root pages visible.
+    const collapsedSectionSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "overview", id: "home-doc" },
+        collapsedSectionIds: new Set(["sec-1"]),
+        collapsedDocIds: new Set(),
+    });
+    assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-header is-collapsed" data-toggle-section-id="sec-1" aria-expanded="false">/);
+    assert.doesNotMatch(collapsedSectionSidebar, /data-select-id="doc-parent"/);
+    assert.doesNotMatch(collapsedSectionSidebar, /data-select-id="doc-child"/);
+    assert.match(collapsedSectionSidebar, /data-select-id="doc-root"/);
+
+    // Auto-expanding requestedDocumentId resolves both ancestor parent pages and owning section.
+    assert.deepEqual(
+        collectContainerChainForDoc(treeOverview.docs, "doc-child"),
+        { sectionIds: ["sec-1", "sec-1"], docIds: ["doc-parent"] },
+    );
+
+    // #sidebar-expand-btn stays hidden while the sidebar is open and un-hides only when collapsed.
+    const makeMockEl = (initialClasses = []) => {
+        const classes = new Set(initialClasses);
+        const attrs = new Map();
+        return {
+            hidden: false,
+            inert: false,
+            classList: {
+                contains: (c) => classes.has(c),
+                toggle: (c, force) => {
+                    const next = force === undefined ? !classes.has(c) : Boolean(force);
+                    if (next) classes.add(c);
+                    else classes.delete(c);
+                    return next;
+                },
+            },
+            setAttribute: (k, v) => attrs.set(k, String(v)),
+            getAttribute: (k) => attrs.get(k) ?? null,
+        };
+    };
+    const mockSidebar = makeMockEl();
+    const mockCollapseBtn = makeMockEl();
+    const mockExpandBtn = makeMockEl();
+
+    assert.equal(syncSidebarCollapsedDom({
+        sidebar: mockSidebar,
+        sidebarCollapseBtn: mockCollapseBtn,
+        sidebarExpandBtn: mockExpandBtn,
+    }, false), false);
+    assert.equal(mockExpandBtn.hidden, true);
+    assert.equal(mockExpandBtn.getAttribute("aria-expanded"), "true");
+    assert.equal(mockSidebar.inert, false);
+
+    assert.equal(syncSidebarCollapsedDom({
+        sidebar: mockSidebar,
+        sidebarCollapseBtn: mockCollapseBtn,
+        sidebarExpandBtn: mockExpandBtn,
+    }, true), false);
+    assert.equal(mockExpandBtn.hidden, false);
+    assert.equal(mockExpandBtn.getAttribute("aria-expanded"), "false");
+    assert.equal(mockSidebar.inert, true);
+
+    assert.equal(syncSidebarCollapsedDom({
+        sidebar: mockSidebar,
+        sidebarCollapseBtn: mockCollapseBtn,
+        sidebarExpandBtn: mockExpandBtn,
+    }, false), true);
+    assert.equal(mockExpandBtn.hidden, true);
+
+    const overview = {
+        noodle: { overview_document_id: "home-doc" },
+        agentParticipations: [
+            {
+                actor: { login: "octocat", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4" },
+                client_display_name: "Copilot App",
+                summary: "Reviewing spec",
+                document: { id: "doc-a" },
+            },
+            {
+                actor: { login: "monalisa", avatar_url: "javascript:alert(1)" },
+                client_display_name: "Copilot CLI",
+                summary: "Updating overview",
+            },
+        ],
+    };
+    const grouped = groupAgentParticipations(overview);
+    assert.equal(grouped.get("doc-a")?.length, 1);
+    assert.equal(grouped.get("home-doc")?.length, 1);
+    assert.equal(
+        formatParticipationTooltip(overview.agentParticipations[0]),
+        "octocat's agent, Copilot App: Reviewing spec",
+    );
+    const pillsHtml = renderPresencePills([overview.agentParticipations[0], overview.agentParticipations[1]]);
+    assert.match(pillsHtml, /class="presence-avatar-img" src="https:\/\/avatars\.githubusercontent\.com\/u\/1\?v=4"/);
+    assert.match(pillsHtml, /<span class="presence-avatar-initial">m<\/span>/);
+    assert.doesNotMatch(pillsHtml, /javascript:/);
+});
+
+test("presence poller refreshes every 30s when visible, polls immediately on sidebar expand and visibilitychange, and guards against races", async () => {
+    assert.equal(presencePollIntervalMs, 30_000);
+
+    let nextTimerId = 1;
+    const timers = new Map();
+    const setTimer = (fn, ms) => {
+        const id = nextTimerId++;
+        timers.set(id, { fn, ms });
+        return id;
+    };
+    const clearTimer = (id) => {
+        timers.delete(id);
+    };
+    async function runPendingTimer() {
+        assert.equal(timers.size, 1);
+        const [[id, entry]] = [...timers.entries()];
+        assert.equal(entry.ms, 30_000);
+        timers.delete(id);
+        await entry.fn();
+    }
+
+    let hidden = false;
+    let sidebarVisible = true;
+    let targetState = { agentParticipations: [{ actor: { login: "initial" } }] };
+    let fetchCalls = 0;
+    const updates = [];
+    let fetchImpl = async () => ({
+        agentParticipations: [{ actor: { login: `agent-${fetchCalls}` } }],
+    });
+
+    const poller = createPresencePoller({
+        fetchPresence: () => {
+            fetchCalls++;
+            return fetchImpl();
+        },
+        getTargetState: () => targetState,
+        isDocumentHidden: () => hidden,
+        isSidebarVisible: () => sidebarVisible,
+        onPresenceUpdated: (list) => updates.push(list),
+        setTimer,
+        clearTimer,
+    });
+
+    poller.start();
+    assert.equal(fetchCalls, 0);
+
+    // 30s tick while visible and sidebar open updates presence in place.
+    await runPendingTimer();
+    assert.equal(fetchCalls, 1);
+    assert.deepEqual(targetState.agentParticipations, [{ actor: { login: "agent-1" } }]);
+    assert.equal(updates.length, 1);
+
+    // Hidden document skips background polling.
+    hidden = true;
+    await runPendingTimer();
+    assert.equal(fetchCalls, 1);
+
+    // Returning from visibilitychange polls immediately when sidebar is visible.
+    hidden = false;
+    await poller.onVisibilityChange();
+    assert.equal(fetchCalls, 2);
+    assert.deepEqual(targetState.agentParticipations, [{ actor: { login: "agent-2" } }]);
+
+    // Collapsed sidebar skips background polling; expanding polls immediately.
+    sidebarVisible = false;
+    await runPendingTimer();
+    assert.equal(fetchCalls, 2);
+    sidebarVisible = true;
+    await poller.onSidebarExpanded();
+    assert.equal(fetchCalls, 3);
+    assert.deepEqual(targetState.agentParticipations, [{ actor: { login: "agent-3" } }]);
+
+    // In-flight poll invalidated by a newer full refresh does not overwrite newer state.
+    let resolveStale;
+    fetchImpl = () => new Promise((resolve) => { resolveStale = resolve; });
+    const stalePromise = poller.pollNow();
+    poller.invalidateInFlight();
+    targetState.agentParticipations = [{ actor: { login: "from-full-refresh" } }];
+    resolveStale({ agentParticipations: [{ actor: { login: "stale-poll" } }] });
+    assert.equal(await stalePromise, false);
+    assert.deepEqual(targetState.agentParticipations, [{ actor: { login: "from-full-refresh" } }]);
+
+    // Transient poll failure preserves last known participations.
+    fetchImpl = async () => { throw new Error("502 Bad Gateway"); };
+    assert.equal(await poller.pollNow(), false);
+    assert.deepEqual(targetState.agentParticipations, [{ actor: { login: "from-full-refresh" } }]);
+
+    poller.stop();
+    assert.equal(timers.size, 0);
+});
+
+test("replaceNoodleDocMarkdown, updateNoodleDocTitle, and patchNoodleDoc handle base sequences, owner fallback, conflicts, and titleWarning", async () => {
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    const calls = [];
+    let markdownStatus = 200;
+    let titleStatus = 200;
+
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "write-token-xyz" },
+        fetchImpl: async (url, options) => {
+            const parsed = new URL(url);
+            const body = options.body ? JSON.parse(options.body) : undefined;
+            calls.push({ method: options.method, pathname: parsed.pathname, body, headers: options.headers });
+
+            if (parsed.pathname === "/users/example-user") {
+                return new Response("Not Found", { status: 404 });
+            }
+            if (parsed.pathname.startsWith("/orgs/example-user/")) {
+                return new Response("Not Found", { status: 404 });
+            }
+            if (parsed.pathname === `/users/example-user/workstreams/42/docs/${docId}/markdown` && options.method === "PATCH") {
+                if (markdownStatus !== 200) {
+                    return new Response(JSON.stringify({ message: "error" }), { status: markdownStatus });
+                }
+                return new Response(JSON.stringify({
+                    id: docId,
+                    title: "Original Title",
+                    markdown: body.operation.type === "replace_document" ? body.operation.markdown : "# Updated",
+                    base_sequence: "8",
+                }), { status: 200 });
+            }
+            if (parsed.pathname === `/users/example-user/workstreams/42/docs/${docId}` && options.method === "PATCH") {
+                if (titleStatus !== 200) {
+                    return new Response(JSON.stringify({ message: "title error" }), { status: titleStatus });
+                }
+                return new Response(JSON.stringify({
+                    id: docId,
+                    title: body.title,
+                    markdown: "# Updated",
+                    base_sequence: "8",
+                }), { status: 200 });
+            }
+            return new Response("Not Found", { status: 404 });
+        },
+    });
+
+    const neutralUserTarget = resolveDocContext("https://noodles.github.com/example-user/42");
+
+    const replaceDocRes = await replaceNoodleDocMarkdown(client, neutralUserTarget, docId, {
+        expectedBaseSequence: 7,
+        markdown: "# Full Replacement\n- [x] Done",
+    });
+    assert.equal(replaceDocRes.base_sequence, "8");
+    const patchCall = calls.at(-1);
+    assert.equal(patchCall.method, "PATCH");
+    assert.equal(patchCall.pathname, `/users/example-user/workstreams/42/docs/${docId}/markdown`);
+    assert.deepEqual(patchCall.body, {
+        expected_base_sequence: "7",
+        operation: { type: "replace_document", markdown: "# Full Replacement\n- [x] Done" },
+    });
+
+    const titleRes = await updateNoodleDocTitle(client, neutralUserTarget, docId, { title: "  Renamed Spec  " });
+    assert.equal(titleRes.title, "Renamed Spec");
+    assert.equal(calls.at(-1).pathname, `/users/example-user/workstreams/42/docs/${docId}`);
+    assert.deepEqual(calls.at(-1).body, { title: "Renamed Spec" });
+
+    const combinedRes = await patchNoodleDoc(client, neutralUserTarget, docId, {
+        markdown: "# Combined Update",
+        expectedBaseSequence: "8",
+        title: "Combined Title",
+    });
+    assert.equal(combinedRes.doc.title, "Combined Title");
+    assert.equal(combinedRes.doc.base_sequence, "8");
+    assert.equal(combinedRes.titleWarning, null);
+
+    // Partial failure: markdown succeeds, title update fails -> returns { doc, titleWarning }
+    titleStatus = 500;
+    const partialRes = await patchNoodleDoc(client, neutralUserTarget, docId, {
+        markdown: "# Saved Markdown Despite Title Error",
+        expectedBaseSequence: "8",
+        title: "Unsaved Title",
+    });
+    assert.equal(partialRes.doc.markdown, "# Saved Markdown Despite Title Error");
+    assert.equal(partialRes.doc.base_sequence, "8");
+    assert.match(partialRes.titleWarning, /GitHub returned status 500 while trying to update Noodle Doc title/);
+
+    // Title-only failure still throws when no markdown update succeeded
+    await assert.rejects(
+        patchNoodleDoc(client, neutralUserTarget, docId, { title: "Only Title" }),
+        (err) => {
+            assert.ok(err instanceof NoodleApiError);
+            assert.equal(err.status, 500);
+            return true;
+        },
+    );
+    titleStatus = 200;
+
+    markdownStatus = 409;
+    await assert.rejects(
+        replaceNoodleDocMarkdown(client, neutralUserTarget, docId, {
+            expectedBaseSequence: "7",
+            markdown: "# Stale",
+        }),
+        (err) => {
+            assert.ok(err instanceof NoodleApiError);
+            assert.equal(err.status, 409);
+            assert.equal(err.message, "This document was updated elsewhere. Reload before saving your changes.");
+            return true;
+        },
+    );
+
+    markdownStatus = 422;
+    await assert.rejects(
+        replaceNoodleDocMarkdown(client, neutralUserTarget, docId, {
+            expectedBaseSequence: "7",
+            operation: { type: "replace_passage", old_markdown: "missing", new_markdown: "next" },
+        }),
+        (err) => {
+            assert.ok(err instanceof NoodleApiError);
+            assert.equal(err.status, 422);
+            return true;
+        },
+    );
+
+    markdownStatus = 200;
+    await assert.rejects(
+        replaceNoodleDocMarkdown(client, neutralUserTarget, "not-a-uuid", { markdown: "x" }),
+        { status: 400, message: "Invalid document ID." },
+    );
+    await assert.rejects(
+        replaceNoodleDocMarkdown(client, neutralUserTarget, docId, { expectedBaseSequence: -1, markdown: "x" }),
+        { status: 400, message: "Invalid expected_base_sequence." },
+    );
+    await assert.rejects(
+        replaceNoodleDocMarkdown(client, neutralUserTarget, docId, { expectedBaseSequence: "not-a-number", markdown: "x" }),
+        { status: 400, message: "Invalid expected_base_sequence." },
+    );
+    await assert.rejects(
+        replaceNoodleDocMarkdown(client, neutralUserTarget, docId, { markdown: "x" }),
+        { status: 400, message: "Missing expected_base_sequence." },
+    );
+    const noTitleFnPartial = await patchNoodleDoc(
+        {
+            replaceNoodleDocMarkdown: async () => ({ id: docId, title: "Old", markdown: "# Saved", base_sequence: "9" }),
+        },
+        neutralUserTarget,
+        docId,
+        { markdown: "# Saved", expectedBaseSequence: "8", title: "New Title" },
+    );
+    assert.equal(noTitleFnPartial.doc.markdown, "# Saved");
+    assert.match(noTitleFnPartial.titleWarning, /Title update is not supported/);
+    await assert.rejects(
+        updateNoodleDocTitle(client, neutralUserTarget, docId, { title: "   " }),
+        { status: 400, message: "Document title must be a non-empty string." },
+    );
+    await assert.rejects(
+        patchNoodleDoc(client, neutralUserTarget, docId, {}),
+        { status: 400, message: "Provide markdown or title to update." },
+    );
+});
+
+test("PATCH /api/doc enforces token/Bearer auth, size/input validation, updates markdown and title, and surfaces 409 conflicts and titleWarning", async (t) => {
+    const session = { sessionId: "session-a", workspacePath: await workspace(t) };
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    let storedDoc = {
+        id: docId,
+        title: "Initial Title",
+        markdown: "# Roadmap\n- [ ] Ship interactive tasks\n",
+        base_sequence: "3",
+    };
+    let failTitleUpdate = false;
+    const apiEvents = [];
+
+    const fakeApiClient = {
+        fetchNoodleOverview: async () => ({
+            owner: "example-org",
+            number: 42,
+            ownerType: "organization",
+            noodle: {
+                id: "noodle-42",
+                number: 42,
+                title: "Platform Noodle",
+                overview_document_id: docId,
+                html_url: "https://noodles.github.com/example-org/42",
+                owner: { login: "example-org" },
+            },
+            docs: [{ id: docId, title: storedDoc.title, type: "document", parent_id: null, position: 0 }],
+            decisions: [],
+        }),
+        fetchDoc: async () => ({
+            kind: "document",
+            document: { ...storedDoc },
+        }),
+        replaceNoodleDocMarkdown: async (_target, id, { expectedBaseSequence, markdown, operation }) => {
+            apiEvents.push({ type: "replaceNoodleDocMarkdown", id, expectedBaseSequence, markdown, operation });
+            if (expectedBaseSequence !== undefined && String(expectedBaseSequence) !== storedDoc.base_sequence) {
+                throw new NoodleApiError("This document was updated elsewhere. Reload before saving your changes.", 409);
+            }
+            const nextMd = markdown !== undefined ? markdown : operation?.markdown;
+            storedDoc.markdown = nextMd;
+            storedDoc.base_sequence = String(Number(storedDoc.base_sequence) + 1);
+            return { ...storedDoc };
+        },
+        updateNoodleDocTitle: async (_target, id, { title }) => {
+            apiEvents.push({ type: "updateNoodleDocTitle", id, title });
+            if (failTitleUpdate) {
+                throw new NoodleApiError("Title update failed upstream.", 502);
+            }
+            storedDoc.title = title.trim();
+            return { ...storedDoc };
+        },
+    };
+
+    const app = harness(t, session, { apiClient: fakeApiClient });
+    const opened = await app.open("panel", docUrl);
+    const parsedUrl = new URL(opened.url);
+    const origin = parsedUrl.origin;
+    const token = new URLSearchParams(parsedUrl.hash.slice(1)).get("token");
+
+    const unauthPatch = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ documentId: docId, markdown: "# Hacked" }),
+    });
+    assert.equal(unauthPatch.status, 403);
+
+    const wrongBearerPatch = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: {
+            Authorization: `Bearer ${"0".repeat(64)}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ documentId: docId, markdown: "# Hacked" }),
+    });
+    assert.equal(wrongBearerPatch.status, 403);
+
+    const wrongMediaPatch = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "text/plain" },
+        body: "{}",
+    });
+    assert.equal(wrongMediaPatch.status, 415);
+
+    const missingIdPatch = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: "# No ID" }),
+    });
+    assert.equal(missingIdPatch.status, 400);
+
+    const invalidIdPatch = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({ documentId: "not-a-uuid", markdown: "# Bad ID" }),
+    });
+    assert.equal(invalidIdPatch.status, 400);
+
+    const oversizedPatch = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({ documentId: docId, markdown: "x".repeat(1050000) }),
+    });
+    assert.equal(oversizedPatch.status, 413);
+
+    // Bearer token auth + markdown & title update
+    const saveRes = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            documentId: docId,
+            expectedBaseSequence: "3",
+            markdown: "# Roadmap\n- [x] Ship interactive tasks\n",
+            title: "Updated Spec Title",
+        }),
+    });
+    assert.equal(saveRes.status, 200);
+    const savePayload = await saveRes.json();
+    assert.equal(savePayload.doc.title, "Updated Spec Title");
+    assert.equal(savePayload.doc.base_sequence, "4");
+    assert.equal(savePayload.titleWarning, null);
+    assert.match(savePayload.doc.markdown, /- \[x\] Ship interactive tasks/);
+    assert.equal(app.source("panel").displayTitle, "example-org / Noodle 42 / Updated Spec Title");
+
+    // 409 conflict does not run title update
+    const eventsBeforeConflict = apiEvents.length;
+    const conflictRes = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            documentId: docId,
+            expectedBaseSequence: "3",
+            markdown: "# Outdated write",
+            title: "Should Not Apply On Conflict",
+        }),
+    });
+    assert.equal(conflictRes.status, 409);
+    const conflictData = await conflictRes.json();
+    assert.equal(conflictData.error, "This document was updated elsewhere. Reload before saving your changes.");
+    assert.equal(apiEvents.length, eventsBeforeConflict + 1);
+    assert.equal(apiEvents.at(-1).type, "replaceNoodleDocMarkdown");
+    assert.equal(storedDoc.title, "Updated Spec Title");
+
+    // Invalid title is rejected before mutating markdown
+    const eventsBeforeInvalidTitle = apiEvents.length;
+    const invalidTitleRes = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            documentId: docId,
+            expectedBaseSequence: "4",
+            markdown: "# Should not write when title is empty",
+            title: "   ",
+        }),
+    });
+    assert.equal(invalidTitleRes.status, 400);
+    assert.equal(apiEvents.length, eventsBeforeInvalidTitle);
+    assert.equal(storedDoc.base_sequence, "4");
+
+    // Partial titleWarning when markdown succeeds but title update fails
+    failTitleUpdate = true;
+    const partialRes = await fetch(`${origin}/api/doc`, {
+        method: "PATCH",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            documentId: docId,
+            expectedBaseSequence: "4",
+            markdown: "# Roadmap\n- [x] Ship interactive tasks\n- [ ] Layer 3\n",
+            title: "Title That Fails",
+        }),
+    });
+    assert.equal(partialRes.status, 200);
+    const partialPayload = await partialRes.json();
+    assert.equal(partialPayload.doc.base_sequence, "5");
+    assert.match(partialPayload.doc.markdown, /Layer 3/);
+    assert.equal(partialPayload.titleWarning, "Title update failed upstream.");
+    assert.equal(app.source("panel").displayTitle, "example-org / Noodle 42 / Updated Spec Title");
+});
+
+test("toggleTaskMarkdown and interactive task checkboxes toggle GFM tasks while skipping fenced code blocks", async () => {
+    const md = [
+        "# Sprint Checklist",
+        "```md",
+        "- [ ] Inside backtick code block (must be ignored)",
+        "```",
+        "~~~md",
+        "- [ ] Inside tilde code block (must be ignored)",
+        "~~~",
+        "- [ ] First real task",
+        "  * [X] Second nested task",
+        "+ [ ] Third plus task",
+        "- [ ] Duplicate task",
+        "- [ ] Duplicate task",
+    ].join("\n");
+
+    const afterFirst = toggleTaskMarkdown(md, 0, true);
+    assert.match(afterFirst, /- \[ \] Inside backtick code block \(must be ignored\)/);
+    assert.match(afterFirst, /- \[ \] Inside tilde code block \(must be ignored\)/);
+    assert.match(afterFirst, /- \[x\] First real task/);
+    assert.match(afterFirst, /  \* \[X\] Second nested task/);
+
+    const firstEdit = buildTaskToggleEdit(md, 0, true);
+    assert.deepEqual(firstEdit.operation, {
+        type: "replace_passage",
+        old_markdown: "- [ ] First real task",
+        new_markdown: "- [x] First real task",
+    });
+
+    // Duplicate task line expands context so replace_passage matches uniquely
+    const duplicateEdit = buildTaskToggleEdit(md, 4, true);
+    assert.equal(duplicateEdit.operation.type, "replace_passage");
+    assert.equal(md.split(duplicateEdit.operation.old_markdown).length - 1, 1);
+
+    const afterSecond = toggleTaskMarkdown(afterFirst, 1, false);
+    assert.match(afterSecond, /  \* \[ \] Second nested task/);
+
+    // Omitting checked toggles the current state
+    const afterThird = toggleTaskMarkdown(afterSecond, 2);
+    assert.match(afterThird, /\+ \[x\] Third plus task/);
+
+    // Preserves CRLF line endings and returns input unchanged for out-of-range taskIndex
+    const crlfMd = "- [ ] One\r\n- [x] Two\r\n";
+    assert.equal(toggleTaskMarkdown(crlfMd, 0, true), "- [x] One\r\n- [x] Two\r\n");
+    assert.equal(toggleTaskMarkdown(md, -1, true), md);
+    assert.equal(toggleTaskMarkdown(md, 99, true), md);
+
+    const interactiveHtml = renderMarkdownToHtml(md, { interactiveTasks: true });
+    assert.match(
+        interactiveHtml,
+        /<input type="checkbox" class="task-list-item-checkbox" data-task-index="0" aria-labelledby="task-item-label-0">/,
+    );
+    assert.match(
+        interactiveHtml,
+        /<input type="checkbox" class="task-list-item-checkbox" data-task-index="1" aria-labelledby="task-item-label-1" checked>/,
+    );
+    assert.match(
+        interactiveHtml,
+        /<input type="checkbox" class="task-list-item-checkbox" data-task-index="2" aria-labelledby="task-item-label-2">/,
+    );
+    assert.doesNotMatch(
+        interactiveHtml,
+        /data-task-index="5"/,
+    );
+
+    const viewerAppText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer-app.mjs", import.meta.url), "utf8");
+    assert.match(viewerAppText, /input\.task-list-item-checkbox/);
+    assert.match(viewerAppText, /buildTaskToggleEdit/);
+    assert.match(viewerAppText, /expectedBaseSequence:\s*previousDoc\.baseSequence/);
+
+    // Ordered + unordered mixed tasks and empty task labels share identical task indices
+    const mixedOrderedMd = "1. [ ] first\n- [ ] second\n2. [ ] \n- [x]";
+    const mixedHtml = renderMarkdownToHtml(mixedOrderedMd, { interactiveTasks: true });
+    assert.match(mixedHtml, /<ol>[\s\S]*data-task-index="0"[\s\S]*first/);
+    assert.match(mixedHtml, /<ul>[\s\S]*data-task-index="1"[\s\S]*second/);
+    assert.match(mixedHtml, /data-task-index="2"/);
+    assert.match(mixedHtml, /data-task-index="3"[^>]*checked/);
+
+    const mixedEdit0 = buildTaskToggleEdit("1. [ ] first\n- [ ] second", 0, true);
+    assert.equal(mixedEdit0.markdown, "1. [x] first\n- [ ] second");
+    assert.deepEqual(mixedEdit0.operation, {
+        type: "replace_passage",
+        old_markdown: "1. [ ] first",
+        new_markdown: "1. [x] first",
+    });
+
+    const mixedEdit1 = buildTaskToggleEdit("1. [ ] first\n- [ ] second", 1, true);
+    assert.equal(mixedEdit1.markdown, "1. [ ] first\n- [x] second");
+    assert.deepEqual(mixedEdit1.operation, {
+        type: "replace_passage",
+        old_markdown: "- [ ] second",
+        new_markdown: "- [x] second",
+    });
+
+    assert.equal(toggleTaskMarkdown(mixedOrderedMd, 2, true), "1. [ ] first\n- [ ] second\n2. [x] \n- [x]");
+    assert.equal(toggleTaskMarkdown(mixedOrderedMd, 3, false), "1. [ ] first\n- [ ] second\n2. [ ] \n- [ ]");
+});
+
+test("buildMarkdownPassageEdit reconstructs exact target Markdown across top, middle, and bottom insertions and pure deletions", () => {
+    function applyOperation(oldMd, op) {
+        if (op.type === "replace_document") {
+            return op.markdown;
+        }
+        assert.equal(op.type, "replace_passage");
+        const firstIdx = oldMd.indexOf(op.old_markdown);
+        assert.notEqual(firstIdx, -1, "old_markdown must exist in oldMd");
+        assert.equal(oldMd.indexOf(op.old_markdown, firstIdx + 1), -1, "old_markdown must be unique in oldMd");
+        return oldMd.slice(0, firstIdx) + op.new_markdown + oldMd.slice(firstIdx + op.old_markdown.length);
+    }
+
+    for (const [label, oldMd, newMd] of [
+        ["top insertion", "First\n\nSecond", "New\n\nFirst\n\nSecond"],
+        ["middle insertion", "First\n\nThird", "First\n\nSecond\n\nThird"],
+        ["bottom insertion", "First\n\nSecond", "First\n\nSecond\n\nThird"],
+        ["top deletion", "New\n\nFirst\n\nSecond", "First\n\nSecond"],
+        ["middle deletion", "First\n\nSecond\n\nThird", "First\n\nThird"],
+        ["bottom deletion", "First\n\nSecond\n\nThird", "First\n\nSecond"],
+        ["single-line deletion with duplicates", "Alpha\nDup\nBeta\nDup\nGamma", "Alpha\nDup\nBeta\nGamma"],
+        ["CRLF top insertion", "First\r\n\r\nSecond", "New\r\n\r\nFirst\r\n\r\nSecond"],
+    ]) {
+        const op = buildMarkdownPassageEdit(oldMd, newMd);
+        assert.equal(op.type, "replace_passage", `${label} should produce replace_passage`);
+        assert.equal(applyOperation(oldMd, op), newMd, `${label} must reconstruct newMd without data loss`);
+    }
+});
+
+test("serializeEditableDomToMarkdown faithfully round-trips WYSIWYG DOM across headings, inline formatting, links, images, nested/task lists, blockquotes, fenced code blocks with data-code-lang, tables, and dividers", () => {
+    const originalMarkdown = [
+        "# Architecture Overview",
+        "",
+        "Paragraph with **bold**, *italic*, `inline code`, ~~strikethrough~~, [relative link](docs/spec.md), and ![Diagram](https://github.com/diagram.png).",
+        "",
+        "## Milestones & Tasks",
+        "",
+        "- Top bullet item",
+        "  - Nested bullet level 1",
+        "    * [ ] Unchecked nested task",
+        "    * [x] Completed nested task",
+        "- Second top bullet",
+        "",
+        "1. First ordered step",
+        "2. Second ordered step",
+        "  1. Nested ordered step",
+        "",
+        "> Important callout quote",
+        "",
+        "```ts",
+        "const ready = true;",
+        "export default ready;",
+        "```",
+        "",
+        "| Component | Owner | Status |",
+        "| --- | --- | --- |",
+        "| Canvas | @octocat | `ready` |",
+        "",
+        "---",
+    ].join("\n");
+
+    const renderedHtml = renderMarkdownToHtml(originalMarkdown, { interactiveTasks: true });
+    assert.doesNotMatch(renderedHtml, /<textarea/);
+    assert.match(renderedHtml, /<ul[^>]*>[\s\S]*<ul[^>]*>/);
+    assert.match(renderedHtml, /class="task-list-item-checkbox"/);
+    assert.match(renderedHtml, /data-code-lang="ts"/);
+
+    const roundTripped = serializeEditableDomToMarkdown(renderedHtml);
+    assert.equal(roundTripped, originalMarkdown);
+
+    // Direct HTML with data-code-lang on <pre> or <code> and <img alt src>
+    const customDomHtml = [
+        "<h3>Subheading</h3>",
+        '<p><b>Bold</b> and <i>italic</i> and <s>strike</s> with <img alt="Logo" src="https://github.com/logo.svg"></p>',
+        '<pre data-code-lang="python"><code>print("hi")\n<div>print("next")</div></code></pre>',
+        "<hr>",
+    ].join("\n");
+    assert.equal(
+        serializeEditableDomToMarkdown(customDomHtml),
+        [
+            "### Subheading",
+            "",
+            "**Bold** and *italic* and ~~strike~~ with ![Logo](https://github.com/logo.svg)",
+            "",
+            "```python",
+            'print("hi")',
+            'print("next")',
+            "```",
+            "",
+            "---",
+        ].join("\n"),
+    );
+
+    const editedHtml = renderedHtml
+        .replace("Architecture Overview", "Updated Architecture Overview")
+        .replace(
+            '<input type="checkbox" class="task-list-item-checkbox" data-task-index="0" aria-labelledby="task-item-label-0">',
+            '<input type="checkbox" class="task-list-item-checkbox" data-task-index="0" aria-labelledby="task-item-label-0" checked>',
+        );
+    const serializedEdited = serializeEditableDomToMarkdown(editedHtml);
+    assert.match(serializedEdited, /^# Updated Architecture Overview/m);
+    assert.match(serializedEdited, /    \* \[x\] Unchecked nested task/);
+    assert.ok(parseHtmlToNodeTree(editedHtml).childNodes.length > 0);
+
+    // Multi-line blockquote, table alignment, inline code with backticks, dynamic code fences, ordered tasks, and empty tasks
+    const edgeMarkdown = [
+        "> Quoted line one",
+        "> Quoted line two",
+        "",
+        "````md",
+        "```js",
+        "const x = 1;",
+        "```",
+        "````",
+        "",
+        "Paragraph with `` `backticks` `` and **bold** *italic* separated by space.",
+        "",
+        "1. [x] Ordered completed task",
+        "2. [ ] ",
+        "",
+        "| Left | Center | Right |",
+        "| :--- | :---: | ---: |",
+        "| L | C | R |",
+    ].join("\n");
+    const edgeHtml = renderMarkdownToHtml(edgeMarkdown, { interactiveTasks: true });
+    assert.equal(serializeEditableDomToMarkdown(edgeHtml), edgeMarkdown);
+
+    // buildMarkdownPassageEdit produces minimal unique replace_passage and falls back to replace_document on blank oldMarkdown
+    const passageOp = buildMarkdownPassageEdit(originalMarkdown, serializedEdited);
+    assert.equal(passageOp.type, "replace_passage");
+    assert.equal(originalMarkdown.split(passageOp.old_markdown).length - 1, 1);
+    assert.deepEqual(buildMarkdownPassageEdit("", "# Brand New"), {
+        type: "replace_document",
+        markdown: "# Brand New",
+    });
+});
+
+test("WYSIWYG editor toolbar, Markdown input rules, keyboard shortcuts, and presence polling safety are wired cleanly", async () => {
+    const toolbarHtml = renderWysiwygToolbarHtml({ baseSequence: "12" });
+    assert.match(toolbarHtml, /id="wysiwyg-toolbar"/);
+    assert.match(toolbarHtml, /Editing Revision 12/);
+    for (const cmd of [
+        "bold",
+        "italic",
+        "strikeThrough",
+        "inline-code",
+        "h1",
+        "h2",
+        "h3",
+        "ul",
+        "ol",
+        "task-list",
+        "blockquote",
+        "code-block",
+        "link",
+        "hr",
+    ]) {
+        assert.ok(
+            wysiwygToolbarItems.some((item) => item.cmd === cmd),
+            `Expected toolbar item for ${cmd}`,
+        );
+        assert.match(toolbarHtml, new RegExp(`data-wysiwyg-cmd="${cmd}"`));
+    }
+
+    assert.equal(sanitizeLinkUrl("https://github.com/noodles"), "https://github.com/noodles");
+    assert.equal(sanitizeLinkUrl("docs/guide.md"), "https://github.com/docs/guide.md");
+    assert.equal(sanitizeLinkUrl("mailto:team@github.com"), "mailto:team@github.com");
+    assert.equal(sanitizeLinkUrl("javascript:alert(1)"), null);
+    assert.equal(encodeMarkdownDestination("docs/my spec (v2).md"), "docs/my%20spec%20%28v2%29.md");
+
+    // IME composition guards
+    assert.equal(resolveEditorKeyShortcut({ key: "Escape", isComposing: true }, { inSurface: true }), null);
+    assert.equal(resolveEditorKeyShortcut({ key: "Enter", keyCode: 229 }, { inTitle: true }), null);
+    assert.equal(applyMarkdownInputRule(null, { inputEvent: { isComposing: true } }), false);
+    assert.equal(applyMarkdownInputRule(null, { inputEvent: { inputType: "deleteContentBackward" } }), false);
+
+    // Markdown input rules while typing
+    assert.deepEqual(matchMarkdownInputRule("## Section Title", { tagName: "P" }), {
+        type: "heading",
+        level: 2,
+        text: "Section Title",
+    });
+    assert.deepEqual(matchMarkdownInputRule("- [x] Ship layer 3", { tagName: "P" }), {
+        type: "task-list",
+        bullet: "-",
+        checked: true,
+        text: "Ship layer 3",
+    });
+    assert.deepEqual(matchMarkdownInputRule("[ ] Convert list item", { tagName: "LI", isTaskListItem: false }), {
+        type: "li-task",
+        checked: false,
+        text: "Convert list item",
+    });
+    assert.equal(matchMarkdownInputRule("[ ] Already task", { tagName: "LI", isTaskListItem: true }), null);
+    assert.deepEqual(matchMarkdownInputRule("* Bullet text", { tagName: "P" }), {
+        type: "ul",
+        bullet: "*",
+        text: "Bullet text",
+    });
+    assert.deepEqual(matchMarkdownInputRule("1. Ordered text", { tagName: "P" }), {
+        type: "ol",
+        num: "1",
+        text: "Ordered text",
+    });
+    assert.deepEqual(matchMarkdownInputRule("> Quoted line", { tagName: "P" }), {
+        type: "blockquote",
+        text: "Quoted line",
+    });
+    assert.deepEqual(matchMarkdownInputRule("---", { tagName: "P" }), {
+        type: "hr",
+    });
+    assert.deepEqual(matchMarkdownInputRule("```js ", { tagName: "P" }), {
+        type: "code-block",
+        lang: "js",
+    });
+    assert.equal(matchMarkdownInputRule("# Ignored inside pre", { tagName: "PRE" }), null);
+
+    // Keyboard shortcuts: Cmd/Ctrl+S, Cmd/Ctrl+B, Cmd/Ctrl+I, Cmd/Ctrl+K, Escape
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "s", metaKey: true }, { inSurface: true }), {
+        action: "save",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "S", ctrlKey: true }, { inTitle: true }), {
+        action: "save",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "b", metaKey: true }, { inSurface: true }), {
+        action: "command",
+        cmd: "bold",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "i", ctrlKey: true }, { inSurface: true }), {
+        action: "command",
+        cmd: "italic",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "k", metaKey: true }, { inSurface: true }), {
+        action: "command",
+        cmd: "link",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "Escape" }, { inSurface: true }), {
+        action: "cancel-edit",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "Escape" }, { inLinkInput: true }), {
+        action: "cancel-link",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "Enter" }, { inLinkInput: true }), {
+        action: "apply-link",
+    });
+    assert.deepEqual(resolveEditorKeyShortcut({ key: "Enter" }, { inTitle: true }), {
+        action: "focus-body",
+    });
+
+    // Toolbar command execution with a lightweight DOM stub
+    const execCalls = [];
+    let mutatedCount = 0;
+    let openedLinkRange = undefined;
+    const fakeDoc = {
+        execCommand: (cmd, ui, val) => execCalls.push({ cmd, ui, val }),
+        createRange: () => ({
+            selectNodeContents() {},
+            collapse() {},
+        }),
+    };
+    const fakeRange = {
+        cloneRange: () => ({ cloned: true }),
+    };
+    const fakeWin = {
+        getSelection: () => ({
+            rangeCount: 1,
+            getRangeAt: () => fakeRange,
+            removeAllRanges() {},
+            addRange() {},
+        }),
+    };
+    const fakeSurface = { focus() {} };
+
+    executeWysiwygCommand("bold", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        onMutated: () => { mutatedCount++; },
+    });
+    executeWysiwygCommand("h2", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        activeBlock: { tagName: "P" },
+        onMutated: () => { mutatedCount++; },
+    });
+    executeWysiwygCommand("link", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        onOpenLinkBar: (range) => { openedLinkRange = range; },
+    });
+    assert.deepEqual(execCalls, [
+        { cmd: "bold", ui: false, val: null },
+        { cmd: "formatBlock", ui: false, val: "H2" },
+    ]);
+    assert.equal(mutatedCount, 2);
+    assert.deepEqual(openedLinkRange, { cloned: true });
+
+    // Verify viewer-html.mjs, viewer-app.mjs, and viewer.css wire in-place editing and safe presence polling
+    const viewerHtml = renderViewerHtml();
+    assert.match(viewerHtml, /id="page-edit-actions"/);
+    const viewerAppText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer-app.mjs", import.meta.url), "utf8");
+    assert.match(viewerAppText, /from "\.\/viewer-editor\.mjs"/);
+    assert.match(viewerAppText, /id="edit-doc-btn"/);
+    assert.match(viewerAppText, /id="save-edit-btn"/);
+    assert.match(viewerAppText, /id="cancel-edit-btn"/);
+    assert.match(viewerAppText, /id="reload-latest-btn"/);
+    assert.match(viewerAppText, /id="edit-title-input"[^>]*contenteditable="true"/);
+    assert.match(viewerAppText, /id="wysiwyg-editor-surface"[^>]*contenteditable="true"/);
+    assert.match(viewerAppText, /onPresenceUpdated:\s*\(\)\s*=>\s*buildSidebar\(\)/);
+    assert.match(viewerAppText, /includeBlockLines:\s*true,\s*includeSourceSpans:\s*true/);
+    assert.match(viewerAppText, /data-md-clean-sig/);
+    assert.match(viewerAppText, /markBlockDirty/);
+    assert.match(viewerAppText, /sourceMarkdown:\s*state\.editSession\.initialMarkdown/);
+});
+
+test("block-scoped dirty serialization preserves untouched blocks byte-for-byte while serializing dirty, mutated, split, and escaped blocks", () => {
+    const sourceMarkdown = [
+        "# RFC: Block-Scoped Serialization",
+        "",
+        "Intro paragraph with \\*literal stars\\* and \\[escaped brackets\\] before editing.",
+        "",
+        "1. First step with nested code:",
+        "   ```ts",
+        "   const untouched = { lossless: true };",
+        "   ```",
+        "2. Second step with [reference link][ref-1] and [titled](<https://example.com/a b> 'Custom Title')",
+        "",
+        "[ref-1]: https://github.com/example/ref \"Ref Title\"",
+        "",
+        "<details>",
+        "  <summary>Expand raw HTML details</summary>",
+        "  Indented raw body line",
+        "</details>",
+        "",
+        "| Column A     |   Column B   | Column C |",
+        "|:-------------|:------------:|---------:|",
+        "| `unmodified` |      42      |    100%  |",
+    ].join("\n");
+
+    const renderedHtml = renderMarkdownToHtml(sourceMarkdown, {
+        interactiveTasks: true,
+        includeBlockLines: true,
+        includeSourceSpans: true,
+    });
+    const surface = parseHtmlToNodeTree(renderedHtml);
+    for (const block of surface.children) {
+        block.setAttribute("data-md-clean-sig", block.innerHTML);
+    }
+
+    // Untouched surface round-trips 100% byte-for-byte
+    assert.equal(
+        serializeEditableDomToMarkdown(surface, { sourceMarkdown }),
+        sourceMarkdown,
+    );
+
+    // Edit only the intro paragraph (children[1]); keep escaped spans intact inside the dirty block
+    const introParagraph = surface.children[1];
+    const firstTextNode = introParagraph.childNodes[0];
+    firstTextNode.nodeValue = "Updated intro paragraph with ";
+    firstTextNode.textContent = "Updated intro paragraph with ";
+    const markedTop = markBlockDirty(firstTextNode, surface);
+    assert.equal(markedTop, introParagraph);
+    assert.equal(introParagraph.getAttribute("data-md-dirty"), "true");
+
+    const serializedAfterSingleEdit = serializeEditableDomToMarkdown(surface, { sourceMarkdown });
+    const expectedAfterSingleEdit = sourceMarkdown.replace(
+        "Intro paragraph with \\*literal stars\\* and \\[escaped brackets\\] before editing.",
+        "Updated intro paragraph with \\*literal stars\\* and \\[escaped brackets\\] before editing.",
+    );
+    assert.equal(serializedAfterSingleEdit, expectedAfterSingleEdit);
+
+    // Passage diff targets only the single modified line
+    const passageEdit = buildMarkdownPassageEdit(sourceMarkdown, serializedAfterSingleEdit);
+    assert.deepEqual(passageEdit, {
+        type: "replace_passage",
+        old_markdown: "Intro paragraph with \\*literal stars\\* and \\[escaped brackets\\] before editing.",
+        new_markdown: "Updated intro paragraph with \\*literal stars\\* and \\[escaped brackets\\] before editing.",
+    });
+
+    // Mutating a block's innerHTML WITHOUT setting data-md-dirty still serializes the mutated block via data-md-clean-sig mismatch
+    const sigTestMd = "First untouched `[ref][1]`\n\nSecond paragraph\n\nThird untouched";
+    const sigSurface = parseHtmlToNodeTree(
+        renderMarkdownToHtml(sigTestMd, {
+            interactiveTasks: true,
+            includeBlockLines: true,
+            includeSourceSpans: true,
+        }),
+    );
+    for (const block of sigSurface.children) {
+        block.setAttribute("data-md-clean-sig", block.innerHTML);
+    }
+    sigSurface.children[1].innerHTML = "Silently mutated <strong>second</strong> paragraph";
+    assert.equal(sigSurface.children[1].getAttribute("data-md-dirty"), null);
+    assert.equal(
+        serializeEditableDomToMarkdown(sigSurface, { sourceMarkdown: sigTestMd }),
+        "First untouched `[ref][1]`\n\nSilently mutated **second** paragraph\n\nThird untouched",
+    );
+
+    // Splitting or duplicating a block with identical start/end line attributes serializes the split/cloned blocks instead of reusing stale source lines
+    const splitTestMd = "Alphaoriginal line\n\nOmega `[ref][1]`";
+    const splitHtmlWithSig = [
+        '<p data-md-start-line="0" data-md-end-line="0" data-md-clean-sig="Alphaoriginal line">Alpha split head</p>',
+        '<p data-md-start-line="0" data-md-end-line="0" data-md-clean-sig="Alphaoriginal line">Alpha split tail</p>',
+        '<p data-md-start-line="2" data-md-end-line="2" data-md-clean-sig="Omega &lt;code&gt;[ref][1]&lt;/code&gt;">Omega <code>[ref][1]</code></p>',
+    ].join("");
+    assert.equal(
+        serializeEditableDomToMarkdown(splitHtmlWithSig, { sourceMarkdown: splitTestMd }),
+        "Alpha split head\n\nAlpha split tail\n\nOmega `[ref][1]`",
+    );
+
+    // Duplicating a clean block where the second clone has the same line range but mutated text without data-md-clean-sig
+    const duplicateCloneHtml = [
+        '<p data-md-start-line="0" data-md-end-line="0" data-md-clean-sig="Alphaoriginal line">Alphaoriginal line</p>',
+        '<p data-md-start-line="0" data-md-end-line="0">Cloned and edited second paragraph</p>',
+        '<p data-md-start-line="2" data-md-end-line="2" data-md-clean-sig="Omega &lt;code&gt;[ref][1]&lt;/code&gt;">Omega <code>[ref][1]</code></p>',
+    ].join("");
+    assert.equal(
+        serializeEditableDomToMarkdown(duplicateCloneHtml, { sourceMarkdown: splitTestMd }),
+        "Alphaoriginal line\n\nCloned and edited second paragraph\n\nOmega `[ref][1]`",
+    );
+
+    // Splitting without data-md-clean-sig also serializes both halves rather than reusing the unsplit source line
+    const splitHtmlWithoutSig = [
+        '<p data-md-start-line="0" data-md-end-line="0">Part one</p>',
+        '<p data-md-start-line="0" data-md-end-line="0">Part two</p>',
+        '<p data-md-start-line="2" data-md-end-line="2">Omega <code>[ref][1]</code></p>',
+    ].join("");
+    assert.equal(
+        serializeEditableDomToMarkdown(splitHtmlWithoutSig, { sourceMarkdown: splitTestMd }),
+        "Part one\n\nPart two\n\nOmega `[ref][1]`",
+    );
+
+    // Backslash-escaped characters inside dirty blocks round-trip cleanly, while emptied escape spans are omitted and formatted children keep their delimiters
+    const escapedDirtyHtml = '<p data-md-start-line="0" data-md-end-line="0" data-md-dirty="true">Keep <span data-md-escaped="*">*</span>stars<span data-md-escaped="*">*</span>, drop <span data-md-escaped="*"></span>empty, format <span data-md-escaped="*"><em>word</em></span>, and keep <span data-md-escaped="\\">\\</span>slash</p>';
+    assert.equal(
+        serializeEditableDomToMarkdown(escapedDirtyHtml, { sourceMarkdown: "Keep \\*stars\\*" }),
+        "Keep \\*stars\\*, drop empty, format *word*, and keep \\\\slash",
+    );
+
+    // Preserves multi-blank-line separators between an in-place edited block and an untouched sibling block
+    const multiGapSource = "First paragraph\n\n\nSecond `[ref][1]`";
+    const multiGapHtml = [
+        '<p data-md-start-line="0" data-md-end-line="0" data-md-dirty="true">Edited first paragraph</p>',
+        '<p data-md-start-line="3" data-md-end-line="3" data-md-clean-sig="Second &lt;code&gt;[ref][1]&lt;/code&gt;">Second <code>[ref][1]</code></p>',
+    ].join("");
+    assert.equal(
+        serializeEditableDomToMarkdown(multiGapHtml, { sourceMarkdown: multiGapSource }),
+        "Edited first paragraph\n\n\nSecond `[ref][1]`",
+    );
+
+    // Prepending a new block by splitting at the start of an untouched block preserves the second (untouched) block
+    const prependSplitHtml = [
+        '<p data-md-start-line="0" data-md-end-line="0" data-md-clean-sig="Omega &lt;code&gt;[ref][1]&lt;/code&gt;" data-md-dirty="true">Prepended paragraph</p>',
+        '<p data-md-start-line="0" data-md-end-line="0" data-md-clean-sig="Omega &lt;code&gt;[ref][1]&lt;/code&gt;">Omega <code>[ref][1]</code></p>',
+    ].join("");
+    assert.equal(
+        serializeEditableDomToMarkdown(prependSplitHtml, { sourceMarkdown: "Omega `[ref][1]`" }),
+        "Prepended paragraph\n\nOmega `[ref][1]`",
+    );
+
+    // Editing inside a table cell marks the top-level <table> dirty
+    const tableSurface = parseHtmlToNodeTree(
+        renderMarkdownToHtml("| Col A | Col B |\n| :--- | ---: |\n| 1 | 2 |", {
+            interactiveTasks: true,
+            includeBlockLines: true,
+            includeSourceSpans: true,
+        }),
+    );
+    const tableEl = tableSurface.children[0];
+    const firstTd = tableEl.children[1].children[0].children[0];
+    assert.equal(markBlockDirty(firstTd, tableSurface), tableEl);
+    assert.equal(tableEl.getAttribute("data-md-dirty"), "true");
+});
+
+test("hooks.onPostToolUse broadcasts refresh events to open Canvas panel servers after Noodle write tools and ignores read/presence/unrelated tools", async (t) => {
+    for (const writeTool of [
+        "noodle_edit_doc_markdown",
+        "noodle_update_doc_title",
+        "noodle_create_doc",
+        "noodle_update_doc_position",
+        "noodle_edit_corkboard",
+        "noodle_replace_doc_html",
+        "noodle_create_section",
+        "noodle_update_section",
+        "noodle_delete_section",
+        "noodle_create_decision",
+        "noodle_update_decision",
+        "noodle_edit_decision_markdown",
+        "noodle_add_decision_sub_decision",
+        "noodle_delete_decision",
+        "noodle_delete_decision_sub_decision",
+        "noodle_create_context_item",
+        "noodle_update_context_item",
+        "noodle_delete_context_item",
+        "noodles-remote-noodle_update_doc_title",
+        "noodles-remote-noodle_edit_doc_markdown",
+        "github-mcp-server-noodle_create_doc",
+    ]) {
+        assert.equal(isNoodleWriteTool(writeTool), true, `Expected ${writeTool} to match as a Noodle write tool`);
+    }
+
+    for (const ignoredTool of [
+        "noodle_get",
+        "noodle_get_doc",
+        "noodle_get_doc_html",
+        "noodle_get_corkboard",
+        "noodle_get_decision",
+        "noodle_get_context_item",
+        "noodle_list",
+        "noodle_list_docs",
+        "noodle_list_decisions",
+        "noodle_list_decision_sub_decisions",
+        "noodle_list_context_items",
+        "noodles-remote-noodle_get_doc",
+        "noodles-remote-noodle_list_docs",
+        "github-mcp-server-noodle_get",
+        "noodle_connect_agent_participation",
+        "noodle_update_agent_participation",
+        "noodle_leave_agent_participation",
+        "noodles-remote-noodle_connect_agent_participation",
+        "noodles-remote-noodle_update_agent_participation",
+        "noodles-remote-noodle_leave_agent_participation",
+        "bash",
+        "view",
+        "",
+        null,
+        undefined,
+    ]) {
+        assert.equal(isNoodleWriteTool(ignoredTool), false, `Expected ${String(ignoredTool)} to be ignored`);
+    }
+
+    const broadcastedByPanel = new Map();
+    const session = { sessionId: "session-a", workspacePath: await workspace(t) };
+    let serverSeq = 0;
+    const app = harness(t, session, {
+        startServer: async ({ initialTarget }) => {
+            const events = [];
+            const id = `server-${++serverSeq}`;
+            broadcastedByPanel.set(id, events);
+            return {
+                url: `http://127.0.0.1:${40000 + serverSeq}/#token=${"a".repeat(64)}`,
+                broadcastEvent(event) {
+                    events.push(event);
+                },
+                updateTarget(nextTarget) {
+                    return nextTarget ?? initialTarget;
+                },
+                async close() {},
+            };
+        },
+    });
+
+    await app.open("panel-1", docUrl);
+    await app.open("panel-2", noodleUrl);
+
+    assert.equal(app.postToolUse({ toolName: "noodle_edit_doc_markdown" }), undefined);
+    assert.deepEqual(broadcastedByPanel.get("server-1"), [{ type: "refresh" }]);
+    assert.deepEqual(broadcastedByPanel.get("server-2"), [{ type: "refresh" }]);
+
+    assert.equal(app.postToolUse({ toolName: "noodles-remote-noodle_update_doc_title" }), undefined);
+    assert.equal(app.postToolUse({ toolName: "noodle_create_doc" }), undefined);
+    assert.equal(broadcastedByPanel.get("server-1").length, 3);
+    assert.equal(broadcastedByPanel.get("server-2").length, 3);
+
+    for (const ignored of [
+        { toolName: "noodle_get_doc" },
+        { toolName: "noodles-remote-noodle_list_docs" },
+        { toolName: "noodle_connect_agent_participation" },
+        { toolName: "noodle_update_agent_participation" },
+        { toolName: "noodle_leave_agent_participation" },
+        { toolName: "bash" },
+        { toolName: "view" },
+        {},
+        undefined,
+    ]) {
+        assert.equal(app.postToolUse(ignored), undefined);
+    }
+    assert.equal(broadcastedByPanel.get("server-1").length, 3);
+    assert.equal(broadcastedByPanel.get("server-2").length, 3);
+
+    // Closed panels no longer receive broadcasts
+    app.canvas.onClose({ instanceId: "panel-1" });
+    assert.equal(app.postToolUse({ toolName: "github-mcp-server-noodle_delete_section" }), undefined);
+    assert.equal(broadcastedByPanel.get("server-1").length, 3);
+    assert.equal(broadcastedByPanel.get("server-2").length, 4);
+    assert.deepEqual(broadcastedByPanel.get("server-2").at(-1), { type: "refresh" });
+});
+
+test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract", async () => {
+    const cssText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer.css", import.meta.url), "utf8");
+    const viewerHtml = renderViewerHtml({ initialTitle: "Contract Noodle" });
+
+    // 1. Fraunces @font-face, --font-display-stack, font-variation-settings, and 420/450 weights
+    assert.match(cssText, /@font-face\s*\{[\s\S]*?font-family:\s*"Fraunces";[\s\S]*?font-weight:\s*100 900;[\s\S]*?font-display:\s*swap;[\s\S]*?src:\s*url\("\/assets\/Fraunces-variable\.woff2"\)\s*format\("woff2"\);/);
+    assert.match(cssText, /--font-display-stack:\s*"Fraunces",\s*Georgia,\s*"Times New Roman",\s*serif;/);
+    assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-display-stack\);[\s\S]*?font-variation-settings:\s*'WONK'\s*0,\s*'SOFT'\s*100;\s*\}/);
+    assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?border-bottom:\s*none;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;/);
+    for (const [heading, size] of [["h2", "25px"], ["h3", "21px"], ["h4", "18px"], ["h5", "17px"], ["h6", "17px"]]) {
+        assert.match(cssText, new RegExp(`\\.markdown-body ${heading}\\s*\\{[\\s\\S]*?font-size:\\s*${size};[\\s\\S]*?font-weight:\\s*450;[\\s\\S]*?line-height:\\s*1\\.25;`));
+    }
+
+    // 2. Root font-size preservation, 16px .markdown-body, 700px column, inline code, blockquote, and underlined links
+    const htmlRuleMatch = cssText.match(/(?:^|\n)html\s*\{([^}]*)\}/);
+    assert.ok(htmlRuleMatch, "Expected standalone html { ... } rule");
+    assert.doesNotMatch(htmlRuleMatch[1], /font-size/);
+    assert.doesNotMatch(cssText, /html\s*,\s*body\s*\{[^}]*font-size/);
+    assert.match(cssText, /(?:^|\n)body\s*\{[\s\S]*?font-size:\s*var\(--text-body-medium,\s*14px\);/);
+    assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-stack\);[\s\S]*?font-size:\s*16px;[\s\S]*?line-height:\s*1\.7;/);
+    assert.match(cssText, /\.content-container\s*\{[\s\S]*?max-width:\s*700px;[\s\S]*?padding:\s*16px 32px 64px;/);
+    assert.match(cssText, /\.markdown-body code\s*\{[\s\S]*?font-size:\s*0\.875em;[\s\S]*?padding:\s*0\.125em 0\.375em;[\s\S]*?border-radius:\s*6px;/);
+    assert.match(cssText, /\.markdown-body blockquote\s*\{[\s\S]*?margin:\s*20px 0;[\s\S]*?padding:\s*0 16px;[\s\S]*?border-left:\s*4px solid var\(--border-muted\);/);
+    assert.match(cssText, /\.markdown-body a\s*\{[\s\S]*?color:\s*var\(--fg-accent\);[\s\S]*?text-decoration:\s*underline;[\s\S]*?text-underline-offset:\s*0\.15em;/);
+
+    // 3. Sidebar 13px/8px items, neutral --bg-selected, --bg-inset contract token, and data-theme-tone dark mode
+    assert.match(cssText, /\.nav-item\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?line-height:\s*20px;/);
+    assert.match(cssText, /\.nav-section-header\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;[\s\S]*?line-height:\s*20px;/);
+    assert.match(cssText, /--bg-inset:\s*var\(--background-color-neutral-muted,\s*var\(--background-color-control-transparent-hover,\s*rgba\(175,\s*184,\s*193,\s*0\.2\)\)\);/);
+    assert.match(cssText, /--bg-selected:\s*var\(--background-color-control-transparent-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);/);
+    assert.match(cssText, /\.nav-item\.active\s*\{[\s\S]*?background:\s*var\(--bg-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);[\s\S]*?color:\s*var\(--fg-default\);[\s\S]*?font-weight:\s*500;/);
+    assert.match(cssText, /:root:not\(\[data-color-mode="light"\]\):not\(\[data-theme-tone="light"\]\)/);
+    assert.match(cssText, /html\[data-color-mode="dark"\],\s*html\[data-theme-tone="dark"\]/);
+
+    // 4. App right-panel chrome (.sidebar with 1px muted divider, flush .main-pane, bg-default), aligned 44px headers, SidebarToggleIcon SVGs, and icon-free page rows in renderSidebarNavHtml
+    assert.match(cssText, /\.workstream-sidebar-header,\s*\.noodle-nav-header\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?padding:\s*6px 12px;/);
+    assert.match(cssText, /\.noodles-page-header-frame\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?padding:\s*6px 12px;/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--border-muted\);[\s\S]*?background:\s*var\(--bg-default\);/);
+    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*0;[\s\S]*?border-radius:\s*0;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?box-shadow:\s*none;/);
+    assert.match(viewerHtml, /class="workstream-brand-icon"[\s\S]*?viewBox="0 0 24 24"/);
+    assert.match(viewerHtml, /id="sidebar-collapse-btn"[\s\S]*?<path d="M6\.6 1\.8v12\.4"/);
+    assert.match(viewerHtml, /id="sidebar-expand-btn"[\s\S]*?<path d="M4\.8 5v6"/);
+
+    const sidebarHtml = renderSidebarNavHtml({
+        overview: {
+            noodle: { id: "noodle-42", title: "Platform", overview_document_id: "home-doc" },
+            docs: [
+                { id: "doc-root", type: "document", title: "Root Doc", position: 0 },
+                { id: "doc-html", type: "html", title: "Dashboard", position: 1 },
+                { id: "sec-1", type: "section", title: "Section A", color: "purple", position: 2 },
+                { id: "doc-parent", type: "document", title: "Parent Doc", section_id: "sec-1", position: 0 },
+                { id: "doc-child", type: "doodle", title: "Child Doodle", parent_id: "doc-parent", section_id: "sec-1", position: 0 },
+            ],
+            decisions: [{ id: "dec-1", title: "Decision 1" }],
+            statusUpdates: [{ id: "upd-1", title: "Update 1" }],
+            agentParticipations: [],
+        },
+        selected: { kind: "doc", id: "doc-parent" },
+    });
+    const navRowIconMatches = [...sidebarHtml.matchAll(/class="nav-row-icon[^"]*"/g)];
+    assert.equal(navRowIconMatches.length, 3, "Only Overview, Decisions, and Updates should render .nav-row-icon");
+    assert.match(sidebarHtml, /class="bookmark-dot bookmark-purple"[^>]*><svg width="16" height="16" viewBox="0 0 16 16"/);
+    assert.doesNotMatch(sidebarHtml, /data-select-kind="doc"[\s\S]*?class="nav-row-icon"/);
+});
+
+async function resolveBrowserBinary() {
+    const execFileAsync = promisify(execFile);
+    const pwCacheDirs = [
+        join(homedir(), "Library/Caches/ms-playwright"),
+        join(homedir(), ".cache/ms-playwright"),
+    ];
+    const pwCandidates = [];
+    for (const cacheDir of pwCacheDirs) {
+        try {
+            const entries = (await readdir(cacheDir)).sort().reverse();
+            for (const entry of entries) {
+                if (entry.startsWith("chromium_headless_shell-")) {
+                    pwCandidates.push(
+                        join(cacheDir, entry, "chrome-headless-shell-mac-arm64/chrome-headless-shell"),
+                        join(cacheDir, entry, "chrome-headless-shell-mac-x64/chrome-headless-shell"),
+                        join(cacheDir, entry, "chrome-linux/headless_shell"),
+                        join(cacheDir, entry, "chrome-headless-shell-linux64/chrome-headless-shell"),
+                    );
+                } else if (entry.startsWith("chromium-")) {
+                    pwCandidates.push(
+                        join(cacheDir, entry, "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+                        join(cacheDir, entry, "chrome-mac/Chromium.app/Contents/MacOS/Chromium"),
+                        join(cacheDir, entry, "chrome-linux/chrome"),
+                    );
+                }
+            }
+        } catch {
+            // continue
+        }
+    }
+
+    const candidates = [
+        process.env.CHROME_BIN,
+        ...pwCandidates,
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/chromium",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+        try {
+            await access(candidate);
+            return candidate;
+        } catch {
+            // continue
+        }
+    }
+
+    for (const cmd of ["google-chrome", "google-chrome-stable", "chromium-browser", "chromium"]) {
+        try {
+            const { stdout } = await execFileAsync("which", [cmd]);
+            const found = stdout.trim();
+            if (found) return found;
+        } catch {
+            // continue
+        }
+    }
+    return null;
+}
+
+test("headless Chromium getComputedStyle verifies Fraunces font loading and dotcom noodles-ui + ghrt styles", async (t) => {
+    const chromeBin = await resolveBrowserBinary();
+    if (!chromeBin || typeof WebSocket !== "function") {
+        t.skip("Chromium binary or WebSocket unavailable");
+        return;
+    }
+
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    const childDocId = "87654321-4321-4321-4321-cba987654321";
+    const server = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(noodleUrl),
+        apiClient: {
+            fetchNoodleOverview: async () => ({
+                owner: "example-org",
+                number: 42,
+                ownerType: "organization",
+                noodle: {
+                    id: "noodle-42",
+                    number: 42,
+                    title: "Platform Architecture",
+                    overview_document_id: docId,
+                    html_url: "https://noodles.github.com/example-org/42",
+                    owner: { login: "example-org" },
+                },
+                docs: [
+                    { id: "sec-1", type: "section", title: "Specs", color: "blue", status: "on_track", position: 0 },
+                    { id: childDocId, type: "document", title: "API Contract", section_id: "sec-1", position: 0 },
+                ],
+                decisions: [{ id: "dec-1", title: "Use Fraunces", status: "resolved" }],
+                statusUpdates: [{ id: "upd-1", title: "Week 1", status: "on_track" }],
+                agentParticipations: [],
+            }),
+            fetchDoc: async (_target, id) => ({
+                kind: "document",
+                document: {
+                    id,
+                    title: "Platform Architecture",
+                    markdown: [
+                        "## Section Heading",
+                        "",
+                        "Body paragraph with `inline code` and a [link](https://github.com).",
+                        "",
+                        "- [ ] Open task",
+                        "- [x] Completed task",
+                        "",
+                        "> Important callout",
+                    ].join("\n"),
+                    base_sequence: "1",
+                },
+            }),
+            fetchAgentParticipations: async () => ({ agentParticipations: [] }),
+        },
+    });
+    t.after(() => server.close());
+
+    const userDataDir = await workspace(t);
+    const isHeadlessShell = chromeBin.includes("headless-shell") || chromeBin.includes("headless_shell");
+    const chromeArgs = [
+        ...(isHeadlessShell ? ["--headless"] : ["--headless=new"]),
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        `--user-data-dir=${userDataDir}`,
+        "--remote-debugging-port=0",
+        "about:blank",
+    ];
+    const chromeProc = spawn(chromeBin, chromeArgs, { stdio: ["ignore", "pipe", "pipe"] });
+    t.after(() => {
+        if (chromeProc.exitCode === null && !chromeProc.killed) {
+            chromeProc.kill("SIGKILL");
+        }
+    });
+
+    const browserWsUrl = await new Promise((resolve, reject) => {
+        let stderr = "";
+        const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chromium DevTools: ${stderr}`)), 10_000);
+        const onExit = (code) => {
+            clearTimeout(timer);
+            reject(new Error(`Chromium exited early (${code}): ${stderr}`));
+        };
+        chromeProc.once("exit", onExit);
+        chromeProc.once("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+        chromeProc.stderr.on("data", (chunk) => {
+            stderr += chunk.toString("utf8");
+            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+            if (match) {
+                clearTimeout(timer);
+                chromeProc.removeListener("exit", onExit);
+                resolve(match[1]);
+            }
+        });
+    });
+
+    const ws = new WebSocket(browserWsUrl);
+    await new Promise((resolve, reject) => {
+        ws.addEventListener("open", resolve, { once: true });
+        ws.addEventListener("error", reject, { once: true });
+    });
+    t.after(() => {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close();
+        }
+    });
+
+    let nextId = 1;
+    function sendCdp(method, params = {}, sessionId = undefined) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+            const onMessage = (event) => {
+                const msg = JSON.parse(String(event.data));
+                if (msg.id === id) {
+                    ws.removeEventListener("message", onMessage);
+                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
+                    else resolve(msg.result);
+                }
+            };
+            ws.addEventListener("message", onMessage);
+            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        });
+    }
+
+    const { targetId } = await sendCdp("Target.createTarget", { url: server.url });
+    const { sessionId } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
+    await sendCdp("Runtime.enable", {}, sessionId);
+
+    const evalRes = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                while (!document.querySelector(".doc-title") || !document.querySelector(".markdown-body h2")) {
+                    await new Promise((resolve) => requestAnimationFrame(resolve));
+                }
+                await document.fonts.ready;
+                const pick = (sel) => {
+                    const el = document.querySelector(sel);
+                    if (!el) return null;
+                    const cs = window.getComputedStyle(el);
+                    return {
+                        fontFamily: cs.fontFamily,
+                        fontSize: cs.fontSize,
+                        fontWeight: cs.fontWeight,
+                        lineHeight: cs.lineHeight,
+                        maxWidth: cs.maxWidth,
+                        minHeight: cs.minHeight,
+                        width: cs.width,
+                        height: cs.height,
+                        borderRadius: cs.borderRadius,
+                        borderBottomWidth: cs.borderBottomWidth,
+                        borderRightWidth: cs.borderRightWidth,
+                        backgroundColor: cs.backgroundColor,
+                        appearance: cs.appearance,
+                        textDecorationLine: cs.textDecorationLine,
+                    };
+                };
+                return {
+                    frauncesLoaded: document.fonts.check("420 36px Fraunces"),
+                    docTitle: pick(".doc-title"),
+                    markdownBody: pick(".markdown-body"),
+                    h2: pick(".markdown-body h2"),
+                    contentContainer: pick(".content-container"),
+                    navItem: pick(".nav-item"),
+                    navSectionHeader: pick(".nav-section-header"),
+                    sidebar: pick(".sidebar"),
+                    sidebarHeader: pick(".workstream-sidebar-header"),
+                    pageHeaderFrame: pick(".noodles-page-header-frame"),
+                    mainPane: pick(".main-pane"),
+                    checkbox: pick('.markdown-body input[type="checkbox"]'),
+                    code: pick(".markdown-body code"),
+                    blockquote: {
+                        borderLeftWidth: window.getComputedStyle(document.querySelector(".markdown-body blockquote")).borderLeftWidth,
+                    },
+                    link: pick(".markdown-body a"),
+                    docRowIconExists: Boolean(document.querySelector('[data-select-kind="doc"] .nav-row-icon')),
+                    sectionBookmarkSvgExists: Boolean(document.querySelector(".nav-section-header .bookmark-dot svg")),
+                    syncStatusHidden: Boolean(document.getElementById("sync-status")?.hidden),
+                    syncStatusDisplay: window.getComputedStyle(document.getElementById("sync-status")).display,
+                    clickBodyEntersEdit: (() => {
+                        const p = document.querySelector(".markdown-body p");
+                        p.click();
+                        const editing = Boolean(document.getElementById("wysiwyg-editor-surface"));
+                        document.getElementById("cancel-edit-btn")?.click();
+                        return editing;
+                    })(),
+                    clickTitleEntersEdit: (() => {
+                        const h1 = document.querySelector(".doc-title");
+                        h1.click();
+                        const editing = document.activeElement?.id === "edit-title-input";
+                        document.getElementById("cancel-edit-btn")?.click();
+                        return editing;
+                    })(),
+                };
+            })()
+        `,
+    }, sessionId);
+
+    assert.equal(evalRes.exceptionDetails, undefined);
+    const computed = evalRes.result.value;
+
+    assert.equal(computed.frauncesLoaded, true);
+    assert.match(computed.docTitle.fontFamily, /^"?Fraunces"?/);
+    assert.equal(computed.docTitle.fontSize, "36px");
+    assert.equal(computed.docTitle.fontWeight, "420");
+    assert.equal(computed.docTitle.lineHeight, "45px");
+
+    assert.equal(computed.markdownBody.fontSize, "16px");
+    assert.equal(computed.markdownBody.lineHeight, "27.2px");
+
+    assert.match(computed.h2.fontFamily, /^"?Fraunces"?/);
+    assert.equal(computed.h2.fontSize, "25px");
+    assert.equal(computed.h2.fontWeight, "450");
+    assert.equal(computed.h2.borderBottomWidth, "0px");
+
+    assert.equal(computed.contentContainer.maxWidth, "700px");
+
+    assert.equal(computed.navItem.fontSize, "13px");
+    assert.equal(computed.navItem.borderRadius, "8px");
+    assert.equal(computed.navItem.minHeight, "32px");
+
+    assert.equal(computed.navSectionHeader.fontSize, "13px");
+    assert.equal(computed.navSectionHeader.borderRadius, "8px");
+    assert.equal(computed.navSectionHeader.minHeight, "32px");
+
+    assert.equal(computed.sidebar.borderRightWidth, "1px");
+    assert.equal(computed.sidebar.backgroundColor, computed.mainPane.backgroundColor);
+    assert.equal(computed.sidebarHeader.height, "44px");
+    assert.equal(computed.pageHeaderFrame.height, "44px");
+    assert.equal(computed.mainPane.borderRadius, "0px");
+    assert.equal(computed.syncStatusHidden, true);
+    assert.equal(computed.syncStatusDisplay, "none");
+    assert.equal(computed.clickBodyEntersEdit, true);
+    assert.equal(computed.clickTitleEntersEdit, true);
+
+    assert.equal(computed.checkbox.width, "16px");
+    assert.equal(computed.checkbox.height, "16px");
+    assert.equal(computed.checkbox.borderRadius, "4px");
+    assert.equal(computed.checkbox.appearance, "none");
+
+    assert.equal(computed.code.fontSize, "14px");
+    assert.equal(computed.code.borderRadius, "6px");
+    assert.equal(computed.blockquote.borderLeftWidth, "4px");
+    assert.equal(computed.link.textDecorationLine, "underline");
+
+    assert.equal(computed.docRowIconExists, false);
+    assert.equal(computed.sectionBookmarkSvgExists, true);
+});
+
+
+
+
+
+

@@ -1,0 +1,14 @@
+{
+  "name": "github-noodles",
+  "owner": {
+    "name": "GitHub"
+  },
+  "plugins": [
+    {
+      "name": "noodles",
+      "description": "Read and edit GitHub Noodles with your coding agent.",
+      "version": "0.13.0",
+      "source": "./"
+    }
+  ]
+}
