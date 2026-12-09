@@ -56,12 +56,13 @@ export class CanvasAuthToken {
 
 function checkOrigin(req, origin) {
     const expectedHost = new URL(origin).host;
-    const secFetchSite = req.headers["sec-fetch-site"];
-    if (typeof secFetchSite === "string" && secFetchSite !== "same-origin" && secFetchSite !== "none") {
-        return false;
-    }
     return req.headers.host === expectedHost &&
         (req.headers.origin === undefined || req.headers.origin === origin);
+}
+
+function checkApiFetchSite(req) {
+    const secFetchSite = req.headers["sec-fetch-site"];
+    return typeof secFetchSite !== "string" || secFetchSite === "same-origin" || secFetchSite === "none";
 }
 
 function listenOnLoopback(server, port) {
@@ -120,6 +121,7 @@ export async function startNoodleCanvasServer({
     tokenValue,
     apiClient,
     onActiveTargetChanged,
+    onNoodleMutated,
 }) {
     const sseClients = new Set();
     let currentTarget = initialTarget;
@@ -247,6 +249,11 @@ export async function startNoodleCanvasServer({
             }
 
             if (pathname.startsWith("/api/")) {
+                if (!checkApiFetchSite(req)) {
+                    writeJson(res, 403, { error: "Forbidden: cross-site API request rejected." });
+                    return;
+                }
+
                 const bearerMatch = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "");
                 const headerToken = req.headers[canvasTokenHeader] ?? bearerMatch?.[1];
                 const suppliedToken = pathname === "/api/events"
@@ -347,6 +354,7 @@ export async function startNoodleCanvasServer({
                                 await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
                             }
                         }
+                        onNoodleMutated?.(requestTarget);
                         writeJson(res, 200, result);
                         return;
                     }
@@ -376,6 +384,7 @@ export async function startNoodleCanvasServer({
                         parent_document_id: body.parent_document_id ?? body.parentDocumentId ?? null,
                         ...(body.markdown !== undefined ? { markdown: body.markdown } : {}),
                     });
+                    onNoodleMutated?.(requestTarget);
                     writeJson(res, 201, { document: created, doc: created });
                     return;
                 }
@@ -385,6 +394,7 @@ export async function startNoodleCanvasServer({
                         writeJson(res, 405, { error: "Method not allowed." });
                         return;
                     }
+                    const requestTarget = currentTarget;
                     const rawSegment = pathname.startsWith("/api/starred-docs/")
                         ? pathname.slice("/api/starred-docs/".length)
                         : (searchParams.get("id") ?? "");
@@ -405,7 +415,8 @@ export async function startNoodleCanvasServer({
                         writeJson(res, 501, { error: "Starred documents are not supported by this API client." });
                         return;
                     }
-                    const result = await starMethod.call(apiClient, currentTarget, safeDocId);
+                    const result = await starMethod.call(apiClient, requestTarget, safeDocId);
+                    onNoodleMutated?.(requestTarget);
                     writeJson(res, 200, result);
                     return;
                 }

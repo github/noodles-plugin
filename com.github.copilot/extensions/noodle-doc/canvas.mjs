@@ -46,12 +46,24 @@ export function createDocCanvas({
     let targetStore;
 
     function trackWork(promise) {
-        const settled = Promise.resolve(promise).catch(() => {});
+        const tracked = Promise.resolve(promise);
+        const settled = tracked.then(() => {}, () => {});
         inFlightWork.add(settled);
         settled.finally(() => {
             inFlightWork.delete(settled);
         });
-        return settled;
+        return tracked;
+    }
+
+    function broadcastPeerPanelsForNoodle(originInstanceId, mutatedTarget) {
+        const mutatedNoodleUrl = mutatedTarget?.noodleUrl;
+        for (const [peerId, peerServer] of panelServers.entries()) {
+            if (peerId === originInstanceId) continue;
+            const peerNoodleUrl = openTargets.get(peerId)?.noodleUrl ?? peerServer.getEffectiveTarget?.()?.noodleUrl;
+            if (!mutatedNoodleUrl || !peerNoodleUrl || peerNoodleUrl === mutatedNoodleUrl) {
+                peerServer.broadcastEvent({ type: "refresh" });
+            }
+        }
     }
 
     function store(sessionId) {
@@ -82,12 +94,14 @@ export function createDocCanvas({
         const { port, token } = extractServerEndpoint(serverEntry);
         const url = serverEntry?.getTargetUrl?.() ?? fallbackUrl;
         if (!port || !token || typeof url !== "string") return Promise.resolve();
+        // Best-effort cache for post-restart rehydration: ts.select() already validates workspace
+        // writability on open(), and transient disk hiccups must not fail live in-panel navigation.
         return trackWork(ts.savePanel(instanceId, {
             url,
             port,
             token,
             activeSelection: activeSelection ?? null,
-        }));
+        }).catch(() => {}));
     }
 
     async function resolveInitialPanelTitle(effectiveTarget) {
@@ -170,6 +184,9 @@ export function createDocCanvas({
                         preferredPort: saved.port,
                         tokenValue: saved.token,
                         apiClient,
+                        onNoodleMutated: (mutatedTarget) => {
+                            broadcastPeerPanelsForNoodle(instanceId, mutatedTarget);
+                        },
                         onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
                             if (panelServers.get(instanceId) === createdServer && openTargets.has(instanceId)) {
                                 openTargets.set(instanceId, updatedTarget);
@@ -324,6 +341,9 @@ export function createDocCanvas({
                             preferredPort: savedPanel?.port,
                             tokenValue: savedPanel?.token,
                             apiClient,
+                            onNoodleMutated: (mutatedTarget) => {
+                                broadcastPeerPanelsForNoodle(ctx.instanceId, mutatedTarget);
+                            },
                             onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
                                 if (panelServers.get(ctx.instanceId) === createdServer && openTargets.has(ctx.instanceId)) {
                                     openTargets.set(ctx.instanceId, updatedTarget);

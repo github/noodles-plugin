@@ -266,17 +266,8 @@ export function resolveStarredItems(overview) {
             continue;
         }
         const doc = docsById.get(id);
-        if (!doc) continue;
-        if (doc.type === "section") {
-            resolved.push({
-                id: doc.id,
-                selectKind: "section",
-                pageType: "section",
-                title: doc.title || "Untitled section",
-                color: doc.color ?? null,
-            });
-            continue;
-        }
+        // Only pages (never sections) can be starred on dotcom.
+        if (!doc || doc.type === "section") continue;
         resolved.push({
             id: doc.id,
             selectKind: "doc",
@@ -354,25 +345,11 @@ export function renderSidebarNavHtml({
     if (starredItems.length > 0) {
         const starredRowsHtml = starredItems.map((item) => {
             const matchesSelection = (item.selectKind === "overview" && isHomeSelected) ||
-                (item.selectKind === "section" && selected.kind === "section" && selected.id === item.id) ||
                 (item.selectKind === "doc" && selected.kind === "doc" && selected.id === item.id);
             const isStarredRowActive = matchesSelection && (selected.source ? selected.source === "starred" : true);
             const presenceHtml = item.selectKind === "overview"
                 ? homePresenceHtml
                 : renderPresencePills(participationsByDoc.get(item.id) || []);
-            if (item.selectKind === "section") {
-                const safeColor = safeClassToken(item.color);
-                const colorClass = safeColor ? ` bookmark-${safeColor}` : "";
-                return `
-                    <button type="button" class="nav-section-header${isStarredRowActive ? " active" : ""}" data-starred-item="true" data-select-kind="section" data-select-id="${esc(item.id)}" data-select-title="${esc(item.title)}" title="${esc(item.title)}"${isStarredRowActive ? ' aria-current="page"' : ""}>
-                        <span class="nav-section-left">
-                            <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
-                            <span class="nav-item-title">${esc(item.title)}</span>
-                        </span>
-                        <span class="nav-item-trailing">${presenceHtml}</span>
-                    </button>
-                `;
-            }
             return `
                 <button type="button" class="nav-item${isStarredRowActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:calc(32px + 0 * 12px)" data-starred-item="true" data-select-kind="${esc(item.selectKind)}" data-select-id="${esc(item.id)}" data-select-type="${esc(item.pageType)}" data-select-title="${esc(item.title)}" title="${esc(item.title)}"${isStarredRowActive ? ' aria-current="page"' : ""}>
                     <span class="nav-item-label">

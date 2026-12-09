@@ -3063,10 +3063,10 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
     const overview = await client.fetchNoodleOverview(target);
     assert.deepEqual(overview.starred_document_ids, ["doc-child", "00000000-0000-0000-0000-000000000001"]);
 
-    // Starred items resolve in exact starred order (including Home overview doc), skipping deleted/missing IDs.
+    // Starred items resolve pages in exact starred order (including Home overview doc), skipping missing IDs and sections.
     assert.deepEqual(resolveStarredItems({
         ...overview,
-        starred_document_ids: ["missing-id", "doc-child", "00000000-0000-0000-0000-000000000001"],
+        starred_document_ids: ["missing-id", "sec-1", "doc-child", "00000000-0000-0000-0000-000000000001"],
     }), [
         { id: "doc-child", selectKind: "doc", pageType: "document", title: "Child Spec" },
         { id: "00000000-0000-0000-0000-000000000001", selectKind: "overview", pageType: "document", title: "Org Roadmap" },
@@ -3117,7 +3117,21 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
     const origin = parsed.origin;
     const token = new URLSearchParams(parsed.hash.slice(1)).get("token");
 
-    // Sec-Fetch-Site: cross-site is blocked with 403 even with a valid token.
+    // Cross-origin iframe navigation to GET / (Sec-Fetch-Site: cross-site, no Origin) is allowed so the App host can embed the shell.
+    const crossSiteShellStatus = await new Promise((resolve, reject) => {
+        const req = httpRequest(`${origin}/`, {
+            method: "GET",
+            headers: { "Sec-Fetch-Site": "cross-site" },
+        }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+        });
+        req.on("error", reject);
+        req.end();
+    });
+    assert.equal(crossSiteShellStatus, 200);
+
+    // Sec-Fetch-Site: cross-site on /api/* is blocked with 403 even with a valid token.
     const crossSiteStatus = await new Promise((resolve, reject) => {
         const req = httpRequest(`${origin}/api/docs`, {
             method: "POST",
