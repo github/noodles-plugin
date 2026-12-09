@@ -840,11 +840,16 @@ function initViewerApp() {
             els.starPageBtn.removeAttribute("data-star-doc-id");
             return;
         }
+        const starsUnavailable = Boolean(state.overview && state.overview.starred_document_ids === null);
         const starredIds = getStarredDocumentIds(state.overview);
-        const isStarred = starredIds.includes(docId);
-        const label = isStarred ? "Unstar page" : "Star page";
+        const isStarred = !starsUnavailable && starredIds.includes(docId);
+        const label = starsUnavailable
+            ? "Starred pages temporarily unavailable"
+            : isStarred
+                ? "Unstar page"
+                : "Star page";
         els.starPageBtn.hidden = false;
-        els.starPageBtn.disabled = state.togglingStar;
+        els.starPageBtn.disabled = state.togglingStar || starsUnavailable;
         els.starPageBtn.setAttribute("data-star-doc-id", docId);
         els.starPageBtn.setAttribute("aria-pressed", String(isStarred));
         els.starPageBtn.setAttribute("aria-label", label);
@@ -961,6 +966,8 @@ function initViewerApp() {
         const navScrollTop = els.sidebarNav.scrollTop;
         const activeEl = document.activeElement;
         const focusedInNav = els.sidebarNav.contains(activeEl);
+        const focusedCreateRoot = focusedInNav ? activeEl.hasAttribute("data-create-doc-root") : false;
+        const focusedCreateParent = focusedInNav ? activeEl.getAttribute("data-create-doc-parent") : null;
         const focusedToggleSection = focusedInNav ? activeEl.getAttribute("data-toggle-section-id") : null;
         const focusedToggleDoc = focusedInNav ? activeEl.getAttribute("data-toggle-doc-children") : null;
         const focusedKind = focusedInNav ? activeEl.getAttribute("data-select-kind") : null;
@@ -970,6 +977,19 @@ function initViewerApp() {
         state.sidebarSignature = nextHtml;
         els.sidebarNav.innerHTML = nextHtml;
         els.sidebarNav.scrollTop = navScrollTop;
+
+        if (focusedCreateRoot) {
+            els.sidebarNav.querySelector("[data-create-doc-root]")?.focus({ preventScroll: true });
+            return;
+        }
+        if (focusedCreateParent) {
+            for (const btn of els.sidebarNav.querySelectorAll("[data-create-doc-parent]")) {
+                if (btn.getAttribute("data-create-doc-parent") === focusedCreateParent) {
+                    btn.focus({ preventScroll: true });
+                    return;
+                }
+            }
+        }
 
         if (focusedToggleSection) {
             for (const btn of els.sidebarNav.querySelectorAll("[data-toggle-section-id]")) {
@@ -1839,6 +1859,20 @@ function initViewerApp() {
                 presencePoller?.invalidateInFlight();
             }
             const prevOverview = state.overview;
+            const targetUrlChanged = Boolean(
+                prevOverview?.targetUrl &&
+                overview.targetUrl &&
+                prevOverview.targetUrl !== overview.targetUrl,
+            );
+            const shouldRehydrateTarget = forceRehydrateSelection || targetUrlChanged;
+            if (targetUrlChanged) {
+                persistActiveDraftIfDirty();
+                state.isEditing = false;
+                state.editSession = null;
+                state.savedLinkRange = null;
+                state.doc = null;
+                state.loadedContentKey = null;
+            }
             if (prevOverview && prevOverview.noodle?.id && prevOverview.noodle.id === overview.noodle?.id) {
                 if (overview.statusUpdates === null && Array.isArray(prevOverview.statusUpdates)) {
                     overview.statusUpdates = prevOverview.statusUpdates;
@@ -1854,8 +1888,8 @@ function initViewerApp() {
             const noodleTitle = overview.noodle?.title || "Noodle / Doc";
             document.title = noodleTitle;
 
-            hydrateCollapsedTreeState(overview, forceRehydrateSelection);
-            hydrateSelectionFromOverview(overview, forceRehydrateSelection);
+            hydrateCollapsedTreeState(overview, shouldRehydrateTarget);
+            hydrateSelectionFromOverview(overview, shouldRehydrateTarget);
 
             if (state.selected.kind === "overview" && overview.noodle?.overview_document_id) {
                 state.selected.id = overview.noodle.overview_document_id;
@@ -1881,7 +1915,7 @@ function initViewerApp() {
             const committed = await loadSelectedContent({ preserveScroll, gen: contentGen });
             if (!committed || contentGen !== state.contentGen) return;
 
-            if (announceSelection || state.pendingSelectionSync) {
+            if (announceSelection || state.pendingSelectionSync || targetUrlChanged) {
                 await notifySelection(state.selected);
                 if (contentGen !== state.contentGen) return;
             }
@@ -2042,6 +2076,7 @@ function initViewerApp() {
         if (!docId) return;
         const originScope = getNoodleStorageScope(state.overview);
         const currentlyStarred = getStarredDocumentIds(state.overview).includes(docId);
+        state.overviewGen++;
         state.togglingStar = true;
         els.starPageBtn.disabled = true;
         try {
@@ -2570,11 +2605,10 @@ function initViewerApp() {
                     const isReconnect = hasConnectedOnce;
                     hasConnectedOnce = true;
                     if (isReconnect || els.syncDot?.classList.contains("error")) {
-                        persistActiveDraftIfDirty();
                         if (!state.savingTask && !state.isEditing) {
                             state.loadedContentKey = null;
-                            refreshAll({ preserveScroll: true, announceSelection: Boolean(state.selected) });
                         }
+                        refreshAll({ preserveScroll: true, announceSelection: Boolean(state.selected) });
                     }
                 } else if (payload.type === "target_updated") {
                     persistActiveDraftIfDirty();

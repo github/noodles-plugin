@@ -386,13 +386,15 @@ export function createDocCanvas({
                         throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
                     }
 
-                    const persistedSelection = serverEntry.getActiveSelection?.() ?? effectiveTarget.activeSelection ?? null;
+                    const latestTarget = serverEntry.getEffectiveTarget?.() ?? effectiveTarget;
+                    const persistedSelection = serverEntry.getActiveSelection?.() ?? latestTarget.activeSelection ?? null;
                     await persistPanelState(ts, ctx.instanceId, serverEntry, target.url, persistedSelection);
                     if (pendingOpens.get(ctx.instanceId) !== token) {
                         throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
                     }
 
-                    openTargets.set(ctx.instanceId, effectiveTarget);
+                    const finalTarget = serverEntry.getEffectiveTarget?.() ?? latestTarget;
+                    openTargets.set(ctx.instanceId, finalTarget);
                     return {
                         title: panelTitle,
                         url: serverEntry.url,
