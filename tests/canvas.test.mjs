@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, createServer as createHttpServer } from "node:http";
 import test from "node:test";
 import { access, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveDocContext, describeOpenTargets } from "../com.github.copilot/extensions/noodle-doc/doc-context.mjs";
-import { createTargetStore } from "../com.github.copilot/extensions/noodle-doc/target-store.mjs";
+import { createTargetStore, isValidCanvasToken, isValidInstanceId } from "../com.github.copilot/extensions/noodle-doc/target-store.mjs";
 import { createDocCanvas, isNoodleWriteTool } from "../com.github.copilot/extensions/noodle-doc/canvas.mjs";
 import { createGitHubAuthResolver, filterCredentialEnv, validateOpaqueToken } from "../com.github.copilot/extensions/noodle-doc/github-auth.mjs";
 import {
@@ -48,7 +48,10 @@ import {
     groupAgentParticipations,
     presencePollIntervalMs,
     renderPresencePills,
+    renderSectionViewHtml,
     renderSidebarNavHtml,
+    renderUpdatesListHtml,
+    resolveStarredItems,
     syncSidebarCollapsedDom,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
@@ -304,6 +307,13 @@ function harness(t, session, extraOptions = {}) {
     return {
         canvas: config.canvases[0],
         hooks: config.hooks,
+        async rehydrateSavedPanels() {
+            const list = await config.rehydrateSavedPanels();
+            for (const entry of list) {
+                instances.add(entry.instanceId);
+            }
+            return list;
+        },
         prompt: () => config.hooks.onUserPromptSubmitted(),
         postToolUse: (input) => config.hooks.onPostToolUse(input),
         attach: (value) => { session = value; },
@@ -1126,7 +1136,8 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
         collapsedSectionIds: new Set(),
         collapsedDocIds: new Set(),
     });
-    assert.match(expandedSidebar, /<button type="button" class="nav-section-header" data-toggle-section-id="sec-1" aria-expanded="true">/);
+    assert.match(expandedSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="true"/);
+    assert.match(expandedSidebar, /<button type="button" class="nav-section-header" data-select-kind="section" data-select-id="sec-1"/);
     assert.match(expandedSidebar, /<span class="bookmark-dot bookmark-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2\.75C3 1\.784/);
     assert.match(expandedSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="true"/);
     assert.match(expandedSidebar, /data-select-id="doc-parent"/);
@@ -1151,7 +1162,8 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
         collapsedSectionIds: new Set(["sec-1"]),
         collapsedDocIds: new Set(),
     });
-    assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-header is-collapsed" data-toggle-section-id="sec-1" aria-expanded="false">/);
+    assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="false"/);
+    assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-header is-collapsed" data-select-kind="section" data-select-id="sec-1"/);
     assert.doesNotMatch(collapsedSectionSidebar, /data-select-id="doc-parent"/);
     assert.doesNotMatch(collapsedSectionSidebar, /data-select-id="doc-child"/);
     assert.match(collapsedSectionSidebar, /data-select-id="doc-root"/);
@@ -2746,6 +2758,706 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
 
     assert.equal(computed.docRowIconExists, false);
     assert.equal(computed.sectionBookmarkSvgExists, true);
+});
+
+test("rehydrateSavedPanels restores exact loopback port, token, and activeSelection across extension restarts and falls back on EADDRINUSE", async (t) => {
+    assert.equal(isValidCanvasToken("a".repeat(64)), true);
+    assert.equal(isValidCanvasToken("custom-token_123.~"), true);
+    for (const badToken of ["", "   ", "bad token", "tok#en", "tok?x=1", "tok\nen", "a".repeat(300), null, undefined, 42]) {
+        assert.equal(isValidCanvasToken(badToken), false);
+        const generated = new CanvasAuthToken(badToken);
+        assert.match(generated.value, /^[0-9a-f]{64}$/);
+    }
+    assert.equal(isValidInstanceId("panel-1"), true);
+    assert.equal(isValidInstanceId("-bad"), false);
+
+    const workspaceDir = await workspace(t);
+    const targetFile = join(workspaceDir, "noodle-canvas-target.json");
+    const session = { sessionId: "session-rehydrate", workspacePath: workspaceDir };
+    const docId = "12345678-1234-1234-1234-123456789abc";
+
+    const fakeApiClient = {
+        fetchNoodleOverview: async () => ({
+            owner: "example-org",
+            number: 42,
+            ownerType: "organization",
+            noodle: {
+                id: "noodle-42",
+                number: 42,
+                title: "Rehydrated Noodle",
+                overview_document_id: docId,
+                html_url: "https://noodles.github.com/example-org/42",
+                owner: { login: "example-org" },
+            },
+            docs: [],
+            decisions: [{ id: "dec-42", title: "Keep exact port", status: "resolved" }],
+            statusUpdates: [{ id: "upd-42", title: "Port steady", status: "on_track", markdown: "No Load failed." }],
+            agentParticipations: [],
+            starred_document_ids: [],
+        }),
+        fetchDecision: async (_target, id) => ({
+            kind: "decision",
+            decision: { id, title: "Keep exact port", status: "resolved", markdown: "Port and token preserved." },
+        }),
+        fetchStatusUpdate: async (_target, id) => ({
+            kind: "status_update",
+            statusUpdate: { id, title: "Port steady", status: "on_track", markdown: "No Load failed." },
+        }),
+    };
+
+    // 1. First extension process opens the panel and selects a decision in-panel.
+    const firstProcess = createDocCanvas({
+        createCanvas: (c) => c,
+        CanvasError,
+        getSession: () => session,
+        apiClient: fakeApiClient,
+    });
+    t.after(() => firstProcess.canvases[0].onClose({ instanceId: "panel-live" }));
+    const opened = await firstProcess.canvases[0].open({
+        sessionId: session.sessionId,
+        instanceId: "panel-live",
+        input: { url: noodleUrl },
+    });
+    const originalUrl = new URL(opened.url);
+    const originalPort = Number(originalUrl.port);
+    const originalToken = new URLSearchParams(originalUrl.hash.slice(1)).get("token");
+    assert.ok(originalPort > 0);
+    assert.ok(originalToken && originalToken.length === 64);
+
+    const selectRes = await fetch(`${originalUrl.origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: originalToken,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ kind: "decision", id: "dec-42", title: "Keep exact port" }),
+    });
+    assert.equal(selectRes.status, 200);
+
+    // Verify 0o600 permissions and persisted per-instance state before explicit close.
+    if (process.platform !== "win32") {
+        assert.equal((await stat(targetFile)).mode & 0o777, 0o600);
+    }
+    const persistedBeforeRestart = JSON.parse(await readFile(targetFile, "utf8"));
+    assert.equal(persistedBeforeRestart.panels["panel-live"].port, originalPort);
+    assert.equal(persistedBeforeRestart.panels["panel-live"].token, originalToken);
+    assert.equal(persistedBeforeRestart.panels["panel-live"].activeSelection.kind, "decision");
+    assert.equal(persistedBeforeRestart.panels["panel-live"].activeSelection.id, "dec-42");
+
+    await firstProcess.canvases[0].onClose({ instanceId: "panel-live" });
+    const afterExplicitClose = JSON.parse(await readFile(targetFile, "utf8"));
+    assert.equal("panels" in afterExplicitClose, false, "Explicit onClose removes the panel and restores legacy top-level shape");
+
+    // Now open again with a tracked server list so we can simulate an ungraceful process exit (no onClose).
+    const trackedServers = [];
+    const trackedFirst = createDocCanvas({
+        createCanvas: (c) => c,
+        CanvasError,
+        getSession: () => session,
+        apiClient: fakeApiClient,
+        startServer: async (opts) => {
+            const srv = await startNoodleCanvasServer(opts);
+            trackedServers.push(srv);
+            return srv;
+        },
+    });
+    t.after(async () => {
+        for (const srv of trackedServers) {
+            await srv.close().catch(() => {});
+        }
+    });
+    const liveOpen = await trackedFirst.canvases[0].open({
+        sessionId: session.sessionId,
+        instanceId: "panel-idle",
+        input: { url: noodleUrl },
+    });
+    const idleUrl = new URL(liveOpen.url);
+    const idlePort = Number(idleUrl.port);
+    const idleToken = new URLSearchParams(idleUrl.hash.slice(1)).get("token");
+
+    assert.equal((await fetch(`${idleUrl.origin}/api/select`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: idleToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "decision", id: "dec-42", title: "Keep exact port" }),
+    })).status, 200);
+
+    // Kill old process's server abruptly without calling onClose.
+    await trackedServers[0].close();
+
+    // 2. Restart extension process and call rehydrateSavedPanels() (just like extension.mjs startup).
+    const restarted = harness(t, session, { apiClient: fakeApiClient });
+    const rehydrated = await restarted.rehydrateSavedPanels();
+    assert.equal(rehydrated.length, 1);
+    assert.equal(rehydrated[0].instanceId, "panel-idle");
+    assert.equal(rehydrated[0].port, idlePort);
+    assert.equal(rehydrated[0].token, idleToken);
+    assert.equal(rehydrated[0].url, liveOpen.url);
+
+    // Existing Canvas tab's exact URL/port/token immediately serves Decisions and Updates without manual reopen!
+    const decRes = await fetch(`${idleUrl.origin}/api/decision?id=dec-42`, {
+        headers: { [canvasTokenHeader]: idleToken },
+    });
+    assert.equal(decRes.status, 200);
+    assert.equal((await decRes.json()).decision.title, "Keep exact port");
+
+    const updRes = await fetch(`${idleUrl.origin}/api/status-update?id=upd-42`, {
+        headers: { [canvasTokenHeader]: idleToken },
+    });
+    assert.equal(updRes.status, 200);
+    assert.equal((await updRes.json()).statusUpdate.title, "Port steady");
+
+    // Restored activeSelection is immediately available in get_source and onUserPromptSubmitted.
+    const sourceAfterRestart = restarted.source("panel-idle");
+    assert.equal(sourceAfterRestart.readTool, "noodle_get_decision");
+    assert.equal(sourceAfterRestart.activeSelection.decision_id, "dec-42");
+    const promptAfterRestart = JSON.parse(restarted.prompt().additionalContext);
+    assert.equal(promptAfterRestart.noodleCanvasTargets[0].activeSelection.decision_id, "dec-42");
+
+    // 3. EADDRINUSE fallback: occupy a port on 127.0.0.1 and verify startNoodleCanvasServer + rehydrateSavedPanels fall back cleanly.
+    const blocker = createHttpServer((_req, res) => res.end("occupied"));
+    await new Promise((resolve, reject) => {
+        blocker.once("error", reject);
+        blocker.listen(0, "127.0.0.1", resolve);
+    });
+    t.after(() => new Promise((resolve) => blocker.close(() => resolve())));
+    const occupiedPort = blocker.address().port;
+
+    const fallbackServer = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(noodleUrl),
+        preferredPort: occupiedPort,
+        tokenValue: idleToken,
+        apiClient: fakeApiClient,
+    });
+    t.after(() => fallbackServer.close());
+    assert.notEqual(fallbackServer.port, occupiedPort);
+    assert.ok(fallbackServer.port > 0);
+    assert.equal(fallbackServer.token, idleToken);
+
+    // Stale/corrupt target file never crashes rehydrateSavedPanels during startup.
+    await restarted.canvas.onClose({ instanceId: "panel-idle" });
+    await writeFile(targetFile, "corrupt-json", { mode: 0o600 });
+    const corruptStartup = harness(t, session, { apiClient: fakeApiClient });
+    assert.deepEqual(await corruptStartup.rehydrateSavedPanels(), []);
+});
+
+test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, clickable Updates, and POST /api/docs work end-to-end", async (t) => {
+    let starredIds = ["doc-child", "00000000-0000-0000-0000-000000000001"];
+    const createdPayloads = [];
+    const starRequests = [];
+
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-secret-token" },
+        fetchImpl: async (url, options = {}) => {
+            const parsed = new URL(url);
+            const method = options.method || "GET";
+            if (parsed.pathname === "/orgs/example-org/workstreams/42" && method === "GET") {
+                return new Response(JSON.stringify({
+                    id: "ws-42",
+                    number: 42,
+                    title: "Org Roadmap",
+                    overview_document_id: "00000000-0000-0000-0000-000000000001",
+                    html_url: "https://noodles.github.com/example-org/42",
+                    owner: { login: "example-org" },
+                }), { status: 200 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/docs" && method === "GET") {
+                return new Response(JSON.stringify([
+                    { id: "sec-1", type: "section", title: "Execution", color: "green", status: "complete", target_date: "2026-12-20", position: 0 },
+                    { id: "doc-html", type: "html", title: "Metrics HTML", position: 0 },
+                    { id: "doc-doodle", type: "doodle", title: "Flow Doodle", section_id: "sec-1", position: 0 },
+                    { id: "doc-child", type: "document", title: "Child Spec", parent_id: "doc-doodle", section_id: "sec-1", position: 0 },
+                ]), { status: 200 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/docs" && method === "POST") {
+                const body = JSON.parse(options.body);
+                createdPayloads.push(body);
+                return new Response(JSON.stringify({
+                    id: `created-${createdPayloads.length}`,
+                    title: body.title,
+                    type: body.type,
+                    parent_id: body.parent_document_id,
+                    section_id: body.parent_document_id === "sec-1" ? "sec-1" : null,
+                    html_url: `https://noodles.github.com/example-org/42/documents/created-${createdPayloads.length}`,
+                    color: null,
+                }), { status: 201 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/starred-docs" && method === "GET") {
+                return new Response(JSON.stringify({ starred_document_ids: starredIds }), { status: 200 });
+            }
+            const starMatch = /^\/orgs\/example-org\/workstreams\/42\/docs\/([^/]+)\/star$/.exec(parsed.pathname);
+            if (starMatch && (method === "PUT" || method === "DELETE")) {
+                const targetDocId = decodeURIComponent(starMatch[1]);
+                starRequests.push({ method, docId: targetDocId });
+                if (method === "PUT" && !starredIds.includes(targetDocId)) {
+                    starredIds = [...starredIds, targetDocId];
+                } else if (method === "DELETE") {
+                    starredIds = starredIds.filter((id) => id !== targetDocId);
+                }
+                return new Response(JSON.stringify({ starred_document_ids: starredIds }), { status: 200 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/docs/sec-1" && method === "GET") {
+                return new Response(JSON.stringify({
+                    id: "sec-1",
+                    title: "Execution",
+                    type: "section",
+                    status: "complete",
+                    target_date: "2026-12-20",
+                    markdown: "Section overview details.",
+                }), { status: 200 });
+            }
+            return new Response(JSON.stringify([]), { status: 200 });
+        },
+    });
+
+    const target = resolveDocContext(noodleUrl);
+    const overview = await client.fetchNoodleOverview(target);
+    assert.deepEqual(overview.starred_document_ids, ["doc-child", "00000000-0000-0000-0000-000000000001"]);
+
+    // Starred items resolve in exact starred order (including Home overview doc), skipping deleted/missing IDs.
+    assert.deepEqual(resolveStarredItems({
+        ...overview,
+        starred_document_ids: ["missing-id", "doc-child", "00000000-0000-0000-0000-000000000001"],
+    }), [
+        { id: "doc-child", selectKind: "doc", pageType: "document", title: "Child Spec" },
+        { id: "00000000-0000-0000-0000-000000000001", selectKind: "overview", pageType: "document", title: "Org Roadmap" },
+    ]);
+
+    // Sidebar renders Starred above Pages, hides all type/status chips, and indents pages with calc(32px + depth * 12px).
+    const sidebarHtml = renderSidebarNavHtml({
+        overview,
+        selected: { kind: "section", id: "sec-1" },
+    });
+    const starredIdx = sidebarHtml.indexOf('id="sidebar-starred-group"');
+    const pagesIdx = sidebarHtml.indexOf('id="sidebar-pages-group"');
+    assert.ok(starredIdx > -1 && pagesIdx > starredIdx, "Expected Starred group above Pages group");
+    assert.doesNotMatch(sidebarHtml, /class="type-tag"/);
+    assert.doesNotMatch(sidebarHtml, /class="status-badge/);
+    assert.doesNotMatch(sidebarHtml, />HTML<|>Doodle<|>complete</);
+    assert.match(sidebarHtml, /data-page-row-id="doc-html" data-depth="0"[\s\S]*?style="padding-left:calc\(32px \+ 0 \* 12px\)"/);
+    assert.match(sidebarHtml, /data-page-row-id="doc-doodle" data-depth="1"[\s\S]*?style="left:calc\(6px \+ 1 \* 12px\)"[\s\S]*?style="padding-left:calc\(32px \+ 1 \* 12px\)"/);
+    assert.match(sidebarHtml, /data-page-row-id="doc-child" data-depth="2"[\s\S]*?style="padding-left:calc\(32px \+ 2 \* 12px\)"/);
+    assert.match(sidebarHtml, /id="create-root-page-btn" data-create-doc-root="true"/);
+    assert.match(sidebarHtml, /data-create-doc-parent="sec-1"/);
+    assert.match(sidebarHtml, /data-create-doc-parent="doc-doodle"/);
+
+    // Section main-pane view renders title, status/target-date in main pane header, Markdown body, and clickable direct child pages.
+    const sectionRes = await client.fetchDoc(target, "sec-1", "section");
+    assert.equal(sectionRes.kind, "section");
+    const sectionHtml = renderSectionViewHtml({ section: sectionRes.document, overview });
+    assert.match(sectionHtml, /<h1 class="doc-title">Execution<\/h1>/);
+    assert.match(sectionHtml, /class="status-badge status-complete">complete<\/span>/);
+    assert.match(sectionHtml, /Target: 2026-12-20/);
+    assert.match(sectionHtml, /Section overview details\./);
+    assert.match(sectionHtml, /class="section-page-link" data-select-kind="doc" data-select-id="doc-doodle"/);
+
+    // Updates list cards match Decisions 1:1 with clickable button.feed-card and no "View update" button.
+    const updatesHtml = renderUpdatesListHtml({
+        statusUpdates: [
+            { id: "upd-1", title: "Sprint 1", status: "on_track", author: { login: "evi-liu" }, created_at: "2026-12-09", markdown: "Details" },
+        ],
+    });
+    assert.match(updatesHtml, /<button type="button" class="feed-card" data-select-kind="status_update" data-select-id="upd-1" data-select-title="Sprint 1">/);
+    assert.doesNotMatch(updatesHtml, /View update/i);
+
+    // Loopback server endpoints: POST /api/docs, PUT/DELETE /api/starred-docs/:id, Sec-Fetch-Site CSRF guard, and section selection.
+    const session = { sessionId: "session-ux", workspacePath: await workspace(t) };
+    const app = harness(t, session, { apiClient: client });
+    const opened = await app.open("panel", noodleUrl);
+    const parsed = new URL(opened.url);
+    const origin = parsed.origin;
+    const token = new URLSearchParams(parsed.hash.slice(1)).get("token");
+
+    // Sec-Fetch-Site: cross-site is blocked with 403 even with a valid token.
+    const crossSiteStatus = await new Promise((resolve, reject) => {
+        const req = httpRequest(`${origin}/api/docs`, {
+            method: "POST",
+            headers: {
+                [canvasTokenHeader]: token,
+                "Content-Type": "application/json",
+                "Sec-Fetch-Site": "cross-site",
+            },
+        }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+        });
+        req.on("error", reject);
+        req.end(JSON.stringify({ title: "Evil" }));
+    });
+    assert.equal(crossSiteStatus, 403);
+    assert.equal(createdPayloads.length, 0);
+
+    const createRootRes = await fetch(`${origin}/api/docs`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Untitled", type: "document", parent_document_id: null }),
+    });
+    assert.equal(createRootRes.status, 201);
+    assert.equal((await createRootRes.json()).document.id, "created-1");
+
+    const createSubRes = await fetch(`${origin}/api/docs`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Untitled", type: "document", parent_document_id: "sec-1" }),
+    });
+    assert.equal(createSubRes.status, 201);
+    assert.deepEqual(createdPayloads, [
+        { title: "Untitled", type: "document", parent_document_id: null },
+        { title: "Untitled", type: "document", parent_document_id: "sec-1" },
+    ]);
+
+    const starPutRes = await fetch(`${origin}/api/starred-docs/doc-html`, {
+        method: "PUT",
+        headers: { [canvasTokenHeader]: token },
+    });
+    assert.equal(starPutRes.status, 200);
+    assert.deepEqual((await starPutRes.json()).starred_document_ids, [
+        "doc-child",
+        "00000000-0000-0000-0000-000000000001",
+        "doc-html",
+    ]);
+
+    const starDeleteRes = await fetch(`${origin}/api/starred-docs/doc-child`, {
+        method: "DELETE",
+        headers: { [canvasTokenHeader]: token },
+    });
+    assert.equal(starDeleteRes.status, 200);
+    assert.deepEqual((await starDeleteRes.json()).starred_document_ids, [
+        "00000000-0000-0000-0000-000000000001",
+        "doc-html",
+    ]);
+    assert.deepEqual(starRequests, [
+        { method: "PUT", docId: "doc-html" },
+        { method: "DELETE", docId: "doc-child" },
+    ]);
+
+    const sectionUuid = "0191f0e4-3b7a-7c6d-9f21-2b1c4d5e6f71";
+    const selectSectionRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "section", id: sectionUuid, title: "Execution" }),
+    });
+    assert.equal(selectSectionRes.status, 200);
+    assert.equal(app.source("panel").readTool, "noodle_get_doc");
+    assert.equal(app.source("panel").locator.document_id, sectionUuid);
+    assert.equal(app.source("panel").activeSelection.kind, "section");
+
+    assert.equal(isNoodleWriteTool("noodle_star_doc"), true);
+    assert.equal(isNoodleWriteTool("noodle_unstar_doc"), true);
+    assert.equal(isNoodleWriteTool("noodle_reorder_starred_doc"), true);
+});
+
+test("headless Chromium verifies Starred toggle, Section click vs chevron collapse, dotcom indentation, clickable Updates, and + page/subpage creation", async (t) => {
+    const chromeBin = await resolveBrowserBinary();
+    if (!chromeBin || typeof WebSocket !== "function") {
+        t.skip("Chromium binary or WebSocket unavailable");
+        return;
+    }
+
+    const homeDocId = "11111111-1111-1111-1111-111111111111";
+    const rootDocId = "22222222-2222-2222-2222-222222222222";
+    const sectionId = "33333333-3333-3333-3333-333333333333";
+    const sectionDocId = "44444444-4444-4444-4444-444444444444";
+    const subDocId = "55555555-5555-5555-5555-555555555555";
+
+    const docs = [
+        { id: rootDocId, type: "html", title: "Root Dashboard", position: 0 },
+        { id: sectionId, type: "section", title: "Architecture", color: "purple", status: "in_progress", target_date: "2026-12-31", position: 1 },
+        { id: sectionDocId, type: "document", title: "API Spec", section_id: sectionId, position: 0 },
+        { id: subDocId, type: "doodle", title: "System Doodle", parent_id: sectionDocId, section_id: sectionId, position: 0 },
+    ];
+    let starredIds = [sectionDocId];
+    let createdCounter = 0;
+
+    const server = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(noodleUrl),
+        apiClient: {
+            fetchNoodleOverview: async () => ({
+                owner: "example-org",
+                number: 42,
+                ownerType: "organization",
+                noodle: {
+                    id: "noodle-42",
+                    number: 42,
+                    title: "Platform Home",
+                    overview_document_id: homeDocId,
+                    html_url: "https://noodles.github.com/example-org/42",
+                    owner: { login: "example-org" },
+                },
+                docs: [...docs],
+                decisions: [{ id: "dec-1", title: "Ship Layer 1", status: "resolved" }],
+                statusUpdates: [{ id: "upd-1", title: "Friday Check-in", status: "on_track", author: { login: "juliekang" }, markdown: "Layer 1 ready." }],
+                agentParticipations: [],
+                starred_document_ids: [...starredIds],
+            }),
+            fetchDoc: async (_target, id, pageType) => {
+                if (id === sectionId) {
+                    return {
+                        kind: "section",
+                        document: {
+                            id: sectionId,
+                            title: "Architecture",
+                            type: "section",
+                            status: "in_progress",
+                            target_date: "2026-12-31",
+                            markdown: "Core system architecture section.",
+                        },
+                    };
+                }
+                if (pageType === "html") {
+                    return { kind: "html", document: { id, title: "Root Dashboard", html: "<p>Metrics</p>" } };
+                }
+                if (pageType === "doodle" || pageType === "corkboard") {
+                    return { kind: "doodle", document: { id, title: "System Doodle", shapes: [], connectors: [] } };
+                }
+                const found = docs.find((d) => d.id === id);
+                return {
+                    kind: "document",
+                    document: {
+                        id,
+                        title: found?.title || (id === homeDocId ? "Platform Home" : "Untitled"),
+                        markdown: `Content for ${found?.title || id}`,
+                        base_sequence: "1",
+                    },
+                };
+            },
+            fetchStatusUpdate: async (_target, id) => ({
+                kind: "status_update",
+                statusUpdate: { id, title: "Friday Check-in", status: "on_track", author: { login: "juliekang" }, markdown: "Layer 1 ready." },
+            }),
+            createDoc: async (_target, payload) => {
+                createdCounter++;
+                const newId = `99999999-9999-9999-9999-99999999999${createdCounter}`;
+                const parent = docs.find((d) => d.id === payload.parent_document_id);
+                const record = {
+                    id: newId,
+                    type: "document",
+                    title: payload.title || "Untitled",
+                    parent_id: parent?.type === "section" ? null : (payload.parent_document_id || null),
+                    section_id: parent?.type === "section" ? parent.id : (parent?.section_id || null),
+                    position: docs.length + 1,
+                };
+                docs.push(record);
+                return record;
+            },
+            starDoc: async (_target, id) => {
+                if (!starredIds.includes(id)) starredIds.push(id);
+                return { starred_document_ids: [...starredIds] };
+            },
+            unstarDoc: async (_target, id) => {
+                starredIds = starredIds.filter((x) => x !== id);
+                return { starred_document_ids: [...starredIds] };
+            },
+            fetchAgentParticipations: async () => ({ agentParticipations: [] }),
+        },
+    });
+    t.after(() => server.close());
+
+    const userDataDir = await workspace(t);
+    const isHeadlessShell = chromeBin.includes("headless-shell") || chromeBin.includes("headless_shell");
+    const chromeProc = spawn(chromeBin, [
+        ...(isHeadlessShell ? ["--headless"] : ["--headless=new"]),
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        `--user-data-dir=${userDataDir}`,
+        "--remote-debugging-port=0",
+        "about:blank",
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    t.after(() => {
+        if (chromeProc.exitCode === null && !chromeProc.killed) {
+            chromeProc.kill("SIGKILL");
+        }
+    });
+
+    const browserWsUrl = await new Promise((resolve, reject) => {
+        let stderr = "";
+        const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chromium DevTools: ${stderr}`)), 10_000);
+        const onExit = (code) => {
+            clearTimeout(timer);
+            reject(new Error(`Chromium exited early (${code}): ${stderr}`));
+        };
+        chromeProc.once("exit", onExit);
+        chromeProc.once("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+        chromeProc.stderr.on("data", (chunk) => {
+            stderr += chunk.toString("utf8");
+            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+            if (match) {
+                clearTimeout(timer);
+                chromeProc.removeListener("exit", onExit);
+                resolve(match[1]);
+            }
+        });
+    });
+
+    const ws = new WebSocket(browserWsUrl);
+    await new Promise((resolve, reject) => {
+        ws.addEventListener("open", resolve, { once: true });
+        ws.addEventListener("error", reject, { once: true });
+    });
+    t.after(() => {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close();
+        }
+    });
+
+    let nextId = 1;
+    function sendCdp(method, params = {}, sessionId = undefined) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+            const onMessage = (event) => {
+                const msg = JSON.parse(String(event.data));
+                if (msg.id === id) {
+                    ws.removeEventListener("message", onMessage);
+                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
+                    else resolve(msg.result);
+                }
+            };
+            ws.addEventListener("message", onMessage);
+            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        });
+    }
+
+    const { targetId } = await sendCdp("Target.createTarget", { url: server.url });
+    const { sessionId: cdpSession } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
+    await sendCdp("Runtime.enable", {}, cdpSession);
+
+    const evalRes = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (predicate) => {
+                    while (!predicate()) {
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+
+                await waitFor(() => document.getElementById("sync-status")?.hidden && document.querySelector(".doc-title"));
+
+                // 1. Check dotcom sidebar indentation and zero sidebar chips.
+                const rootBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${rootDocId}"]\`);
+                const secChildBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${sectionDocId}"]\`);
+                const nestedBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
+                const indents = {
+                    root: window.getComputedStyle(rootBtn).paddingLeft,
+                    sectionChild: window.getComputedStyle(secChildBtn).paddingLeft,
+                    nestedSubpage: window.getComputedStyle(nestedBtn).paddingLeft,
+                };
+                const sidebarChipCount = document.querySelectorAll("#sidebar .type-tag, #sidebar .status-badge").length;
+
+                // 2. Check Starred group renders above Pages and star/unstar toggle updates it live.
+                const starredGroup = document.getElementById("sidebar-starred-group");
+                const pagesGroup = document.getElementById("sidebar-pages-group");
+                const starredAbovePages = Boolean(
+                    starredGroup &&
+                    pagesGroup &&
+                    (starredGroup.compareDocumentPosition(pagesGroup) & Node.DOCUMENT_POSITION_FOLLOWING),
+                );
+                const initialStarredIds = [...document.querySelectorAll("[data-starred-item]")].map((el) => el.getAttribute("data-select-id"));
+
+                // Star the currently open Home page, then unstar it.
+                const starBtn = document.getElementById("star-page-btn");
+                starBtn.click();
+                await waitFor(() => starBtn.getAttribute("aria-pressed") === "true" && !starBtn.disabled);
+                const afterStarIds = [...document.querySelectorAll("[data-starred-item]")].map((el) => el.getAttribute("data-select-id"));
+
+                starBtn.click();
+                await waitFor(() => starBtn.getAttribute("aria-pressed") === "false" && !starBtn.disabled);
+                const afterUnstarIds = [...document.querySelectorAll("[data-starred-item]")].map((el) => el.getAttribute("data-select-id"));
+
+                // 3. Clicking section chevron collapses children without changing main pane; clicking section row opens Section in main pane.
+                const sectionToggle = document.querySelector(\`[data-toggle-section-id="${sectionId}"]\`);
+                sectionToggle.click();
+                const collapsedHidesChild = !document.querySelector(\`#sidebar-pages-group [data-select-id="${sectionDocId}"]\`);
+                const mainTitleStillHome = document.querySelector(".doc-title")?.textContent === "Platform Home";
+
+                const sectionHeader = document.querySelector(\`#sidebar-pages-group [data-select-kind="section"][data-select-id="${sectionId}"]\`);
+                sectionHeader.click();
+                await waitFor(() => document.querySelector(".section-article") && document.getElementById("sync-status")?.hidden);
+                const sectionView = {
+                    title: document.querySelector(".doc-title")?.textContent,
+                    badge: document.querySelector(".section-meta .status-badge")?.textContent,
+                    targetDate: document.querySelector(".section-target-date")?.textContent,
+                    body: document.querySelector(".section-article .markdown-body")?.textContent?.trim(),
+                    childLinks: [...document.querySelectorAll(".section-page-link")].map((el) => el.getAttribute("data-select-id")),
+                    starHiddenOnSection: document.getElementById("star-page-btn")?.hidden,
+                };
+
+                // 4. Updates list cards match Decisions: clickable button.feed-card without "View update".
+                document.getElementById("nav-updates-btn").click();
+                await waitFor(() => document.querySelector('button.feed-card[data-select-kind="status_update"]'));
+                const updatesCardText = document.getElementById("content-container").textContent;
+                const hasViewUpdateBtn = /View update/i.test(updatesCardText);
+                document.querySelector('button.feed-card[data-select-kind="status_update"]').click();
+                await waitFor(() => document.querySelector(".doc-title")?.textContent === "Friday Check-in" && document.getElementById("sync-status")?.hidden);
+                const openedStatusUpdateBody = document.querySelector(".markdown-body")?.textContent?.trim();
+
+                // 5. Add root page (+ on Pages header) and child page (+ on collapsed Section row -> auto-expands & selects new page).
+                document.getElementById("create-root-page-btn").click();
+                await waitFor(() => document.querySelector('[data-select-id="99999999-9999-9999-9999-999999999991"].active') && document.getElementById("sync-status")?.hidden);
+                const rootCreatedSelected = document.querySelector(".markdown-body")?.textContent?.trim();
+
+                const addInSectionBtn = document.querySelector(\`[data-create-doc-parent="${sectionId}"]\`);
+                addInSectionBtn.click();
+                await waitFor(() => document.querySelector('[data-select-id="99999999-9999-9999-9999-999999999992"].active') && document.getElementById("sync-status")?.hidden);
+                const sectionAutoExpanded = document.querySelector(\`[data-toggle-section-id="${sectionId}"]\`)?.getAttribute("aria-expanded") === "true";
+                const newSectionChildIndent = window.getComputedStyle(
+                    document.querySelector('#sidebar-pages-group [data-select-id="99999999-9999-9999-9999-999999999992"]'),
+                ).paddingLeft;
+
+                return {
+                    indents,
+                    sidebarChipCount,
+                    starredAbovePages,
+                    initialStarredIds,
+                    afterStarIds,
+                    afterUnstarIds,
+                    collapsedHidesChild,
+                    mainTitleStillHome,
+                    sectionView,
+                    hasViewUpdateBtn,
+                    openedStatusUpdateBody,
+                    rootCreatedSelected,
+                    sectionAutoExpanded,
+                    newSectionChildIndent,
+                };
+            })()
+        `,
+    }, cdpSession);
+
+    assert.equal(evalRes.exceptionDetails, undefined);
+    const res = evalRes.result.value;
+
+    assert.deepEqual(res.indents, {
+        root: "32px",
+        sectionChild: "44px",
+        nestedSubpage: "56px",
+    });
+    assert.equal(res.sidebarChipCount, 0);
+    assert.equal(res.starredAbovePages, true);
+    assert.deepEqual(res.initialStarredIds, [sectionDocId]);
+    assert.deepEqual(res.afterStarIds, [sectionDocId, homeDocId]);
+    assert.deepEqual(res.afterUnstarIds, [sectionDocId]);
+    assert.equal(res.collapsedHidesChild, true);
+    assert.equal(res.mainTitleStillHome, true);
+    assert.deepEqual(res.sectionView, {
+        title: "Architecture",
+        badge: "in progress",
+        targetDate: "Target: 2026-12-31",
+        body: "Core system architecture section.",
+        childLinks: [sectionDocId],
+        starHiddenOnSection: true,
+    });
+    assert.equal(res.hasViewUpdateBtn, false);
+    assert.equal(res.openedStatusUpdateBody, "Layer 1 ready.");
+    assert.match(res.rootCreatedSelected, /Untitled/);
+    assert.equal(res.sectionAutoExpanded, true);
+    assert.equal(res.newSectionChildIndent, "44px");
 });
 
 

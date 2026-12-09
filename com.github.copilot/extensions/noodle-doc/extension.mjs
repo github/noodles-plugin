@@ -2,5 +2,6 @@ import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/exte
 import { createDocCanvas } from "./canvas.mjs";
 
 let session;
-const config = createDocCanvas({ createCanvas, CanvasError, getSession: () => session });
-session = await joinSession(config);
+const controller = createDocCanvas({ createCanvas, CanvasError, getSession: () => session });
+session = await joinSession({ hooks: controller.hooks, canvases: controller.canvases });
+void controller.rehydrateSavedPanels().catch(() => {});

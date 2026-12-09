@@ -5,10 +5,27 @@ import { startNoodleCanvasServer } from "./http-server.mjs";
 import { createNoodleApiClient } from "./noodle-api.mjs";
 import { createTargetStore } from "./target-store.mjs";
 
-const noodleWriteToolPattern = /^(?:[a-z0-9_-]+-)?noodle_(?:create|edit|update|replace|delete|add)_(?!agent_participation\b)[a-z0-9_]+$/;
+const noodleWriteToolPattern = /^(?:[a-z0-9_-]+-)?noodle_(?:create|edit|update|replace|delete|add|star|unstar|reorder)_(?!agent_participation\b)[a-z0-9_]+$/;
 
 export function isNoodleWriteTool(toolName) {
     return typeof toolName === "string" && noodleWriteToolPattern.test(toolName);
+}
+
+function extractServerEndpoint(serverEntry) {
+    let port = Number.isInteger(serverEntry?.port) && serverEntry.port > 0 ? serverEntry.port : null;
+    let token = typeof serverEntry?.token === "string" && serverEntry.token ? serverEntry.token : null;
+    if ((!port || !token) && typeof serverEntry?.url === "string") {
+        try {
+            const parsed = new URL(serverEntry.url);
+            if (!port && parsed.port) port = Number(parsed.port);
+            if (!token && parsed.hash) {
+                token = new URLSearchParams(parsed.hash.replace(/^#/, "")).get("token");
+            }
+        } catch {
+            // Ignore synthetic test URLs without ports/hashes.
+        }
+    }
+    return { port, token };
 }
 
 export function createDocCanvas({
@@ -22,6 +39,7 @@ export function createDocCanvas({
     const openTargets = new Map();
     const pendingOpens = new Map();
     const panelServers = new Map();
+    const closedInstances = new Set();
     let targetStore;
 
     function store(sessionId) {
@@ -48,6 +66,18 @@ export function createDocCanvas({
         await server.close().catch(() => {});
     }
 
+    function persistPanelState(ts, instanceId, serverEntry, fallbackUrl, activeSelection) {
+        const { port, token } = extractServerEndpoint(serverEntry);
+        const url = serverEntry?.getTargetUrl?.() ?? fallbackUrl;
+        if (!port || !token || typeof url !== "string") return Promise.resolve();
+        return ts.savePanel(instanceId, {
+            url,
+            port,
+            token,
+            activeSelection: activeSelection ?? null,
+        }).catch(() => {});
+    }
+
     async function resolveInitialPanelTitle(effectiveTarget) {
         const activeTitle = typeof effectiveTarget?.activeSelection?.title === "string"
             ? effectiveTarget.activeSelection.title.trim()
@@ -57,7 +87,7 @@ export function createDocCanvas({
         try {
             const docId = effectiveTarget?.locator?.document_id;
             if (docId && typeof apiClient?.fetchDoc === "function") {
-                const pageType = effectiveTarget?.activeSelection?.pageType || "document";
+                const pageType = effectiveTarget?.activeSelection?.page_type || effectiveTarget?.activeSelection?.pageType || "document";
                 const docRes = await apiClient.fetchDoc(effectiveTarget, docId, pageType);
                 const docTitle = typeof docRes?.document?.title === "string" ? docRes.document.title.trim() : "";
                 if (docTitle) return docTitle;
@@ -80,7 +110,91 @@ export function createDocCanvas({
         return effectiveTarget.displayTitle;
     }
 
+    async function rehydrateSavedPanels() {
+        let ts;
+        try {
+            const session = getSession();
+            if (!session?.sessionId) return [];
+            ts = store(session.sessionId);
+        } catch {
+            return [];
+        }
+
+        let savedPanels;
+        try {
+            savedPanels = await ts.readPanels();
+        } catch {
+            return [];
+        }
+
+        const rehydrated = [];
+        for (const saved of savedPanels) {
+            const { instanceId } = saved;
+            if (
+                panelServers.has(instanceId) ||
+                pendingOpens.has(instanceId) ||
+                closedInstances.has(instanceId)
+            ) {
+                continue;
+            }
+            try {
+                let createdServer;
+                createdServer = await startServer({
+                    initialTarget: saved.target,
+                    initialSelection: saved.activeSelection ?? undefined,
+                    preferredPort: saved.port,
+                    tokenValue: saved.token,
+                    apiClient,
+                    onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
+                        if (panelServers.get(instanceId) === createdServer && openTargets.has(instanceId)) {
+                            openTargets.set(instanceId, updatedTarget);
+                            return persistPanelState(
+                                ts,
+                                instanceId,
+                                createdServer,
+                                saved.url,
+                                hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
+                            );
+                        }
+                        return undefined;
+                    },
+                });
+
+                if (
+                    panelServers.has(instanceId) ||
+                    pendingOpens.has(instanceId) ||
+                    closedInstances.has(instanceId)
+                ) {
+                    await createdServer.close().catch(() => {});
+                    continue;
+                }
+
+                panelServers.set(instanceId, createdServer);
+                const effectiveTarget = createdServer.getEffectiveTarget?.() ?? saved.target;
+                openTargets.set(instanceId, effectiveTarget);
+
+                const { port, token } = extractServerEndpoint(createdServer);
+                const activeSelection = createdServer.getActiveSelection?.() ?? saved.activeSelection ?? null;
+                if (port && token && (port !== saved.port || token !== saved.token)) {
+                    await persistPanelState(ts, instanceId, createdServer, saved.url, activeSelection);
+                }
+
+                rehydrated.push({
+                    instanceId,
+                    url: createdServer.url,
+                    port,
+                    token,
+                    targetUrl: saved.url,
+                });
+            } catch {
+                // Non-fatal: stale or unbindable saved panel state must never crash extension startup.
+            }
+        }
+        return rehydrated;
+    }
+
     return {
+        rehydrateSavedPanels,
         hooks: {
             onUserPromptSubmitted: () => {
                 const additionalContext = describeOpenTargets(openTargets);
@@ -125,11 +239,12 @@ export function createDocCanvas({
                 },
             }],
             open: async (ctx) => {
-                const targetStore = store(ctx.sessionId);
+                const ts = store(ctx.sessionId);
+                closedInstances.delete(ctx.instanceId);
                 const token = Symbol();
                 pendingOpens.set(ctx.instanceId, token);
                 try {
-                    const target = await targetStore.select(ctx.input?.url);
+                    const target = await ts.select(ctx.input?.url);
                     if (pendingOpens.get(ctx.instanceId) !== token) {
                         throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
                     }
@@ -139,14 +254,31 @@ export function createDocCanvas({
                     if (serverEntry) {
                         effectiveTarget = serverEntry.updateTarget(target) ?? target;
                     } else {
+                        const savedPanels = await ts.readPanels().catch(() => []);
+                        const savedPanel = savedPanels.find((entry) => entry.instanceId === ctx.instanceId);
+                        if (pendingOpens.get(ctx.instanceId) !== token) {
+                            throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
+                        }
+
                         let createdServer;
                         createdServer = await startServer({
                             initialTarget: target,
+                            initialSelection: savedPanel?.url === target.url ? (savedPanel.activeSelection ?? undefined) : undefined,
+                            preferredPort: savedPanel?.port,
+                            tokenValue: savedPanel?.token,
                             apiClient,
-                            onActiveTargetChanged: (updatedTarget) => {
+                            onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
                                 if (panelServers.get(ctx.instanceId) === createdServer && openTargets.has(ctx.instanceId)) {
                                     openTargets.set(ctx.instanceId, updatedTarget);
+                                    return persistPanelState(
+                                        ts,
+                                        ctx.instanceId,
+                                        createdServer,
+                                        target.url,
+                                        hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
+                                    );
                                 }
+                                return undefined;
                             },
                         });
                         if (pendingOpens.get(ctx.instanceId) !== token) {
@@ -155,6 +287,7 @@ export function createDocCanvas({
                         }
                         serverEntry = createdServer;
                         panelServers.set(ctx.instanceId, serverEntry);
+                        effectiveTarget = createdServer.getEffectiveTarget?.() ?? target;
                     }
 
                     const panelTitle = await resolveInitialPanelTitle(effectiveTarget);
@@ -163,6 +296,8 @@ export function createDocCanvas({
                     }
 
                     openTargets.set(ctx.instanceId, effectiveTarget);
+                    const persistedSelection = serverEntry.getActiveSelection?.() ?? effectiveTarget.activeSelection ?? null;
+                    await persistPanelState(ts, ctx.instanceId, serverEntry, target.url, persistedSelection);
                     return {
                         title: panelTitle,
                         url: serverEntry.url,
@@ -177,9 +312,19 @@ export function createDocCanvas({
                 }
             },
             onClose: (ctx) => {
+                closedInstances.add(ctx.instanceId);
                 pendingOpens.delete(ctx.instanceId);
                 openTargets.delete(ctx.instanceId);
-                void closePanelServer(ctx.instanceId);
+                let removePromise = Promise.resolve();
+                try {
+                    const session = getSession();
+                    if (session?.sessionId) {
+                        removePromise = store(session.sessionId).removePanel(ctx.instanceId).catch(() => {});
+                    }
+                } catch {
+                    // Ignore store errors when closing before session initialization.
+                }
+                return Promise.all([closePanelServer(ctx.instanceId), removePromise]).then(() => {});
             },
         })],
     };
