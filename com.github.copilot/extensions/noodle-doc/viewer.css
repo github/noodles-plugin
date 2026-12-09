@@ -880,6 +880,7 @@ html[data-theme-tone="dark"] .nav-section-row.active {
     align-items: center;
     gap: 8px;
     min-width: 0;
+    flex: 1 1 0;
 }
 
 .page-header-tab {
@@ -904,8 +905,10 @@ html[data-theme-tone="dark"] .nav-section-row.active {
 .page-header-actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
-    flex-shrink: 0;
+    min-width: 0;
+    flex: 0 1 auto;
 }
 
 .content-container {
@@ -1484,7 +1487,9 @@ button.feed-card:hover {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    max-width: 220px;
+    flex: 0 1 auto;
+    min-width: 56px;
+    max-width: clamp(88px, 28vw, 220px);
     height: 24px;
     padding: 0 4px 0 8px;
     border-radius: 999px;

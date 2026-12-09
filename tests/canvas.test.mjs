@@ -3828,6 +3828,7 @@ test("Doodle viewport math, zoom clamping/stepping, fit-to-view centering, and c
     assert.equal(pickShapeLabelFill("#00c000", "rounded"), "#1f2328");
     assert.equal(pickShapeLabelFill("#1e293b", "rectangle"), "#f0f6fc");
     assert.equal(pickShapeLabelFill("#dbeafe", "actor"), "var(--fg-default)");
+    assert.equal(pickShapeLabelFill("#00000066", "rectangle"), "var(--fg-default)");
 
     // Empty drawing produces no fallback <rect>, 1-point drawing renders a dot <circle>.
     const singleAndEmptyDrawingHtml = renderDoodleHtml({
@@ -4062,7 +4063,7 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
     assert.equal(clearRes.status, 200);
     assert.equal(app.source("panel-sel").selectedPassage, undefined);
     assert.equal(app.source("panel-sel").activeSelection.selectedPassage, undefined);
-    // Stale noodleUrl on POST /api/select is rejected with 409 Conflict without overwriting currentTarget
+    // Stale noodleUrl or same-Noodle stale targetUrl on POST /api/select is rejected with 409 Conflict
     const staleTargetRes = await fetch(`${origin}/api/select`, {
         method: "POST",
         headers: {
@@ -4079,6 +4080,23 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
         }),
     });
     assert.equal(staleTargetRes.status, 409);
+
+    const sameNoodleStaleDocUrlRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Stale Same-Noodle Target",
+            targetUrl: `${noodleUrl}/documents/99999999-9999-9999-9999-999999999999`,
+            selectedPassage: passagePayload,
+        }),
+    });
+    assert.equal(sameNoodleStaleDocUrlRes.status, 409);
     assert.equal(app.source("panel-sel").selectedPassage, undefined);
 });
 

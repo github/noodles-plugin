@@ -797,7 +797,8 @@ export function fitDoodleViewport(bounds, viewportWidth, viewportHeight, padding
 function safeSvgPaint(rawColor, fallback) {
     if (typeof rawColor !== "string") return fallback;
     const trimmed = rawColor.trim();
-    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return trimmed;
+    // Accept only opaque 3-digit or 6-digit hex colors so WCAG foreground contrast is exact regardless of theme background.
+    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed)) return trimmed;
     return fallback;
 }
 
@@ -821,29 +822,21 @@ function wcagContrastRatio(l1, l2) {
 
 export function pickShapeLabelFill(customFill, shapeKind) {
     // Actor labels render beneath the figure on the canvas background rather than inside the shape fill.
-    if (shapeKind === "actor" || typeof customFill !== "string" || !customFill.startsWith("#")) {
+    if (shapeKind === "actor" || typeof customFill !== "string" || !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(customFill)) {
         return "var(--fg-default)";
     }
     const hex = customFill.slice(1);
     let r = 0;
     let g = 0;
     let b = 0;
-    let a = 255;
-    if (hex.length === 3 || hex.length === 4) {
+    if (hex.length === 3) {
         r = Number.parseInt(hex[0] + hex[0], 16);
         g = Number.parseInt(hex[1] + hex[1], 16);
         b = Number.parseInt(hex[2] + hex[2], 16);
-        if (hex.length === 4) a = Number.parseInt(hex[3] + hex[3], 16);
-    } else if (hex.length === 6 || hex.length === 8) {
+    } else {
         r = Number.parseInt(hex.slice(0, 2), 16);
         g = Number.parseInt(hex.slice(2, 4), 16);
         b = Number.parseInt(hex.slice(4, 6), 16);
-        if (hex.length === 8) a = Number.parseInt(hex.slice(6, 8), 16);
-    } else {
-        return "var(--fg-default)";
-    }
-    if (a < 102) {
-        return "var(--fg-default)";
     }
     const bgLum = relativeLuminanceRgb(r, g, b);
     const darkContrast = wcagContrastRatio(bgLum, darkTextLuminance);
@@ -1247,7 +1240,9 @@ function initViewerApp() {
 
     const state = {
         overview: null,
+        activeTargetUrl: "",
         selected: null,
+        confirmedPassage: null,
         doc: null,
         htmlDoc: null,
         htmlViewMode: "preview",
@@ -1452,7 +1447,7 @@ function initViewerApp() {
 
     function syncHeaderSelectionChip() {
         if (!els.headerSelectionChip || !els.headerSelectionChipLabel) return;
-        const passage = state.selected?.selectedPassage;
+        const passage = state.confirmedPassage;
         if (!passage || typeof passage.quote !== "string" || !passage.quote.trim()) {
             els.headerSelectionChip.hidden = true;
             els.headerSelectionChipLabel.textContent = "";
@@ -1794,12 +1789,14 @@ function initViewerApp() {
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify(entry.payload),
                     });
-                    if (
-                        entry.epoch === targetEpoch &&
-                        queuedSelectionEntry === null &&
-                        entry.contentGen === state.contentGen
-                    ) {
-                        state.pendingSelectionSync = false;
+                    if (entry.epoch === targetEpoch) {
+                        state.confirmedPassage = entry.payload.selectedPassage
+                            ? { ...entry.payload.selectedPassage }
+                            : null;
+                        syncHeaderSelectionChip();
+                        if (queuedSelectionEntry === null && entry.contentGen === state.contentGen) {
+                            state.pendingSelectionSync = false;
+                        }
                     }
                     if (queuedSelectionEntry === null) {
                         selectionSyncLoop = null;
@@ -1824,7 +1821,7 @@ function initViewerApp() {
     }
 
     function notifySelection(selection) {
-        if (!selection) return Promise.resolve();
+        if (!selection || !state.activeTargetUrl) return Promise.resolve();
         const noodleUrlValue = state.overview?.noodleUrl || "";
         queuedSelectionEntry = {
             epoch: targetEpoch,
@@ -1835,6 +1832,7 @@ function initViewerApp() {
                 ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
                 ...(selection.title ? { title: selection.title } : {}),
                 ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
+                targetUrl: state.activeTargetUrl,
                 ...(noodleUrlValue ? { noodleUrl: noodleUrlValue } : {}),
             },
         };
@@ -1864,7 +1862,8 @@ function initViewerApp() {
                     prefix: typeof rawPassage.prefix === "string" ? rawPassage.prefix : "",
                     suffix: typeof rawPassage.suffix === "string" ? rawPassage.suffix : "",
                 }
-                : undefined;
+                : null;
+            state.confirmedPassage = restoredPassage;
             state.selected = {
                 kind: active.kind,
                 id: active.id || active.document_id || active.section_id || active.decision_id || active.status_update_id || null,
@@ -1873,6 +1872,7 @@ function initViewerApp() {
                 ...(restoredPassage ? { selectedPassage: restoredPassage } : {}),
             };
         } else if (overview.requestedDocumentId) {
+            state.confirmedPassage = null;
             const matchedRequested = Array.isArray(overview.docs)
                 ? overview.docs.find((d) => d?.id === overview.requestedDocumentId)
                 : null;
@@ -1892,6 +1892,7 @@ function initViewerApp() {
                 };
             }
         } else {
+            state.confirmedPassage = null;
             state.selected = {
                 kind: "overview",
                 id: overview.noodle?.overview_document_id || null,
@@ -2979,6 +2980,8 @@ function initViewerApp() {
             if (targetUrlChanged) {
                 persistActiveDraftIfDirty();
                 resetSelectionSyncForTargetChange();
+                state.confirmedPassage = null;
+                syncHeaderSelectionChip();
                 state.isEditing = false;
                 state.editSession = null;
                 state.savedLinkRange = null;
@@ -2999,6 +3002,7 @@ function initViewerApp() {
                 }
             }
             state.overview = overview;
+            state.activeTargetUrl = overview.targetUrl || overview.noodleUrl || "";
             const noodleTitle = overview.noodle?.title || "Noodle / Doc";
             document.title = noodleTitle;
 
@@ -3060,6 +3064,7 @@ function initViewerApp() {
     async function handleSelectItem({ kind, id, pageType = "document", title = "", source }) {
         if (!state.overview) return;
         const gen = ++state.contentGen;
+        const prevSelected = state.selected ? { ...state.selected } : null;
         persistActiveDraftIfDirty();
         hideSelectionPill();
         if (typeof window.getSelection === "function") {
@@ -3095,6 +3100,10 @@ function initViewerApp() {
             setSyncState("", "Live");
         } catch (error) {
             if (gen !== state.contentGen) return;
+            if (prevSelected) {
+                state.selected = prevSelected;
+                buildSidebar();
+            }
             setMainPaneFullBleed(false);
             state.contentCommitted = false;
             state.loadedContentKey = null;
@@ -3408,15 +3417,11 @@ function initViewerApp() {
         });
     }
 
-    let mutatingPassageAttachment = false;
-
     async function handleAttachSelectionToChat() {
-        if (mutatingPassageAttachment) return;
         const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
-        if (!passage || passage.exceedsLimit || !state.selected) return;
-        const originGen = state.contentGen;
+        if (!passage || passage.exceedsLimit || !state.selected || !state.activeTargetUrl) return;
         const originEpoch = targetEpoch;
-        const nextSelected = {
+        state.selected = {
             ...state.selected,
             selectedPassage: {
                 quote: passage.quote,
@@ -3424,55 +3429,48 @@ function initViewerApp() {
                 suffix: passage.suffix,
             },
         };
-        mutatingPassageAttachment = true;
-        if (els.selectionAddToChatBtn) els.selectionAddToChatBtn.disabled = true;
+        hideSelectionPill();
+        if (typeof window.getSelection === "function") {
+            window.getSelection()?.removeAllRanges();
+        }
         setSyncState("syncing", "Saving");
         try {
-            await notifySelection(nextSelected);
-            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
-            state.selected = nextSelected;
-            syncHeaderSelectionChip();
-            hideSelectionPill();
-            if (typeof window.getSelection === "function") {
-                window.getSelection()?.removeAllRanges();
-            }
+            await notifySelection(state.selected);
+            if (originEpoch !== targetEpoch) return;
             setSyncState("", "Live");
         } catch {
-            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
-            if (els.selectionAddToChatBtn) els.selectionAddToChatBtn.disabled = false;
+            if (originEpoch !== targetEpoch) return;
             setSyncState("error", "Error");
-        } finally {
-            mutatingPassageAttachment = false;
         }
     }
 
     async function handleClearAttachedSelection() {
-        if (mutatingPassageAttachment || !state.selected?.selectedPassage) return;
-        const originGen = state.contentGen;
+        if (!state.confirmedPassage || !state.activeTargetUrl || !state.selected) return;
         const originEpoch = targetEpoch;
         const { selectedPassage: _removed, ...restSelected } = state.selected;
-        mutatingPassageAttachment = true;
+        state.selected = restSelected;
         if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = true;
         setSyncState("syncing", "Saving");
         try {
-            await notifySelection(restSelected);
-            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
-            state.selected = restSelected;
-            syncHeaderSelectionChip();
+            await notifySelection(state.selected);
+            if (originEpoch !== targetEpoch) return;
             setSyncState("", "Live");
         } catch {
-            if (originEpoch !== targetEpoch || originGen !== state.contentGen) return;
+            if (originEpoch !== targetEpoch) return;
             setSyncState("error", "Error");
         } finally {
-            mutatingPassageAttachment = false;
             if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = false;
         }
     }
 
     async function writeTextToClipboard(text) {
         if (navigator?.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-            return true;
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch {
+                // Fall back to execCommand("copy") when Clipboard API permission is denied in webviews.
+            }
         }
         if (typeof document.execCommand === "function" && document.body) {
             const ta = document.createElement("textarea");
@@ -3972,6 +3970,10 @@ function initViewerApp() {
                     state.doc = null;
                     state.htmlDoc = null;
                     state.overview = null;
+                    state.activeTargetUrl = "";
+                    state.selected = null;
+                    state.confirmedPassage = null;
+                    syncHeaderSelectionChip();
                     state.contentCommitted = false;
                     state.loadedContentKey = null;
                     state.hydratedSelection = false;

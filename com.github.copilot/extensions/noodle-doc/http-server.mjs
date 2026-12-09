@@ -474,13 +474,17 @@ export async function startNoodleCanvasServer({
                         return;
                     }
                     const body = await readJsonBody(req);
+                    const expectedTargetUrl = typeof body.targetUrl === "string" && body.targetUrl
+                        ? body.targetUrl
+                        : null;
+                    const expectedNoodleUrl = typeof body.noodleUrl === "string" && body.noodleUrl
+                        ? body.noodleUrl
+                        : null;
                     if (
-                        typeof body.noodleUrl === "string" &&
-                        body.noodleUrl &&
-                        currentTarget?.noodleUrl &&
-                        body.noodleUrl !== currentTarget.noodleUrl
+                        (expectedTargetUrl && currentTarget?.url && expectedTargetUrl !== currentTarget.url) ||
+                        (expectedNoodleUrl && currentTarget?.noodleUrl && expectedNoodleUrl !== currentTarget.noodleUrl)
                     ) {
-                        writeJson(res, 409, { error: "Target Noodle changed before selection was applied." });
+                        writeJson(res, 409, { error: "Target changed before selection was applied." });
                         return;
                     }
                     activeSelection = validateSelectionInput(body);
