@@ -15,7 +15,7 @@ import { renderViewerHtml } from "./viewer-html.mjs";
 
 export { isValidCanvasToken };
 export const canvasTokenHeader = "x-noodles-canvas-token";
-const maxRequestBodyBytes = 16384;
+const maxRequestBodyBytes = 32768;
 const maxDocBodyBytes = 1048576;
 
 const staticAssets = new Map([

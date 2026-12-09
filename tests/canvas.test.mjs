@@ -14,10 +14,14 @@ import {
     buildActiveTarget,
     createNoodleApiClient,
     extractTargetCoordinates,
+    maxSelectedPassageAffixChars,
+    maxSelectedPassageQuoteChars,
     NoodleApiError,
     patchNoodleDoc,
     replaceNoodleDocMarkdown,
     updateNoodleDocTitle,
+    validateSelectedPassage,
+    validateSelectionInput,
 } from "../com.github.copilot/extensions/noodle-doc/noodle-api.mjs";
 import { CanvasAuthToken, canvasTokenHeader, startNoodleCanvasServer } from "../com.github.copilot/extensions/noodle-doc/http-server.mjs";
 import { renderViewerHtml } from "../com.github.copilot/extensions/noodle-doc/viewer-html.mjs";
@@ -42,17 +46,33 @@ import {
     wysiwygToolbarItems,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-editor.mjs";
 import {
+    buildSandboxedHtmlSrcdoc,
+    clampDoodleZoom,
     collectContainerChainForDoc,
+    computeDoodleBounds,
     createPresencePoller,
+    DOODLE_MAX_ZOOM,
+    DOODLE_MIN_ZOOM,
+    extractPassageFromRange,
+    fitDoodleViewport,
+    formatMarkdownBlockquote,
     formatParticipationTooltip,
+    formatSelectionChipLabel,
     groupAgentParticipations,
+    injectPreviewCsp,
     presencePollIntervalMs,
+    previewCspContent,
+    previewCspMeta,
+    renderDoodleHtml,
+    renderHtmlPageView,
     renderPresencePills,
     renderSectionViewHtml,
     renderSidebarNavHtml,
     renderUpdatesListHtml,
     resolveStarredItems,
+    stepDoodleZoom,
     syncSidebarCollapsedDom,
+    zoomDoodleViewportAt,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
 const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
@@ -3675,6 +3695,834 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.equal(conflictEval.result.value.expectedTargetUrl, noodleUrl);
     assert.equal(createdCounter, countBeforeConflict + 1);
 });
+
+test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards mode, inject opaque-origin script CSP safely, and support Preview/Code modes", () => {
+    assert.match(previewCspContent, /default-src 'none'/);
+    assert.match(previewCspContent, /script-src 'unsafe-inline'/);
+    assert.match(previewCspContent, /style-src 'unsafe-inline'/);
+    assert.match(previewCspContent, /img-src data: blob:/);
+    assert.match(previewCspContent, /connect-src 'none'/);
+    assert.match(previewCspContent, /form-action 'none'/);
+    assert.match(previewCspContent, /frame-src 'none'/);
+    assert.match(previewCspContent, /object-src 'none'/);
+    assert.match(previewCspContent, /base-uri 'none'/);
+
+    // 1. Full <!DOCTYPE html><html><head>...</head><body>...</body></html> preserves DOCTYPE at byte 0 and head/body contents.
+    const fullDoc = [
+        "<!DOCTYPE html>",
+        '<html lang="en" data-theme="dark">',
+        '<head data-note="a>b">',
+        '  <meta charset="utf-8">',
+        "  <style>:root { --accent: #0969da; }</style>",
+        "</head>",
+        "<body>",
+        '  <div id="dash">0</div>',
+        '  <script>document.getElementById("dash").textContent = "42";</script>',
+        "</body>",
+        "</html>",
+    ].join("\n");
+    const injectedFull = injectPreviewCsp(fullDoc);
+    assert.ok(injectedFull.startsWith("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\">\n<head data-note=\"a>b\">" + previewCspMeta));
+    assert.match(injectedFull, /<meta charset="utf-8">/);
+    assert.match(injectedFull, /--accent: #0969da/);
+    assert.match(injectedFull, /document\.getElementById\("dash"\)\.textContent = "42"/);
+
+    // 2. Document with <!DOCTYPE html> and <html> but no <head>.
+    const noHeadDoc = "<!DOCTYPE html><html><body class=\"grid\"><h1>Dashboard</h1></body></html>";
+    assert.equal(
+        injectPreviewCsp(noHeadDoc),
+        `<!DOCTYPE html><html><head>${previewCspMeta}</head><body class="grid"><h1>Dashboard</h1></body></html>`,
+    );
+
+    // 3. Document with <html><head>...</head></html> but no <!DOCTYPE html> gets standards-mode DOCTYPE prepended.
+    const missingDoctype = "<html><head><title>Report</title></head><body>Ok</body></html>";
+    assert.equal(
+        injectPreviewCsp(missingDoctype),
+        `<!DOCTYPE html><html><head>${previewCspMeta}<title>Report</title></head><body>Ok</body></html>`,
+    );
+
+    // 4. HTML fragment without <!DOCTYPE>, <html>, or <head>.
+    const fragment = "<style>.kpi{font-weight:700}</style><div class=\"kpi\">99.9%</div><script>window.__ran = true;</script>";
+    assert.equal(buildSandboxedHtmlSrcdoc(fragment), `<!DOCTYPE html>${previewCspMeta}${fragment}`);
+
+    // 5. UTF-8 BOM and adversarial comments (<!-- <head> --> or unclosed <!--<head>) never swallow or delay CSP after scripts.
+    const commentedHeadAttempt = "\uFEFF<!-- <head> --><script>fetch('https://evil.example')</script><head></head>";
+    const injectedAdversarial = injectPreviewCsp(commentedHeadAttempt);
+    const metaIdx = injectedAdversarial.indexOf(previewCspMeta);
+    const scriptIdx = injectedAdversarial.indexOf("<script>");
+    assert.ok(metaIdx > -1 && metaIdx < scriptIdx, "CSP meta must precede any script even when comments contain <head>");
+    assert.ok(injectedAdversarial.startsWith(`<!DOCTYPE html>${previewCspMeta}<!-- <head> -->`));
+
+    const unclosedComment = "<!--<head><script>alert(1)</script>";
+    assert.ok(injectPreviewCsp(unclosedComment).startsWith(`<!DOCTYPE html>${previewCspMeta}<!--<head>`));
+
+    // 6. renderHtmlPageView uses sandbox="allow-scripts" (never allow-same-origin) in preview and escaped <pre> in code mode.
+    const previewMarkup = renderHtmlPageView({
+        html: "<h1>Metrics</h1><script>1+1</script>",
+        title: "Metrics",
+        viewMode: "preview",
+        frameRev: 3,
+    });
+    assert.match(previewMarkup, /<iframe class="html-preview-frame"[^>]*sandbox="allow-scripts"/);
+    assert.doesNotMatch(previewMarkup, /allow-same-origin/);
+    assert.match(previewMarkup, /data-frame-rev="3"/);
+
+    const codeMarkup = renderHtmlPageView({
+        html: "<h1>Metrics & <script>alert(1)</script></h1>",
+        title: "Metrics",
+        viewMode: "code",
+    });
+    assert.doesNotMatch(codeMarkup, /<iframe/);
+    assert.match(codeMarkup, /class="html-code-view"/);
+    assert.match(codeMarkup, /&lt;h1&gt;Metrics &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;&lt;\/h1&gt;/);
+});
+
+test("Doodle viewport math, zoom clamping/stepping, fit-to-view centering, and corkboard shape rendering work accurately", () => {
+    assert.equal(clampDoodleZoom(0.05), DOODLE_MIN_ZOOM);
+    assert.equal(clampDoodleZoom(10), DOODLE_MAX_ZOOM);
+    assert.equal(clampDoodleZoom(1.5), 1.5);
+    assert.equal(clampDoodleZoom(Number.NaN), 1);
+
+    assert.equal(stepDoodleZoom(1, 1), 1.25);
+    assert.equal(stepDoodleZoom(1, -1), 0.75);
+    assert.equal(stepDoodleZoom(DOODLE_MAX_ZOOM, 1), DOODLE_MAX_ZOOM);
+    assert.equal(stepDoodleZoom(DOODLE_MIN_ZOOM, -1), DOODLE_MIN_ZOOM);
+
+    // Cursor-anchored zoom keeps the exact world point beneath the focal point fixed.
+    const initialCam = { zoom: 1, panX: 120, panY: 80 };
+    const focal = { x: 320, y: 230 };
+    const worldBeforeX = (focal.x - initialCam.panX) / initialCam.zoom;
+    const worldBeforeY = (focal.y - initialCam.panY) / initialCam.zoom;
+    const zoomedIn = zoomDoodleViewportAt(initialCam, 2.5, focal);
+    assert.equal(zoomedIn.zoom, 2.5);
+    assert.ok(Math.abs((focal.x - zoomedIn.panX) / zoomedIn.zoom - worldBeforeX) < 1e-9);
+    assert.ok(Math.abs((focal.y - zoomedIn.panY) / zoomedIn.zoom - worldBeforeY) < 1e-9);
+
+    // Small Doodle fits at capped 100% centered; large Doodle scales down to fit within padding.
+    const smallBoard = {
+        shapes: [
+            { id: "s1", kind: "rounded", label: "API", box: { x: 100, y: 50, width: 200, height: 80 } },
+        ],
+        connectors: [],
+    };
+    const smallBounds = computeDoodleBounds(smallBoard);
+    assert.equal(smallBounds.isEmpty, false);
+    const smallFit = fitDoodleViewport(smallBounds, 800, 600, 48);
+    assert.equal(smallFit.zoom, 1);
+    assert.equal(smallFit.panX, 800 / 2 - (100 + 200 / 2) * 1);
+    assert.equal(smallFit.panY, 600 / 2 - (50 + 80 / 2) * 1);
+
+    const largeBounds = { minX: 0, minY: 0, width: 2000, height: 1200, isEmpty: false };
+    const largeFit = fitDoodleViewport(largeBounds, 800, 600, 50);
+    assert.ok(largeFit.zoom < 1 && largeFit.zoom >= DOODLE_MIN_ZOOM);
+    assert.equal(largeFit.zoom, Math.min((800 - 100) / 2000, (600 - 100) / 1200));
+
+    assert.match(renderDoodleHtml({ shapes: [], connectors: [] }), /class="doodle-viewport is-empty"[\s\S]*This Doodle is empty\./);
+
+    const richDoodleHtml = renderDoodleHtml({
+        shapes: [
+            { id: "sec", kind: "section", label: "Core", box: { x: 0, y: 0, width: 600, height: 400 } },
+            { id: "r1", kind: "rectangle", label: "Gateway", box: { x: 20, y: 40, width: 120, height: 60 }, fill: "#dbeafe" },
+            { id: "e1", kind: "ellipse", label: "Queue", box: { x: 180, y: 40, width: 120, height: 60 } },
+            { id: "d1", kind: "diamond", label: "Valid?", box: { x: 340, y: 40, width: 100, height: 80 } },
+            { id: "db", kind: "database", label: "Postgres", box: { x: 20, y: 160, width: 120, height: 80 } },
+            { id: "ac", kind: "actor", label: "User", box: { x: 200, y: 160, width: 60, height: 80 } },
+            { id: "st", kind: "sticky", label: "Note", box: { x: 320, y: 160, width: 120, height: 80 } },
+            { id: "tx", kind: "text", label: "v2 flow", box: { x: 460, y: 180, width: 100, height: 30 } },
+            { id: "dr", kind: "drawing", points: [{ x: 10, y: 300 }, { x: 80, y: 320 }, { x: 140, y: 290 }] },
+        ],
+        connectors: [
+            { id: "c1", source: { shape_id: "r1" }, target: { shape_id: "e1" }, waypoints: [{ x: 160, y: 20 }], label: "enqueue", line: { dashed: true } },
+        ],
+    });
+    assert.match(richDoodleHtml, /id="doodle-viewport"/);
+    assert.match(richDoodleHtml, /id="doodle-camera"/);
+    assert.match(richDoodleHtml, /<ellipse[^>]*cx="240"/);
+    assert.match(richDoodleHtml, /<polygon[^>]*points="/);
+    assert.match(richDoodleHtml, /fill="#dbeafe"/);
+    assert.match(richDoodleHtml, /class="doodle-connector"[^>]*stroke-dasharray="5,4"[^>]*marker-end="url\(#doodle-arrow\)"/);
+    assert.match(richDoodleHtml, /id="doodle-zoom-out"/);
+    assert.match(richDoodleHtml, /id="doodle-zoom-reset"[^>]*>100%<\/button>/);
+    assert.match(richDoodleHtml, /id="doodle-zoom-in"/);
+    assert.match(richDoodleHtml, /id="doodle-zoom-fit"/);
+});
+
+test("selectedPassage extraction, POST /api/select validation, header chip helpers, rehydration, and prompt context injection work end-to-end", async (t) => {
+    const surface = parseHtmlToNodeTree(
+        renderMarkdownToHtml([
+            "## Rollout Plan",
+            "",
+            "First line<br>does not apply: literal",
+            "",
+            "Alpha beta **target selection phrase** omega delta.",
+            "",
+            "- [ ] Task item to skip input",
+        ].join("\n"), { interactiveTasks: true }),
+    );
+    // Find the <strong> text node inside the third block (<p>Alpha beta <strong>target selection phrase</strong> omega delta.</p>)
+    const para = surface.children[2];
+    const strongEl = para.children[0];
+    const strongTextNode = strongEl.childNodes[0];
+
+    const extracted = extractPassageFromRange(surface, {
+        collapsed: false,
+        startContainer: strongTextNode,
+        startOffset: 0,
+        endContainer: strongTextNode,
+        endOffset: strongTextNode.nodeValue.length,
+    });
+    assert.equal(extracted.quote, "target selection phrase");
+    assert.equal(extracted.prefix.length <= 32, true);
+    assert.equal(extracted.suffix.length <= 32, true);
+    assert.match(extracted.prefix, /Alpha beta $/);
+    assert.match(extracted.suffix, /^ omega delta\.\n\nTask item/);
+
+    // Leading/trailing whitespace in raw selection shifts cleanly into prefix/suffix; whitespace-only returns null.
+    const rawWsText = para.childNodes[0]; // "Alpha beta "
+    const shifted = extractPassageFromRange(surface, {
+        collapsed: false,
+        startContainer: rawWsText,
+        startOffset: 5, // " beta "
+        endContainer: rawWsText,
+        endOffset: rawWsText.nodeValue.length,
+    });
+    assert.equal(shifted.quote, "beta");
+    assert.match(shifted.prefix, /Alpha $/);
+    assert.match(shifted.suffix, /^ target selection phrase/);
+
+    assert.equal(extractPassageFromRange(surface, {
+        collapsed: false,
+        startContainer: rawWsText,
+        startOffset: 5,
+        endContainer: rawWsText,
+        endOffset: 6, // " "
+    }), null);
+    assert.equal(extractPassageFromRange(surface, { collapsed: true, startContainer: rawWsText, startOffset: 0, endContainer: rawWsText, endOffset: 0 }), null);
+
+    assert.equal(formatSelectionChipLabel("Short text"), 'Selected: "Short text"');
+    assert.equal(
+        formatSelectionChipLabel("This passage is definitely longer than thirty-two characters in length"),
+        'Selected: "This passage is definitely longe…"',
+    );
+    assert.equal(formatMarkdownBlockquote("Line 1\n\nLine 2"), "> Line 1\n>\n> Line 2");
+
+    // Validation bounds
+    assert.deepEqual(validateSelectedPassage({ quote: "hello", prefix: "pre ", suffix: " suf" }), {
+        quote: "hello",
+        prefix: "pre ",
+        suffix: " suf",
+    });
+    for (const invalidPassage of [
+        "string",
+        [],
+        {},
+        { quote: "   " },
+        { quote: "x".repeat(maxSelectedPassageQuoteChars + 1) },
+        { quote: "ok", prefix: "p".repeat(maxSelectedPassageAffixChars + 1) },
+        { quote: "ok", suffix: "s".repeat(maxSelectedPassageAffixChars + 1) },
+        { quote: "ok", prefix: 123 },
+    ]) {
+        assert.throws(() => validateSelectedPassage(invalidPassage), NoodleApiError);
+    }
+    assert.throws(
+        () => validateSelectionInput({ kind: "decisions", selectedPassage: { quote: "nope" } }),
+        { status: 400 },
+    );
+
+    // End-to-end HTTP POST /api/select + get_source + onUserPromptSubmitted + rehydrateSavedPanels + clear
+    const workspaceDir = await workspace(t);
+    const session = { sessionId: "session-passage", workspacePath: workspaceDir };
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    const fakeApiClient = {
+        fetchNoodleOverview: async () => ({
+            owner: "example-org",
+            number: 42,
+            ownerType: "organization",
+            noodle: {
+                id: "noodle-42",
+                number: 42,
+                title: "Selection Noodle",
+                overview_document_id: docId,
+                html_url: "https://noodles.github.com/example-org/42",
+                owner: { login: "example-org" },
+            },
+            docs: [{ id: docId, title: "Spec Doc", type: "document", position: 0 }],
+            decisions: [],
+            statusUpdates: [],
+            agentParticipations: [],
+            starred_document_ids: [],
+        }),
+        fetchDoc: async () => ({
+            kind: "document",
+            document: { id: docId, title: "Spec Doc", markdown: "Hello world", base_sequence: "1" },
+        }),
+    };
+
+    const app = harness(t, session, { apiClient: fakeApiClient });
+    const opened = await app.open("panel-sel", noodleUrl);
+    const parsedUrl = new URL(opened.url);
+    const origin = parsedUrl.origin;
+    const token = new URLSearchParams(parsedUrl.hash.slice(1)).get("token");
+
+    const passagePayload = {
+        quote: "enforce opaque-origin sandboxing",
+        prefix: "All HTML pages must ",
+        suffix: " while allowing inline scripts.",
+    };
+    const attachRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+        }),
+    });
+    assert.equal(attachRes.status, 200);
+
+    const sourceWithPassage = app.source("panel-sel");
+    assert.deepEqual(sourceWithPassage.selectedPassage, passagePayload);
+    assert.deepEqual(sourceWithPassage.activeSelection.selectedPassage, passagePayload);
+    assert.match(sourceWithPassage.observation, /Selected in the panel \(with highlighted passage\)/);
+
+    const promptWithPassage = JSON.parse(app.prompt().additionalContext);
+    assert.deepEqual(promptWithPassage.noodleCanvasTargets[0].selectedPassage, passagePayload);
+    assert.deepEqual(promptWithPassage.noodleCanvasTargets[0].activeSelection.selectedPassage, passagePayload);
+    assert.match(promptWithPassage.observation, /selectedPassage/);
+
+    // Verify rehydration preserves selectedPassage in /api/noodle and prompt context
+    const noodleOverviewJson = await (await fetch(`${origin}/api/noodle`, {
+        headers: { [canvasTokenHeader]: token },
+    })).json();
+    assert.deepEqual(noodleOverviewJson.activeSelection.selectedPassage, passagePayload);
+
+    // Clearing the passage via POST /api/select without selectedPassage removes it cleanly
+    const clearRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+        }),
+    });
+    assert.equal(clearRes.status, 200);
+    assert.equal(app.source("panel-sel").selectedPassage, undefined);
+    assert.equal(app.source("panel-sel").activeSelection.selectedPassage, undefined);
+    assert.equal(JSON.parse(app.prompt().additionalContext).noodleCanvasTargets[0].selectedPassage, undefined);
+});
+
+test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + Preview/Code toggle, Doodle pan/zoom/fit controls, and text-selection-to-chat handoff", async (t) => {
+    const chromeBin = await resolveBrowserBinary();
+    if (!chromeBin || typeof WebSocket !== "function") {
+        t.skip("Chromium binary or WebSocket unavailable");
+        return;
+    }
+
+    const homeDocId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    const htmlDocId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    const doodleDocId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const specDocId = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+
+    const interactiveHtmlSource = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '  <meta charset="utf-8">',
+        "  <style>:root { --kpi-color: rgb(9, 105, 218); } body { margin: 0; } #kpi { color: var(--kpi-color); }</style>",
+        "</head>",
+        "<body>",
+        '  <h1 id="kpi">Booting</h1>',
+        "  <script>",
+        "    (async () => {",
+        '      const el = document.getElementById("kpi");',
+        '      el.textContent = "Interactive Metrics Ready";',
+        "      let parentBlocked = false;",
+        "      try { void window.parent.document.title; } catch { parentBlocked = true; }",
+        "      let fetchBlocked = false;",
+        '      try { await fetch("https://example.com/blocked"); } catch { fetchBlocked = true; }',
+        "      window.parent.postMessage({",
+        '        type: "noodle-html-probe",',
+        "        kpiText: el.textContent,",
+        "        kpiColor: getComputedStyle(el).color,",
+        "        compatMode: document.compatMode,",
+        "        origin: window.origin,",
+        "        parentBlocked,",
+        "        fetchBlocked,",
+        '      }, "*");',
+        "    })();",
+        "  </script>",
+        "</body>",
+        "</html>",
+    ].join("\n");
+
+    const targetChangeWaiters = new Set();
+    let server;
+    const waitForServerTarget = (predicate) => {
+        const current = server?.getEffectiveTarget();
+        if (predicate(current)) return Promise.resolve(current);
+        return new Promise((resolve) => {
+            const check = (updated) => {
+                if (predicate(updated)) {
+                    targetChangeWaiters.delete(check);
+                    resolve(updated);
+                }
+            };
+            targetChangeWaiters.add(check);
+        });
+    };
+
+    server = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(noodleUrl),
+        onActiveTargetChanged: (updatedTarget) => {
+            for (const waiter of [...targetChangeWaiters]) {
+                waiter(updatedTarget);
+            }
+        },
+        apiClient: {
+            fetchNoodleOverview: async () => ({
+                owner: "example-org",
+                number: 42,
+                ownerType: "organization",
+                noodle: {
+                    id: "noodle-layer2",
+                    number: 42,
+                    title: "Layer 2 Overview",
+                    overview_document_id: homeDocId,
+                    html_url: "https://noodles.github.com/example-org/42",
+                    owner: { login: "example-org" },
+                },
+                docs: [
+                    { id: htmlDocId, type: "html", title: "Metrics Dashboard", position: 0 },
+                    { id: doodleDocId, type: "doodle", title: "Architecture Doodle", position: 1 },
+                    { id: specDocId, type: "document", title: "Handoff Spec", position: 2 },
+                ],
+                decisions: [{ id: "dec-1", title: "Sandbox Policy", status: "resolved" }],
+                statusUpdates: [],
+                agentParticipations: [],
+                starred_document_ids: [],
+            }),
+            fetchDoc: async (_target, id, pageType) => {
+                if (id === htmlDocId || pageType === "html") {
+                    return {
+                        kind: "html",
+                        document: { id: htmlDocId, title: "Metrics Dashboard", html: interactiveHtmlSource },
+                    };
+                }
+                if (id === doodleDocId || pageType === "doodle" || pageType === "corkboard") {
+                    return {
+                        kind: "doodle",
+                        document: {
+                            id: doodleDocId,
+                            title: "Architecture Doodle",
+                            shapes: [
+                                { id: "s1", kind: "rounded", label: "Canvas UI", box: { x: 40, y: 60, width: 160, height: 70 } },
+                                { id: "s2", kind: "database", label: "Target Store", box: { x: 300, y: 60, width: 160, height: 80 } },
+                            ],
+                            connectors: [
+                                { id: "c1", source: { shape_id: "s1" }, target: { shape_id: "s2" }, label: "persists" },
+                            ],
+                        },
+                    };
+                }
+                return {
+                    kind: "document",
+                    document: {
+                        id,
+                        title: id === specDocId ? "Handoff Spec" : "Layer 2 Overview",
+                        markdown: [
+                            "## Handoff Architecture",
+                            "",
+                            "Prefix context before **auto-populate the chat context** and suffix context after.",
+                        ].join("\n"),
+                        base_sequence: "1",
+                    },
+                };
+            },
+            fetchDecision: async (_target, id) => ({
+                kind: "decision",
+                decision: { id, title: "Sandbox Policy", status: "resolved", markdown: "Keep allow-scripts without allow-same-origin." },
+            }),
+            fetchAgentParticipations: async () => ({ agentParticipations: [] }),
+        },
+    });
+    t.after(() => server.close());
+
+    const { sendCdp, sessionId: cdpSession } = await openHeadlessChromiumPage(t, chromeBin, server.url);
+
+    // Step 1 & 2: Verify HTML full-bleed opaque-origin script execution + Preview/Code toggle, and Doodle pan/zoom/fit controls.
+    const htmlAndDoodleRes = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (predicate, label = "UI condition") => {
+                    const deadline = performance.now() + 5000;
+                    while (!predicate()) {
+                        if (performance.now() > deadline) {
+                            throw new Error(\`Timed out waiting for \${label}\`);
+                        }
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+
+                await waitFor(() => document.getElementById("sync-status")?.hidden && document.querySelector(".doc-title"), "initial home load");
+
+                // Install probe listener BEFORE navigating to the HTML Doc (deterministic handoff, zero setTimeout).
+                const waitNextHtmlProbe = () => new Promise((resolve, reject) => {
+                    const onMsg = (ev) => {
+                        if (ev.data && ev.data.type === "noodle-html-probe") {
+                            window.removeEventListener("message", onMsg);
+                            resolve(ev.data);
+                        }
+                    };
+                    window.addEventListener("message", onMsg);
+                });
+
+                const firstProbePromise = waitNextHtmlProbe();
+                document.querySelector(\`#sidebar-pages-group [data-select-id="${htmlDocId}"]\`).click();
+                const firstProbe = await firstProbePromise;
+                await waitFor(() => document.getElementById("sync-status")?.hidden, "HTML sync idle");
+
+                const iframe = document.querySelector("iframe.html-preview-frame");
+                const contentContainer = document.getElementById("content-container");
+                const mainPane = document.getElementById("main-pane");
+                const headerRect = document.getElementById("page-header-frame").getBoundingClientRect();
+                const paneRect = mainPane.getBoundingClientRect();
+                const iframeRect = iframe.getBoundingClientRect();
+                const containerCs = window.getComputedStyle(contentContainer);
+
+                let parentCannotReadIframe = false;
+                try {
+                    parentCannotReadIframe = iframe.contentDocument === null;
+                } catch {
+                    parentCannotReadIframe = true;
+                }
+
+                const htmlChecks = {
+                    probe: firstProbe,
+                    sandboxAttr: iframe.getAttribute("sandbox"),
+                    parentCannotReadIframe,
+                    isFullBleed: mainPane.classList.contains("is-full-bleed") && contentContainer.classList.contains("is-full-bleed"),
+                    containerMaxWidth: containerCs.maxWidth,
+                    containerPaddingTop: containerCs.paddingTop,
+                    duplicateDocTitleExists: Boolean(contentContainer.querySelector(".doc-title")),
+                    headerTitle: document.getElementById("page-header-title").textContent,
+                    fillsPaneWidth: Math.abs(iframeRect.width - paneRect.width) <= 2,
+                    fillsBelowHeader: Math.abs(iframeRect.top - headerRect.bottom) <= 2 && Math.abs(iframeRect.bottom - paneRect.bottom) <= 2,
+                    initialFrameRev: iframe.getAttribute("data-frame-rev"),
+                };
+
+                // Toggle to Code view, verify raw HTML source, then toggle back to Preview and verify remounted frame executes again.
+                document.querySelector('[data-html-view-mode="code"]').click();
+                await waitFor(() => Boolean(document.querySelector(".html-code-view")), "HTML code view");
+                const codeViewText = document.querySelector(".html-code-content")?.textContent || "";
+                const codeBtnPressed = document.querySelector('[data-html-view-mode="code"]')?.getAttribute("aria-pressed");
+
+                const secondProbePromise = waitNextHtmlProbe();
+                document.querySelector('[data-html-view-mode="preview"]').click();
+                const secondProbe = await secondProbePromise;
+                const remountedRev = document.querySelector("iframe.html-preview-frame")?.getAttribute("data-frame-rev");
+
+                // Navigate to Doodle page and verify full-bleed viewport + zoom in/out/wheel/drag-pan/reset/fit.
+                document.querySelector(\`#sidebar-pages-group [data-select-id="${doodleDocId}"]\`).click();
+                await waitFor(() => document.getElementById("doodle-viewport") && document.getElementById("sync-status")?.hidden, "Doodle load");
+
+                const doodleVp = document.getElementById("doodle-viewport");
+                const readDoodleState = () => ({
+                    zoom: Number(doodleVp.getAttribute("data-zoom")),
+                    panX: Number(doodleVp.getAttribute("data-pan-x")),
+                    panY: Number(doodleVp.getAttribute("data-pan-y")),
+                    readout: document.getElementById("doodle-zoom-reset")?.textContent,
+                    cameraTransform: document.getElementById("doodle-camera")?.getAttribute("transform"),
+                });
+
+                const initialDoodle = readDoodleState();
+                const doodleNoDuplicateTitle = !contentContainer.querySelector(".doc-title");
+
+                // Click Zoom In (+)
+                document.getElementById("doodle-zoom-in").click();
+                const afterZoomIn = readDoodleState();
+
+                // Click Zoom Out (-) twice (from 125% -> 100% -> 75%)
+                document.getElementById("doodle-zoom-out").click();
+                document.getElementById("doodle-zoom-out").click();
+                const afterZoomOut = readDoodleState();
+
+                // Ctrl + Wheel zoom at cursor focal point
+                const vpRect = doodleVp.getBoundingClientRect();
+                doodleVp.dispatchEvent(new WheelEvent("wheel", {
+                    deltaY: -80,
+                    ctrlKey: true,
+                    clientX: vpRect.left + 200,
+                    clientY: vpRect.top + 150,
+                    bubbles: true,
+                    cancelable: true,
+                }));
+                const afterWheelZoom = readDoodleState();
+
+                // Pointer drag-to-pan (+90px X, -45px Y)
+                doodleVp.dispatchEvent(new PointerEvent("pointerdown", {
+                    pointerId: 7,
+                    button: 0,
+                    clientX: vpRect.left + 250,
+                    clientY: vpRect.top + 200,
+                    bubbles: true,
+                    cancelable: true,
+                }));
+                const panningActiveDuringDrag = doodleVp.classList.contains("is-panning");
+                doodleVp.dispatchEvent(new PointerEvent("pointermove", {
+                    pointerId: 7,
+                    clientX: vpRect.left + 340,
+                    clientY: vpRect.top + 155,
+                    bubbles: true,
+                }));
+                doodleVp.dispatchEvent(new PointerEvent("pointerup", {
+                    pointerId: 7,
+                    button: 0,
+                    clientX: vpRect.left + 340,
+                    clientY: vpRect.top + 155,
+                    bubbles: true,
+                }));
+                const panningClearedAfterDrag = !doodleVp.classList.contains("is-panning");
+                const afterDragPan = readDoodleState();
+
+                // Reset zoom to 100%
+                document.getElementById("doodle-zoom-reset").click();
+                const afterReset = readDoodleState();
+
+                // Fit to view restores fitted zoom & centered pan
+                document.getElementById("doodle-zoom-fit").click();
+                const afterFit = readDoodleState();
+
+                return {
+                    htmlChecks,
+                    codeViewHasDoctype: codeViewText.startsWith("<!DOCTYPE html>"),
+                    codeBtnPressed,
+                    secondProbeOk: secondProbe.kpiText === "Interactive Metrics Ready",
+                    remountedRev,
+                    doodleNoDuplicateTitle,
+                    initialDoodle,
+                    afterZoomIn,
+                    afterZoomOut,
+                    afterWheelZoom,
+                    panningActiveDuringDrag,
+                    panningClearedAfterDrag,
+                    afterDragPan,
+                    afterReset,
+                    afterFit,
+                };
+            })()
+        `,
+    }, cdpSession);
+
+    assert.equal(htmlAndDoodleRes.exceptionDetails, undefined);
+    const v = htmlAndDoodleRes.result.value;
+
+    // HTML assertions
+    assert.deepEqual(v.htmlChecks.probe, {
+        type: "noodle-html-probe",
+        kpiText: "Interactive Metrics Ready",
+        kpiColor: "rgb(9, 105, 218)",
+        compatMode: "CSS1Compat",
+        origin: "null",
+        parentBlocked: true,
+        fetchBlocked: true,
+    });
+    assert.equal(v.htmlChecks.sandboxAttr, "allow-scripts");
+    assert.equal(v.htmlChecks.parentCannotReadIframe, true);
+    assert.equal(v.htmlChecks.isFullBleed, true);
+    assert.equal(v.htmlChecks.containerMaxWidth, "none");
+    assert.equal(v.htmlChecks.containerPaddingTop, "0px");
+    assert.equal(v.htmlChecks.duplicateDocTitleExists, false);
+    assert.equal(v.htmlChecks.headerTitle, "Metrics Dashboard");
+    assert.equal(v.htmlChecks.fillsPaneWidth, true);
+    assert.equal(v.htmlChecks.fillsBelowHeader, true);
+    assert.equal(v.codeViewHasDoctype, true);
+    assert.equal(v.codeBtnPressed, "true");
+    assert.equal(v.secondProbeOk, true);
+    assert.ok(Number(v.remountedRev) > Number(v.htmlChecks.initialFrameRev));
+
+    // Doodle assertions
+    assert.equal(v.doodleNoDuplicateTitle, true);
+    assert.equal(v.initialDoodle.zoom, 1);
+    assert.equal(v.afterZoomIn.zoom, 1.25);
+    assert.equal(v.afterZoomIn.readout, "125%");
+    assert.equal(v.afterZoomOut.zoom, 0.75);
+    assert.equal(v.afterZoomOut.readout, "75%");
+    assert.ok(v.afterWheelZoom.zoom > v.afterZoomOut.zoom);
+    assert.equal(v.panningActiveDuringDrag, true);
+    assert.equal(v.panningClearedAfterDrag, true);
+    assert.ok(Math.abs((v.afterDragPan.panX - v.afterWheelZoom.panX) - 90) <= 0.1);
+    assert.ok(Math.abs((v.afterDragPan.panY - v.afterWheelZoom.panY) - (-45)) <= 0.1);
+    assert.equal(v.afterReset.zoom, 1);
+    assert.equal(v.afterReset.readout, "100%");
+    assert.deepEqual(v.afterFit, v.initialDoodle);
+
+    // Step 3: Navigate to Markdown Doc, verify layout returns to 700px, select passage -> floating pill -> Add to chat -> server state + header chip -> clear!
+    const selectionStep1 = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (predicate, label = "selection condition") => {
+                    const deadline = performance.now() + 5000;
+                    while (!predicate()) {
+                        if (performance.now() > deadline) {
+                            throw new Error(\`Timed out waiting for \${label}\`);
+                        }
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+
+                document.querySelector(\`#sidebar-pages-group [data-select-id="${specDocId}"]\`).click();
+                await waitFor(() => document.querySelector(".doc-title")?.textContent === "Handoff Spec" && document.getElementById("sync-status")?.hidden, "Spec doc load");
+
+                const containerCs = window.getComputedStyle(document.getElementById("content-container"));
+                const strong = document.querySelector(".markdown-body strong");
+                const range = document.createRange();
+                range.selectNodeContents(strong);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+
+                const pill = document.getElementById("selection-handoff-pill");
+                await waitFor(() => pill && !pill.hidden, "floating selection pill visible");
+                const pillRect = pill.getBoundingClientRect();
+                const strongRect = strong.getBoundingClientRect();
+                const pillVisibleAboveOrNearSelection = pillRect.width > 60 && pillRect.height > 20 && Math.abs(pillRect.bottom - strongRect.top) < 40;
+
+                // Verify entering edit mode hides the selection pill and selecting inside .is-editing never shows it.
+                document.getElementById("edit-doc-btn").click();
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter edit mode");
+                const editSurface = document.getElementById("wysiwyg-editor-surface");
+                const editStrong = editSurface.querySelector("strong");
+                const editRange = document.createRange();
+                editRange.selectNodeContents(editStrong);
+                sel.removeAllRanges();
+                sel.addRange(editRange);
+                await new Promise((resolve) => requestAnimationFrame(resolve));
+                const hiddenDuringEdit = pill.hidden;
+                document.getElementById("cancel-edit-btn").click();
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "exit edit mode");
+
+                // Re-select in read mode and click "Add to chat"
+                const readStrong = document.querySelector(".markdown-body strong");
+                const readRange = document.createRange();
+                readRange.selectNodeContents(readStrong);
+                sel.removeAllRanges();
+                sel.addRange(readRange);
+                await waitFor(() => !pill.hidden, "pill visible again in read mode");
+
+                document.getElementById("selection-add-to-chat-btn").click();
+                const chip = document.getElementById("header-selection-chip");
+                await waitFor(() => chip && !chip.hidden && document.getElementById("sync-status")?.hidden, "header chip attached");
+
+                return {
+                    restoredMaxWidth: containerCs.maxWidth,
+                    pillVisibleAboveOrNearSelection,
+                    hiddenDuringEdit,
+                    pillHiddenAfterAttach: pill.hidden,
+                    chipLabel: document.getElementById("header-selection-chip-label")?.textContent,
+                };
+            })()
+        `,
+    }, cdpSession);
+
+    assert.equal(selectionStep1.exceptionDetails, undefined);
+    const s1 = selectionStep1.result.value;
+    assert.equal(s1.restoredMaxWidth, "700px");
+    assert.equal(s1.pillVisibleAboveOrNearSelection, true);
+    assert.equal(s1.hiddenDuringEdit, true);
+    assert.equal(s1.pillHiddenAfterAttach, true);
+    assert.equal(s1.chipLabel, 'Selected: "auto-populate the chat context"');
+
+    const targetAfterAttach = await waitForServerTarget((tgt) => Boolean(tgt?.selectedPassage));
+    assert.deepEqual(targetAfterAttach.selectedPassage, {
+        quote: "auto-populate the chat context",
+        prefix: "itecture\n\nPrefix context before ",
+        suffix: " and suffix context after.",
+    });
+
+    // Click the header chip clear button (×) and verify both UI chip and server selectedPassage clear!
+    const clearedServerPromise = waitForServerTarget((tgt) => tgt?.locator?.document_id === specDocId && !tgt?.selectedPassage);
+    const selectionStep2 = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const chip = document.getElementById("header-selection-chip");
+                document.getElementById("clear-selection-chip-btn").click();
+                const deadline = performance.now() + 5000;
+                while (!chip.hidden) {
+                    if (performance.now() > deadline) throw new Error("Timed out waiting for chip clear");
+                    await new Promise((resolve) => requestAnimationFrame(resolve));
+                }
+                return { chipHidden: chip.hidden };
+            })()
+        `,
+    }, cdpSession);
+
+    assert.equal(selectionStep2.exceptionDetails, undefined);
+    assert.equal(selectionStep2.result.value.chipHidden, true);
+    const clearedTarget = await clearedServerPromise;
+    assert.equal(clearedTarget.selectedPassage, undefined);
+    assert.equal(clearedTarget.locator.document_id, specDocId);
+
+    // Also verify selecting text inside a Decision detail view attaches selectedPassage to the decision target!
+    const decisionAttachPromise = waitForServerTarget((tgt) => tgt?.activeSelection?.kind === "decision" && Boolean(tgt?.selectedPassage));
+    const decisionSelectionStep = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (predicate, label) => {
+                    const deadline = performance.now() + 5000;
+                    while (!predicate()) {
+                        if (performance.now() > deadline) throw new Error(\`Timed out waiting for \${label}\`);
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+                document.getElementById("nav-decisions-btn").click();
+                await waitFor(() => document.querySelector('button.feed-card[data-select-kind="decision"]'), "decisions list");
+                document.querySelector('button.feed-card[data-select-kind="decision"]').click();
+                await waitFor(() => document.querySelector(".doc-title")?.textContent === "Sandbox Policy" && document.getElementById("sync-status")?.hidden, "decision detail");
+
+                const p = document.querySelector(".markdown-body p");
+                const range = document.createRange();
+                range.selectNodeContents(p);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+
+                const pill = document.getElementById("selection-handoff-pill");
+                await waitFor(() => !pill.hidden, "decision selection pill");
+                document.getElementById("selection-add-to-chat-btn").click();
+                await waitFor(() => !document.getElementById("header-selection-chip").hidden, "decision header chip");
+                return document.getElementById("header-selection-chip-label").textContent;
+            })()
+        `,
+    }, cdpSession);
+    assert.equal(decisionSelectionStep.exceptionDetails, undefined);
+    assert.match(decisionSelectionStep.result.value, /^Selected: "Keep allow-scripts without allow…"/);
+    const decisionTarget = await decisionAttachPromise;
+    assert.equal(decisionTarget.readTool, "noodle_get_decision");
+    assert.deepEqual(decisionTarget.selectedPassage, {
+        quote: "Keep allow-scripts without allow-same-origin.",
+        prefix: "",
+        suffix: "",
+    });
+});
+
 
 
 

@@ -312,9 +312,11 @@ export function createDocCanvas({
                         if (!target) throw new CanvasError("target_not_open", "Open the Noodle Canvas before reading its target.");
                         return {
                             ...target,
-                            observation: target.activeSelection
-                                ? "Selected in the panel."
-                                : "Opened URL; no selection reported.",
+                            observation: target.selectedPassage
+                                ? "Selected in the panel (with highlighted passage)."
+                                : target.activeSelection
+                                    ? "Selected in the panel."
+                                    : "Opened URL; no selection reported.",
                         };
                     };
                     if (pendingRehydration && !openTargets.has(ctx.instanceId)) {
