@@ -2533,6 +2533,101 @@ async function resolveBrowserBinary() {
     return null;
 }
 
+async function openHeadlessChromiumPage(t, chromeBin, url) {
+    const userDataDir = await workspace(t);
+    const isHeadlessShell = chromeBin.includes("headless-shell") || chromeBin.includes("headless_shell");
+    const chromeArgs = [
+        ...(isHeadlessShell ? ["--headless"] : ["--headless=new"]),
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-background-networking",
+        "--no-first-run",
+        "--no-default-browser-check",
+        `--user-data-dir=${userDataDir}`,
+        "--remote-debugging-port=0",
+        "about:blank",
+    ];
+    const chromeEnv = { ...process.env };
+    delete chromeEnv.DBUS_SESSION_BUS_ADDRESS;
+    delete chromeEnv.DBUS_SYSTEM_BUS_ADDRESS;
+
+    const chromeProc = spawn(chromeBin, chromeArgs, {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: chromeEnv,
+    });
+    const killChrome = () => {
+        if (chromeProc.exitCode === null && !chromeProc.killed) {
+            chromeProc.kill("SIGKILL");
+        }
+    };
+    getPreRemoveHooks(t).push(async () => {
+        killChrome();
+    });
+    t.after(killChrome);
+
+    const browserWsUrl = await new Promise((resolve, reject) => {
+        let stderr = "";
+        const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chromium DevTools: ${stderr}`)), 30_000);
+        const onExit = (code) => {
+            clearTimeout(timer);
+            reject(new Error(`Chromium exited early (${code}): ${stderr}`));
+        };
+        chromeProc.once("exit", onExit);
+        chromeProc.once("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+        chromeProc.stderr.on("data", (chunk) => {
+            stderr += chunk.toString("utf8");
+            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+            if (match) {
+                clearTimeout(timer);
+                chromeProc.removeListener("exit", onExit);
+                resolve(match[1]);
+            }
+        });
+    });
+
+    const ws = new WebSocket(browserWsUrl);
+    await new Promise((resolve, reject) => {
+        ws.addEventListener("open", resolve, { once: true });
+        ws.addEventListener("error", reject, { once: true });
+    });
+    t.after(() => {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close();
+        }
+    });
+
+    let nextId = 1;
+    function sendCdp(method, params = {}, sessionId = undefined) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                ws.removeEventListener("message", onMessage);
+                reject(new Error(`Timed out waiting for CDP ${method}`));
+            }, 15_000);
+            const onMessage = (event) => {
+                const msg = JSON.parse(String(event.data));
+                if (msg.id === id) {
+                    clearTimeout(timer);
+                    ws.removeEventListener("message", onMessage);
+                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
+                    else resolve(msg.result);
+                }
+            };
+            ws.addEventListener("message", onMessage);
+            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        });
+    }
+
+    const { targetId } = await sendCdp("Target.createTarget", { url });
+    const { sessionId } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
+    await sendCdp("Runtime.enable", {}, sessionId);
+    return { sendCdp, sessionId };
+}
+
 test("headless Chromium getComputedStyle verifies Fraunces font loading and dotcom noodles-ui + ghrt styles", async (t) => {
     const chromeBin = await resolveBrowserBinary();
     if (!chromeBin || typeof WebSocket !== "function") {
@@ -2588,80 +2683,7 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
     });
     t.after(() => server.close());
 
-    const userDataDir = await workspace(t);
-    const isHeadlessShell = chromeBin.includes("headless-shell") || chromeBin.includes("headless_shell");
-    const chromeArgs = [
-        ...(isHeadlessShell ? ["--headless"] : ["--headless=new"]),
-        "--disable-gpu",
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--no-first-run",
-        "--no-default-browser-check",
-        `--user-data-dir=${userDataDir}`,
-        "--remote-debugging-port=0",
-        "about:blank",
-    ];
-    const chromeProc = spawn(chromeBin, chromeArgs, { stdio: ["ignore", "pipe", "pipe"] });
-    t.after(() => {
-        if (chromeProc.exitCode === null && !chromeProc.killed) {
-            chromeProc.kill("SIGKILL");
-        }
-    });
-
-    const browserWsUrl = await new Promise((resolve, reject) => {
-        let stderr = "";
-        const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chromium DevTools: ${stderr}`)), 10_000);
-        const onExit = (code) => {
-            clearTimeout(timer);
-            reject(new Error(`Chromium exited early (${code}): ${stderr}`));
-        };
-        chromeProc.once("exit", onExit);
-        chromeProc.once("error", (err) => {
-            clearTimeout(timer);
-            reject(err);
-        });
-        chromeProc.stderr.on("data", (chunk) => {
-            stderr += chunk.toString("utf8");
-            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-            if (match) {
-                clearTimeout(timer);
-                chromeProc.removeListener("exit", onExit);
-                resolve(match[1]);
-            }
-        });
-    });
-
-    const ws = new WebSocket(browserWsUrl);
-    await new Promise((resolve, reject) => {
-        ws.addEventListener("open", resolve, { once: true });
-        ws.addEventListener("error", reject, { once: true });
-    });
-    t.after(() => {
-        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close();
-        }
-    });
-
-    let nextId = 1;
-    function sendCdp(method, params = {}, sessionId = undefined) {
-        const id = nextId++;
-        return new Promise((resolve, reject) => {
-            const onMessage = (event) => {
-                const msg = JSON.parse(String(event.data));
-                if (msg.id === id) {
-                    ws.removeEventListener("message", onMessage);
-                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
-                    else resolve(msg.result);
-                }
-            };
-            ws.addEventListener("message", onMessage);
-            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-        });
-    }
-
-    const { targetId } = await sendCdp("Target.createTarget", { url: server.url });
-    const { sessionId } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
-    await sendCdp("Runtime.enable", {}, sessionId);
+    const { sendCdp, sessionId } = await openHeadlessChromiumPage(t, chromeBin, server.url);
 
     const evalRes = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
@@ -2959,6 +2981,34 @@ test("rehydrateSavedPanels restores exact loopback port, token, and activeSelect
     assert.equal(fallbackServer.didFallbackPort, true);
     assert.notEqual(fallbackServer.token, idleToken, "Fallback server rotates token so an occupied-port squatter cannot replay it");
     assert.match(fallbackServer.token, /^[0-9a-f]{64}$/);
+    await fallbackServer.close();
+
+    // Verify rehydrateSavedPanels durably invalidates a collided token on disk so a later restart cannot revive it
+    // even after the original port becomes free again.
+    await restarted.canvas.onClose({ instanceId: "panel-idle" });
+    await createTargetStore(targetFile, session.sessionId).savePanel("panel-collided", {
+        url: noodleUrl,
+        port: occupiedPort,
+        token: idleToken,
+        activeSelection: { kind: "decision", id: "dec-42" },
+    });
+    const collidedRestart = harness(t, session, { apiClient: fakeApiClient });
+    const collidedRehydrated = await collidedRestart.rehydrateSavedPanels();
+    assert.equal(collidedRehydrated.length, 1);
+    assert.equal(collidedRehydrated[0].didFallbackPort, true);
+    assert.notEqual(collidedRehydrated[0].port, occupiedPort);
+    assert.notEqual(collidedRehydrated[0].token, idleToken);
+    const rotatedToken = collidedRehydrated[0].token;
+    const rotatedPort = collidedRehydrated[0].port;
+    const diskAfterCollision = JSON.parse(await readFile(targetFile, "utf8"));
+    assert.equal(diskAfterCollision.panels["panel-collided"].token, rotatedToken);
+    assert.equal(diskAfterCollision.panels["panel-collided"].port, rotatedPort);
+
+    // Free occupiedPort and verify a subsequent restart uses rotatedPort/rotatedToken and never revives idleToken.
+    await new Promise((resolve) => blocker.close(() => resolve()));
+    const reopenedUrl = (await collidedRestart.open("panel-collided", noodleUrl)).url;
+    assert.equal(reopenedUrl, `http://127.0.0.1:${rotatedPort}/#token=${rotatedToken}`);
+    await collidedRestart.canvas.onClose({ instanceId: "panel-collided" });
 
     // Early onClose before session attaches drains on rehydrateSavedPanels, and callbacks during active rehydration await completion.
     const preCloseController = createDocCanvas({
@@ -3316,84 +3366,7 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     });
     t.after(() => server.close());
 
-    const userDataDir = await workspace(t);
-    const isHeadlessShell = chromeBin.includes("headless-shell") || chromeBin.includes("headless_shell");
-    const chromeProc = spawn(chromeBin, [
-        ...(isHeadlessShell ? ["--headless"] : ["--headless=new"]),
-        "--disable-gpu",
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--no-first-run",
-        "--no-default-browser-check",
-        `--user-data-dir=${userDataDir}`,
-        "--remote-debugging-port=0",
-        "about:blank",
-    ], { stdio: ["ignore", "pipe", "pipe"] });
-    t.after(() => {
-        if (chromeProc.exitCode === null && !chromeProc.killed) {
-            chromeProc.kill("SIGKILL");
-        }
-    });
-
-    const browserWsUrl = await new Promise((resolve, reject) => {
-        let stderr = "";
-        const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chromium DevTools: ${stderr}`)), 10_000);
-        const onExit = (code) => {
-            clearTimeout(timer);
-            reject(new Error(`Chromium exited early (${code}): ${stderr}`));
-        };
-        chromeProc.once("exit", onExit);
-        chromeProc.once("error", (err) => {
-            clearTimeout(timer);
-            reject(err);
-        });
-        chromeProc.stderr.on("data", (chunk) => {
-            stderr += chunk.toString("utf8");
-            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-            if (match) {
-                clearTimeout(timer);
-                chromeProc.removeListener("exit", onExit);
-                resolve(match[1]);
-            }
-        });
-    });
-
-    const ws = new WebSocket(browserWsUrl);
-    await new Promise((resolve, reject) => {
-        ws.addEventListener("open", resolve, { once: true });
-        ws.addEventListener("error", reject, { once: true });
-    });
-    t.after(() => {
-        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-            ws.close();
-        }
-    });
-
-    let nextId = 1;
-    function sendCdp(method, params = {}, sessionId = undefined) {
-        const id = nextId++;
-        return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                ws.removeEventListener("message", onMessage);
-                reject(new Error(`Timed out waiting for CDP ${method}`));
-            }, 15_000);
-            const onMessage = (event) => {
-                const msg = JSON.parse(String(event.data));
-                if (msg.id === id) {
-                    clearTimeout(timer);
-                    ws.removeEventListener("message", onMessage);
-                    if (msg.error) reject(new Error(msg.error.message || "CDP error"));
-                    else resolve(msg.result);
-                }
-            };
-            ws.addEventListener("message", onMessage);
-            ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-        });
-    }
-
-    const { targetId } = await sendCdp("Target.createTarget", { url: server.url });
-    const { sessionId: cdpSession } = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
-    await sendCdp("Runtime.enable", {}, cdpSession);
+    const { sendCdp, sessionId: cdpSession } = await openHeadlessChromiumPage(t, chromeBin, server.url);
 
     const evalRes = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,

@@ -190,9 +190,6 @@ export function createDocCanvas({
                         onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
                             if (panelServers.get(instanceId) === createdServer && openTargets.has(instanceId)) {
                                 openTargets.set(instanceId, updatedTarget);
-                                if (createdServer.didFallbackPort) {
-                                    return undefined;
-                                }
                                 return persistPanelState(
                                     ts,
                                     instanceId,
@@ -219,6 +216,12 @@ export function createDocCanvas({
                     openTargets.set(instanceId, effectiveTarget);
 
                     const { port, token } = extractServerEndpoint(createdServer);
+                    if (createdServer.didFallbackPort && port && token) {
+                        // Once the preferred port was occupied by another process, the previous token may have
+                        // been sent to that listener by an open tab; durably rotate it so later restarts never revive it.
+                        const activeSelection = createdServer.getActiveSelection?.() ?? saved.activeSelection ?? null;
+                        await persistPanelState(ts, instanceId, createdServer, saved.url, activeSelection);
+                    }
                     rehydrated.push({
                         instanceId,
                         url: createdServer.url,
