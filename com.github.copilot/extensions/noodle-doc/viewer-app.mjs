@@ -633,110 +633,12 @@ function renderPageHeaderIcon(kind, pageType) {
     return svgIcons.doc;
 }
 
-function skipHtmlPrologTrivia(str, startIdx) {
-    let idx = startIdx;
-    while (idx < str.length) {
-        while (idx < str.length && /[ \t\r\n\f]/.test(str[idx])) {
-            idx++;
-        }
-        if (str.startsWith("<!--", idx)) {
-            const closeIdx = str.indexOf("-->", idx + 4);
-            if (closeIdx === -1) {
-                return { idx, unclosedComment: true };
-            }
-            idx = closeIdx + 3;
-            continue;
-        }
-        break;
-    }
-    return { idx, unclosedComment: false };
-}
-
-function findHtmlTagEnd(str, openAngleIdx) {
-    let quote = "";
-    for (let i = openAngleIdx + 1; i < str.length; i++) {
-        const ch = str[i];
-        if (quote) {
-            if (ch === quote) quote = "";
-        } else if (ch === '"' || ch === "'") {
-            quote = ch;
-        } else if (ch === ">") {
-            return i + 1;
-        }
-    }
-    return -1;
-}
-
-function matchOpeningHtmlTag(str, idx, tagName) {
-    const prefix = `<${tagName}`;
-    if (str.slice(idx, idx + prefix.length).toLowerCase() !== prefix) {
-        return -1;
-    }
-    const boundary = str[idx + prefix.length];
-    if (boundary !== ">" && boundary !== "/" && !/[ \t\r\n\f]/.test(boundary || "")) {
-        return -1;
-    }
-    return findHtmlTagEnd(str, idx);
-}
-
-function matchHtmlDoctype(str, idx) {
-    if (str.slice(idx, idx + 9).toLowerCase() !== "<!doctype") {
-        return -1;
-    }
-    const boundary = str[idx + 9];
-    if (boundary !== ">" && !/[ \t\r\n\f]/.test(boundary || "")) {
-        return -1;
-    }
-    return findHtmlTagEnd(str, idx);
-}
-
 export function injectPreviewCsp(rawHtml) {
     const raw = String(rawHtml ?? "");
     const clean = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
-
-    const t0 = skipHtmlPrologTrivia(clean, 0);
-    if (t0.unclosedComment) {
-        return `<!DOCTYPE html>${previewCspMeta}${clean}`;
-    }
-    let cursor = t0.idx;
-    let doctypeEnd = -1;
-    const maybeDoctypeEnd = matchHtmlDoctype(clean, cursor);
-    if (maybeDoctypeEnd !== -1) {
-        doctypeEnd = maybeDoctypeEnd;
-        const t1 = skipHtmlPrologTrivia(clean, doctypeEnd);
-        if (t1.unclosedComment) {
-            return `${clean.slice(0, doctypeEnd)}<head>${previewCspMeta}</head>${clean.slice(doctypeEnd)}`;
-        }
-        cursor = t1.idx;
-    }
-
-    let htmlTagEnd = -1;
-    const maybeHtmlEnd = matchOpeningHtmlTag(clean, cursor, "html");
-    if (maybeHtmlEnd !== -1) {
-        htmlTagEnd = maybeHtmlEnd;
-        const t2 = skipHtmlPrologTrivia(clean, htmlTagEnd);
-        if (t2.unclosedComment) {
-            const doctypePrefix = doctypeEnd === -1 ? "<!DOCTYPE html>" : "";
-            return `${doctypePrefix}${clean.slice(0, htmlTagEnd)}<head>${previewCspMeta}</head>${clean.slice(htmlTagEnd)}`;
-        }
-        cursor = t2.idx;
-    }
-
-    const headTagEnd = matchOpeningHtmlTag(clean, cursor, "head");
-    if (headTagEnd !== -1) {
-        const doctypePrefix = doctypeEnd === -1 ? "<!DOCTYPE html>" : "";
-        return `${doctypePrefix}${clean.slice(0, headTagEnd)}${previewCspMeta}${clean.slice(headTagEnd)}`;
-    }
-
-    if (htmlTagEnd !== -1) {
-        const doctypePrefix = doctypeEnd === -1 ? "<!DOCTYPE html>" : "";
-        return `${doctypePrefix}${clean.slice(0, htmlTagEnd)}<head>${previewCspMeta}</head>${clean.slice(htmlTagEnd)}`;
-    }
-
-    if (doctypeEnd !== -1) {
-        return `${clean.slice(0, doctypeEnd)}<head>${previewCspMeta}</head>${clean.slice(doctypeEnd)}`;
-    }
-
+    // Emit a controlled <!DOCTYPE html> and CSP <meta> before any untrusted bytes so
+    // standards mode (CSS1Compat) is always active and comment/doctype parser differentials
+    // (such as <!--><script>...) can never execute markup ahead of the policy.
     return `<!DOCTYPE html>${previewCspMeta}${clean}`;
 }
 
@@ -818,7 +720,8 @@ export function computeDoodleBounds(board) {
 
     for (const s of shapes) {
         if (!s || typeof s !== "object") continue;
-        if (Array.isArray(s.points) && s.points.length > 0) {
+        const hasPoints = Array.isArray(s.points) && s.points.length > 0;
+        if (hasPoints) {
             for (const pt of s.points) {
                 const px = Number(Array.isArray(pt) ? pt[0] : pt?.x);
                 const py = Number(Array.isArray(pt) ? pt[1] : pt?.y);
@@ -828,6 +731,9 @@ export function computeDoodleBounds(board) {
                     maxX = Math.max(maxX, px);
                     maxY = Math.max(maxY, py);
                 }
+            }
+            if (s.kind === "drawing" || (s.box === undefined && s.x === undefined && s.y === undefined)) {
+                continue;
             }
         }
         const sx = Number(s.box?.x ?? s.x ?? 0);
@@ -891,8 +797,68 @@ export function fitDoodleViewport(bounds, viewportWidth, viewportHeight, padding
 function safeSvgPaint(rawColor, fallback) {
     if (typeof rawColor !== "string") return fallback;
     const trimmed = rawColor.trim();
-    if (/^#[0-9a-fA-F]{3,8}$/.test(trimmed)) return trimmed;
+    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return trimmed;
     return fallback;
+}
+
+export function pickShapeLabelFill(customFill, isSection) {
+    if (isSection || typeof customFill !== "string" || !customFill.startsWith("#")) {
+        return "var(--fg-default)";
+    }
+    const hex = customFill.slice(1);
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let a = 255;
+    if (hex.length === 3 || hex.length === 4) {
+        r = Number.parseInt(hex[0] + hex[0], 16);
+        g = Number.parseInt(hex[1] + hex[1], 16);
+        b = Number.parseInt(hex[2] + hex[2], 16);
+        if (hex.length === 4) a = Number.parseInt(hex[3] + hex[3], 16);
+    } else if (hex.length === 6 || hex.length === 8) {
+        r = Number.parseInt(hex.slice(0, 2), 16);
+        g = Number.parseInt(hex.slice(2, 4), 16);
+        b = Number.parseInt(hex.slice(4, 6), 16);
+        if (hex.length === 8) a = Number.parseInt(hex.slice(6, 8), 16);
+    } else {
+        return "var(--fg-default)";
+    }
+    if (a < 102) {
+        return "var(--fg-default)";
+    }
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luminance >= 0.55 ? "#1f2328" : "#f0f6fc";
+}
+
+export function intersectDoodleShapeOutline(shape, towardPoint) {
+    const sx = Number(shape?.box?.x ?? shape?.x ?? 0);
+    const sy = Number(shape?.box?.y ?? shape?.y ?? 0);
+    const sw = Math.max(1, Number(shape?.box?.width ?? shape?.width ?? 140));
+    const sh = Math.max(1, Number(shape?.box?.height ?? shape?.height ?? 60));
+    const hw = sw / 2;
+    const hh = sh / 2;
+    const cx = sx + hw;
+    const cy = sy + hh;
+    const dx = Number(towardPoint?.x ?? cx) - cx;
+    const dy = Number(towardPoint?.y ?? cy) - cy;
+    if (Math.hypot(dx, dy) < 1e-6 || shape?.kind === "text" || shape?.kind === "drawing") {
+        return { x: cx, y: cy };
+    }
+    let scale = 1;
+    if (shape?.kind === "ellipse") {
+        const denom = Math.hypot(dx / hw, dy / hh);
+        scale = denom > 0 ? 1 / denom : 0;
+    } else if (shape?.kind === "diamond") {
+        const denom = Math.abs(dx) / hw + Math.abs(dy) / hh;
+        scale = denom > 0 ? 1 / denom : 0;
+    } else {
+        const denom = Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+        scale = denom > 0 ? 1 / denom : 0;
+    }
+    return {
+        x: Math.round((cx + dx * scale) * 100) / 100,
+        y: Math.round((cy + dy * scale) * 100) / 100,
+    };
 }
 
 export function renderDoodleHtml(board) {
@@ -923,44 +889,8 @@ export function renderDoodleHtml(board) {
         '<g class="doodle-camera" id="doodle-camera" transform="translate(0, 0) scale(1)">',
     ];
 
-    const sectionsFirst = [
-        ...shapes.filter((s) => s?.kind === "section"),
-        ...shapes.filter((s) => s && s.kind !== "section"),
-    ];
-
-    for (const c of connectors) {
-        const srcId = c?.source?.shape_id ?? c?.from;
-        const tgtId = c?.target?.shape_id ?? c?.to;
-        const src = shapeMap.get(srcId);
-        const tgt = shapeMap.get(tgtId);
-        if (!src || !tgt) continue;
-        const x1 = Number(src.box?.x ?? src.x ?? 0) + Number(src.box?.width ?? src.width ?? 140) / 2;
-        const y1 = Number(src.box?.y ?? src.y ?? 0) + Number(src.box?.height ?? src.height ?? 60) / 2;
-        const x2 = Number(tgt.box?.x ?? tgt.x ?? 0) + Number(tgt.box?.width ?? tgt.width ?? 140) / 2;
-        const y2 = Number(tgt.box?.y ?? tgt.y ?? 0) + Number(tgt.box?.height ?? tgt.height ?? 60) / 2;
-        const wps = Array.isArray(c.waypoints)
-            ? c.waypoints
-                .map((wp) => ({ x: Number(wp?.x), y: Number(wp?.y) }))
-                .filter((wp) => Number.isFinite(wp.x) && Number.isFinite(wp.y))
-            : [];
-        const pts = [{ x: x1, y: y1 }, ...wps, { x: x2, y: y2 }];
-        const dash = c.line?.dashed || c.style === "dashed" ? ' stroke-dasharray="5,4"' : "";
-        const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(" ");
-        svgParts.push(
-            `<polyline class="doodle-connector" points="${polyPoints}" fill="none" stroke="var(--fg-muted)" stroke-width="1.75"${dash} marker-end="url(#doodle-arrow)" />`,
-        );
-        if (c.label) {
-            const midIdx = Math.floor((pts.length - 1) / 2);
-            const pA = pts[midIdx];
-            const pB = pts[Math.min(pts.length - 1, midIdx + 1)];
-            const mx = (pA.x + pB.x) / 2;
-            const my = (pA.y + pB.y) / 2 - 6;
-            svgParts.push(`<text x="${mx}" y="${my}" text-anchor="middle" fill="var(--fg-muted)" font-size="11">${esc(c.label)}</text>`);
-        }
-    }
-
-    for (const s of sectionsFirst) {
-        if (!s || typeof s !== "object") continue;
+    function emitShape(s) {
+        if (!s || typeof s !== "object") return;
         const sx = Number(s.box?.x ?? s.x ?? 0);
         const sy = Number(s.box?.y ?? s.y ?? 0);
         const sw = Number(s.box?.width ?? s.width ?? 140);
@@ -972,7 +902,9 @@ export function renderDoodleHtml(board) {
             : kind === "sticky"
                 ? "var(--bg-attention-subtle)"
                 : "var(--bg-default)";
-        const fill = safeSvgPaint(s.fill ?? s.color, defaultFill);
+        const customHexFill = safeSvgPaint(s.fill ?? s.color, "");
+        const fill = customHexFill || defaultFill;
+        const labelFill = pickShapeLabelFill(customHexFill, isSection);
         const stroke = safeSvgPaint(s.stroke ?? s.borderColor, "var(--border-default)");
         const dash = isSection || s.line?.dashed ? ' stroke-dasharray="5,4"' : "";
         const label = s.label !== undefined ? String(s.label) : (isSection ? "Section" : "");
@@ -989,7 +921,7 @@ export function renderDoodleHtml(board) {
             if (dPts) {
                 svgParts.push(`<polyline class="doodle-shape" data-shape-id="${esc(s.id || "")}" points="${dPts}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dash}/>`);
             }
-            continue;
+            return;
         }
 
         if (kind === "text") {
@@ -998,7 +930,7 @@ export function renderDoodleHtml(board) {
                 `<text x="${sx + sw / 2}" y="${sy + sh / 2 + 4}" text-anchor="middle" fill="var(--fg-default)" font-size="13" font-weight="500">${esc(label)}</text>`,
                 "</g>",
             );
-            continue;
+            return;
         }
 
         let shapeGraphic = "";
@@ -1041,9 +973,57 @@ export function renderDoodleHtml(board) {
         svgParts.push(
             `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
             shapeGraphic,
-            label ? `<text x="${sx + sw / 2}" y="${labelY}" text-anchor="middle" fill="var(--fg-default)" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(label)}</text>` : "",
+            label ? `<text x="${sx + sw / 2}" y="${labelY}" text-anchor="middle" fill="${labelFill}" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(label)}</text>` : "",
             "</g>",
         );
+    }
+
+    // 1. Paint section containers first so filled sections never occlude connectors or child shapes.
+    for (const s of shapes) {
+        if (s?.kind === "section") emitShape(s);
+    }
+
+    // 2. Paint connectors clipped to source/target shape outlines so arrowheads remain visible.
+    for (const c of connectors) {
+        const srcId = c?.source?.shape_id ?? c?.from;
+        const tgtId = c?.target?.shape_id ?? c?.to;
+        const src = shapeMap.get(srcId);
+        const tgt = shapeMap.get(tgtId);
+        if (!src || !tgt) continue;
+        const srcCenter = {
+            x: Number(src.box?.x ?? src.x ?? 0) + Number(src.box?.width ?? src.width ?? 140) / 2,
+            y: Number(src.box?.y ?? src.y ?? 0) + Number(src.box?.height ?? src.height ?? 60) / 2,
+        };
+        const tgtCenter = {
+            x: Number(tgt.box?.x ?? tgt.x ?? 0) + Number(tgt.box?.width ?? tgt.width ?? 140) / 2,
+            y: Number(tgt.box?.y ?? tgt.y ?? 0) + Number(tgt.box?.height ?? tgt.height ?? 60) / 2,
+        };
+        const wps = Array.isArray(c.waypoints)
+            ? c.waypoints
+                .map((wp) => ({ x: Number(wp?.x), y: Number(wp?.y) }))
+                .filter((wp) => Number.isFinite(wp.x) && Number.isFinite(wp.y))
+            : [];
+        const startAnchor = intersectDoodleShapeOutline(src, wps[0] ?? tgtCenter);
+        const endAnchor = intersectDoodleShapeOutline(tgt, wps.at(-1) ?? srcCenter);
+        const pts = [startAnchor, ...wps, endAnchor];
+        const dash = c.line?.dashed || c.style === "dashed" ? ' stroke-dasharray="5,4"' : "";
+        const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(" ");
+        svgParts.push(
+            `<polyline class="doodle-connector" points="${polyPoints}" fill="none" stroke="var(--fg-muted)" stroke-width="1.75"${dash} marker-end="url(#doodle-arrow)" />`,
+        );
+        if (c.label) {
+            const midIdx = Math.floor((pts.length - 1) / 2);
+            const pA = pts[midIdx];
+            const pB = pts[Math.min(pts.length - 1, midIdx + 1)];
+            const mx = (pA.x + pB.x) / 2;
+            const my = (pA.y + pB.y) / 2 - 6;
+            svgParts.push(`<text x="${mx}" y="${my}" text-anchor="middle" fill="var(--fg-muted)" font-size="11">${esc(c.label)}</text>`);
+        }
+    }
+
+    // 3. Paint non-section shapes above connectors.
+    for (const s of shapes) {
+        if (s && s.kind !== "section") emitShape(s);
     }
 
     svgParts.push(
@@ -1173,19 +1153,18 @@ export function extractPassageFromRange(containerEl, range, {
     const trimmedQuote = trail ? afterLead.slice(0, -trail.length) : afterLead;
     if (!trimmedQuote) return null;
 
-    const quote = trimmedQuote.length > maxQuoteChars
+    const exceedsLimit = trimmedQuote.length > maxQuoteChars;
+    const quote = exceedsLimit
         ? trimmedQuote.slice(0, maxQuoteChars)
         : trimmedQuote;
-    const truncatedRemainder = trimmedQuote.length > maxQuoteChars
-        ? trimmedQuote.slice(maxQuoteChars)
-        : "";
     const beforeFull = buf.slice(0, selStart) + lead;
-    const afterFull = (truncatedRemainder + trail + buf.slice(boundedEnd, Math.max(boundedEnd, cleanTotalLen))).replace(/\n+$/, "");
+    const afterFull = (trail + buf.slice(boundedEnd, Math.max(boundedEnd, cleanTotalLen))).replace(/\n+$/, "");
 
     return {
         quote,
         prefix: contextChars > 0 ? beforeFull.slice(-contextChars) : "",
         suffix: contextChars > 0 ? afterFull.slice(0, contextChars) : "",
+        ...(exceedsLimit ? { fullQuote: trimmedQuote, exceedsLimit: true } : {}),
     };
 }
 
@@ -1208,8 +1187,32 @@ export function formatMarkdownBlockquote(quote) {
 }
 
 function initViewerApp() {
+    const tokenSessionStorageKey = "noodle-canvas-auth-token";
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    const token = hashParams.get("token") || "";
+    let token = hashParams.get("token") || "";
+    if (token) {
+        try {
+            window.sessionStorage.setItem(tokenSessionStorageKey, token);
+        } catch {
+            // ignore storage restrictions
+        }
+        // Scrub the credential-bearing fragment immediately so inherited srcdoc document.baseURI
+        // never exposes the Canvas auth token to sandboxed HTML preview scripts.
+        hashParams.delete("token");
+        const remainingHash = hashParams.toString();
+        const cleanUrl = `${window.location.pathname}${window.location.search}${remainingHash ? `#${remainingHash}` : ""}`;
+        try {
+            window.history.replaceState(null, "", cleanUrl);
+        } catch {
+            // ignore history errors
+        }
+    } else {
+        try {
+            token = window.sessionStorage.getItem(tokenSessionStorageKey) || "";
+        } catch {
+            token = "";
+        }
+    }
 
     const sidebarStorageKey = "noodle-canvas-sidebar-width";
     const defaultSidebarWidth = 240;
@@ -1227,9 +1230,10 @@ function initViewerApp() {
         htmlFrameNonce: 0,
         doodleCleanup: null,
         pendingPassage: null,
+        pendingSelectionRange: null,
         pointerSelecting: false,
         copyFeedbackTimer: null,
-        selectionSyncSeq: 0,
+        contentCommitted: false,
         isEditing: false,
         editSession: null,
         unsavedDrafts: new Map(),
@@ -1440,8 +1444,15 @@ function initViewerApp() {
 
     function hideSelectionPill() {
         state.pendingPassage = null;
+        state.pendingSelectionRange = null;
         if (els.selectionHandoffPill) {
             els.selectionHandoffPill.hidden = true;
+        }
+        if (els.selectionAddToChatBtn) {
+            els.selectionAddToChatBtn.disabled = false;
+            els.selectionAddToChatBtn.removeAttribute("title");
+            const labelSpan = els.selectionAddToChatBtn.querySelector("span");
+            if (labelSpan) labelSpan.textContent = "Add to chat";
         }
         if (state.copyFeedbackTimer !== null) {
             clearTimeout(state.copyFeedbackTimer);
@@ -1456,7 +1467,13 @@ function initViewerApp() {
     }
 
     function resolveActiveReadableSelection() {
-        if (state.isEditing || !els.contentContainer || typeof window.getSelection !== "function") {
+        if (
+            state.isEditing ||
+            !state.contentCommitted ||
+            !state.loadedContentKey ||
+            !els.contentContainer ||
+            typeof window.getSelection !== "function"
+        ) {
             return null;
         }
         const sel = window.getSelection();
@@ -1527,6 +1544,19 @@ function initViewerApp() {
             return;
         }
         state.pendingPassage = resolved.passage;
+        state.pendingSelectionRange = resolved.range;
+        if (els.selectionAddToChatBtn) {
+            const tooLong = Boolean(resolved.passage.exceedsLimit);
+            els.selectionAddToChatBtn.disabled = tooLong;
+            const labelSpan = els.selectionAddToChatBtn.querySelector("span");
+            if (tooLong) {
+                if (labelSpan) labelSpan.textContent = "Too long for chat";
+                els.selectionAddToChatBtn.setAttribute("title", "Selection exceeds the 4,000-character chat attachment limit. Use Copy Markdown quote instead.");
+            } else {
+                if (labelSpan) labelSpan.textContent = "Add to chat";
+                els.selectionAddToChatBtn.removeAttribute("title");
+            }
+        }
         positionSelectionPill(resolved.range);
     }
 
@@ -1707,32 +1737,50 @@ function initViewerApp() {
         }
     }
 
-    async function notifySelection(selection) {
-        if (!selection) return;
-        const seq = ++state.selectionSyncSeq;
-        state.pendingSelectionSync = true;
-        const payload = {
+    let queuedSelectionPayload = null;
+    let selectionSyncLoop = null;
+    let selectionSyncWaiters = [];
+
+    function notifySelection(selection) {
+        if (!selection) return Promise.resolve();
+        queuedSelectionPayload = {
             kind: selection.kind,
             ...(selection.id ? { id: selection.id } : {}),
             ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
             ...(selection.title ? { title: selection.title } : {}),
             ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
         };
-        try {
-            await apiFetch("/api/select", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            });
-            if (seq === state.selectionSyncSeq) {
-                state.pendingSelectionSync = false;
+        state.pendingSelectionSync = true;
+
+        return new Promise((resolve, reject) => {
+            selectionSyncWaiters.push({ resolve, reject });
+            if (!selectionSyncLoop) {
+                selectionSyncLoop = (async () => {
+                    while (queuedSelectionPayload !== null) {
+                        const nextPayload = queuedSelectionPayload;
+                        const waiters = selectionSyncWaiters;
+                        queuedSelectionPayload = null;
+                        selectionSyncWaiters = [];
+                        try {
+                            await apiFetch("/api/select", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify(nextPayload),
+                            });
+                            if (queuedSelectionPayload === null) {
+                                state.pendingSelectionSync = false;
+                            }
+                            for (const w of waiters) w.resolve();
+                        } catch (error) {
+                            state.pendingSelectionSync = true;
+                            for (const w of waiters) w.reject(error);
+                        }
+                    }
+                })().finally(() => {
+                    selectionSyncLoop = null;
+                });
             }
-        } catch (error) {
-            if (seq === state.selectionSyncSeq) {
-                state.pendingSelectionSync = false;
-            }
-            throw error;
-        }
+        });
     }
 
     function hydrateSelectionFromOverview(overview, forceReset = false) {
@@ -1939,6 +1987,9 @@ function initViewerApp() {
         };
 
         const onKeyDown = (event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey) {
+                return;
+            }
             if (event.target.closest(".doodle-controls") && (event.key === "Enter" || event.key === " ")) {
                 return;
             }
@@ -2868,6 +2919,8 @@ function initViewerApp() {
                 state.editSession = null;
                 state.savedLinkRange = null;
                 state.doc = null;
+                state.htmlDoc = null;
+                state.contentCommitted = false;
                 state.loadedContentKey = null;
             }
             if (prevOverview && prevOverview.noodle?.id && prevOverview.noodle.id === overview.noodle?.id) {
@@ -2911,6 +2964,7 @@ function initViewerApp() {
             if (contentGen !== state.contentGen) return;
             const committed = await loadSelectedContent({ preserveScroll, gen: contentGen });
             if (!committed || contentGen !== state.contentGen) return;
+            state.contentCommitted = true;
 
             if (announceSelection || state.pendingSelectionSync || targetUrlChanged) {
                 await notifySelection(state.selected);
@@ -2924,6 +2978,7 @@ function initViewerApp() {
             setSyncState("error", "Offline");
             if (!state.isEditing) {
                 setMainPaneFullBleed(false);
+                state.contentCommitted = false;
                 state.loadedContentKey = null;
                 els.contentContainer.innerHTML = `
                     <div class="error-banner" role="alert">
@@ -2954,6 +3009,7 @@ function initViewerApp() {
         state.pendingRefreshAfterSave = false;
         state.doc = null;
         state.htmlDoc = null;
+        state.contentCommitted = false;
         state.selected = { kind, id, pageType, title, ...(source ? { source } : {}) };
         state.pendingSelectionSync = true;
         state.loadedContentKey = null;
@@ -2969,12 +3025,14 @@ function initViewerApp() {
             setSyncState("syncing", "Loading");
             const committed = await loadSelectedContent({ preserveScroll: false, gen });
             if (!committed || gen !== state.contentGen) return;
+            state.contentCommitted = true;
             await notifySelection(state.selected);
             if (gen !== state.contentGen) return;
             setSyncState("", "Live");
         } catch (error) {
             if (gen !== state.contentGen) return;
             setMainPaneFullBleed(false);
+            state.contentCommitted = false;
             state.loadedContentKey = null;
             setSyncState("error", "Error");
             els.contentContainer.innerHTML = `
@@ -3288,7 +3346,7 @@ function initViewerApp() {
 
     async function handleAttachSelectionToChat() {
         const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
-        if (!passage || !state.selected) return;
+        if (!passage || passage.exceedsLimit || !state.selected) return;
         state.selected = {
             ...state.selected,
             selectedPassage: {
@@ -3326,7 +3384,7 @@ function initViewerApp() {
     async function handleCopyQuoteFromSelection() {
         const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
         if (!passage) return;
-        const formatted = formatMarkdownBlockquote(passage.quote);
+        const formatted = formatMarkdownBlockquote(passage.fullQuote ?? passage.quote);
         if (!formatted) return;
         try {
             if (navigator?.clipboard?.writeText) {
@@ -3382,13 +3440,13 @@ function initViewerApp() {
     });
 
     els.mainPane.addEventListener("scroll", () => {
-        if (!els.selectionHandoffPill || els.selectionHandoffPill.hidden) return;
-        updateSelectionPillFromDom();
+        if (!state.pendingSelectionRange) return;
+        positionSelectionPill(state.pendingSelectionRange);
     }, { passive: true });
 
     window.addEventListener("resize", () => {
-        if (!els.selectionHandoffPill || els.selectionHandoffPill.hidden) return;
-        updateSelectionPillFromDom();
+        if (!state.pendingSelectionRange) return;
+        positionSelectionPill(state.pendingSelectionRange);
     });
 
     els.mainPane.addEventListener("click", (event) => {
@@ -3799,13 +3857,13 @@ function initViewerApp() {
                     state.doc = null;
                     state.htmlDoc = null;
                     state.overview = null;
+                    state.contentCommitted = false;
                     state.loadedContentKey = null;
                     state.hydratedSelection = false;
                     refreshAll({ preserveScroll: false, announceSelection: true, forceRehydrateSelection: true });
                 } else if (payload.type === "refresh") {
-                    if (!state.savingTask && !state.isEditing) {
-                        state.loadedContentKey = null;
-                    }
+                    // Preserve state.loadedContentKey during background refreshes so unchanged HTML previews
+                    // and Doodle camera viewports are not torn down by unrelated Noodle writes.
                     refreshAll({ preserveScroll: true });
                 }
             } catch {

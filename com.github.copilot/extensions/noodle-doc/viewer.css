@@ -1398,6 +1398,11 @@ button.feed-card:hover {
     outline: none;
 }
 
+.doodle-viewport:focus-visible {
+    outline: 2px solid var(--fg-accent);
+    outline-offset: -2px;
+}
+
 .doodle-viewport.is-panning {
     cursor: grabbing;
 }
@@ -1548,8 +1553,13 @@ button.feed-card:hover {
     cursor: pointer;
 }
 
-.selection-pill-btn:hover {
+.selection-pill-btn:hover:not(:disabled) {
     background: var(--bg-inset);
+}
+
+.selection-pill-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 .selection-pill-icon {

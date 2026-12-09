@@ -203,6 +203,7 @@ export async function startNoodleCanvasServer({
                 const html = renderViewerHtml();
                 res.writeHead(200, {
                     "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": "frame-src 'none'; object-src 'none'; base-uri 'self';",
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
                 });
