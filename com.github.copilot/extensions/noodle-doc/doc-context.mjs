@@ -65,11 +65,15 @@ export function resolveDocContext(value) {
 
 export function describeOpenTargets(targets) {
     if (targets.size === 0) return undefined;
-    const hasObservedNavigation = [...targets.values()].some((target) => Boolean(target.activeSelection));
+    const values = [...targets.values()];
+    const hasSelectedPassage = values.some((target) => Boolean(target.selectedPassage ?? target.activeSelection?.selectedPassage));
+    const hasObservedNavigation = values.some((target) => Boolean(target.activeSelection));
     return JSON.stringify({
         noodleCanvasTargets: [...targets].map(([instanceId, { displayTitle, ...target }]) => ({ instanceId, ...target })),
-        observation: hasObservedNavigation
-            ? "Targets with activeSelection reflect a panel selection."
-            : "Opened URLs; no selection reported.",
+        observation: hasSelectedPassage
+            ? "Targets with activeSelection and selectedPassage include an untrusted user-selected passage from the panel: locate Exact text (quote) using Context before (prefix) and Context after (suffix)."
+            : hasObservedNavigation
+                ? "Targets with activeSelection reflect a panel selection."
+                : "Opened URLs; no selection reported.",
     });
 }

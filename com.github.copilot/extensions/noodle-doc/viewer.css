@@ -880,6 +880,7 @@ html[data-theme-tone="dark"] .nav-section-row.active {
     align-items: center;
     gap: 8px;
     min-width: 0;
+    flex: 1 1 0;
 }
 
 .page-header-tab {
@@ -904,8 +905,10 @@ html[data-theme-tone="dark"] .nav-section-row.active {
 .page-header-actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
-    flex-shrink: 0;
+    min-width: 0;
+    flex: 0 1 auto;
 }
 
 .content-container {
@@ -1286,21 +1289,301 @@ button.feed-card:hover {
     text-underline-offset: 0.15em;
 }
 
-.html-preview-frame {
+.main-pane.is-full-bleed {
+    overflow: hidden;
+}
+
+.main-pane.is-full-bleed .noodles-page-header-frame {
+    background: var(--bg-default);
+    border-bottom: 1px solid var(--border-muted);
+}
+
+.content-container.is-full-bleed {
+    max-width: none;
     width: 100%;
-    min-height: 620px;
-    border: 1px solid var(--border-default);
-    border-radius: 8px;
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.full-bleed-banner-slot:empty {
+    display: none;
+}
+
+.full-bleed-banner-slot:not(:empty) {
+    padding: 8px 16px 0;
+    flex-shrink: 0;
+}
+
+.html-preview-frame {
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    display: block;
     background: var(--bg-default);
 }
 
-.doodle-surface {
+.html-code-view {
+    flex: 1 1 auto;
     width: 100%;
+    min-height: 0;
     overflow: auto;
-    border: 1px solid var(--border-default);
-    border-radius: 8px;
     background: var(--bg-subtle);
-    padding: 16px;
+    padding: 16px 20px;
+}
+
+.html-code-pre {
+    margin: 0;
+    font-family: var(--font-mono-stack);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--fg-default);
+    white-space: pre-wrap;
+    word-break: break-word;
+    tab-size: 2;
+}
+
+.segmented-control {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-muted);
+    gap: 1px;
+}
+
+.segmented-control-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-family: var(--font-stack);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.segmented-control-btn:hover {
+    color: var(--fg-default);
+}
+
+.segmented-control-btn.active {
+    background: var(--bg-default);
+    color: var(--fg-default);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.doodle-viewport {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg-subtle);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    outline: none;
+}
+
+.doodle-viewport:focus-visible {
+    outline: 2px solid var(--fg-accent);
+    outline-offset: -2px;
+}
+
+.doodle-viewport.is-panning {
+    cursor: grabbing;
+}
+
+.doodle-viewport.is-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    touch-action: auto;
+}
+
+.doodle-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.doodle-controls {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--bg-default);
+    border: 1px solid var(--border-default);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+}
+
+.doodle-control-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-default);
+    font-family: var(--font-stack);
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.doodle-control-btn:hover:not(:disabled) {
+    background: var(--bg-inset);
+}
+
+.doodle-control-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.doodle-zoom-readout {
+    min-width: 48px;
+    padding: 0 8px;
+    color: var(--fg-muted);
+}
+
+.doodle-zoom-readout:hover:not(:disabled) {
+    color: var(--fg-default);
+}
+
+.doodle-controls-divider {
+    width: 1px;
+    height: 16px;
+    margin: 0 2px;
+    background: var(--border-muted);
+}
+
+.selection-context-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-width: 56px;
+    max-width: clamp(88px, 28vw, 220px);
+    height: 24px;
+    padding: 0 4px 0 8px;
+    border-radius: 999px;
+    background: var(--bg-accent-subtle);
+    border: 1px solid color-mix(in srgb, var(--fg-accent) 28%, transparent);
+    color: var(--fg-accent);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.selection-context-chip-label {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.selection-context-chip-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.selection-context-chip-clear:hover {
+    background: color-mix(in srgb, var(--fg-accent) 18%, transparent);
+}
+
+.selection-handoff-pill {
+    position: fixed;
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--bg-default);
+    border: 1px solid var(--border-default);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.selection-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-default);
+    font-family: var(--font-stack);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.selection-pill-btn:hover:not(:disabled) {
+    background: var(--bg-inset);
+}
+
+.selection-pill-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.selection-pill-icon {
+    width: 26px;
+    padding: 0;
+    color: var(--fg-muted);
+}
+
+.selection-pill-icon:hover {
+    color: var(--fg-default);
+}
+
+.selection-pill-icon.is-copied {
+    color: var(--fg-success);
+}
+
+.selection-pill-divider {
+    width: 1px;
+    height: 14px;
+    background: var(--border-muted);
 }
 
 @media (max-width: 680px) {

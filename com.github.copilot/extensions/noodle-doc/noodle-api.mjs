@@ -7,6 +7,8 @@ const uuidPattern = /^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/;
 const supportedPageTypes = new Set(["document", "html", "corkboard", "doodle"]);
 const supportedFetchDocTypes = new Set(["document", "section", "html", "corkboard", "doodle"]);
 const supportedCreateDocTypes = new Set(["document", "section", "corkboard", "html"]);
+export const maxSelectedPassageQuoteChars = 4000;
+export const maxSelectedPassageAffixChars = 120;
 
 function isDoodle(type) {
     return type === "corkboard" || type === "doodle";
@@ -111,6 +113,33 @@ function normalizeExpectedBaseSequence(rawBaseSequence, { required = false } = {
     throw new NoodleApiError("Invalid expected_base_sequence.", 400);
 }
 
+export function validateSelectedPassage(raw) {
+    if (raw === undefined || raw === null) {
+        return undefined;
+    }
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+        throw new NoodleApiError("Invalid selected passage.", 400);
+    }
+    if (typeof raw.quote !== "string") {
+        throw new NoodleApiError("Selected passage quote must be a non-empty string.", 400);
+    }
+    const quote = raw.quote.replace(/\r\n/g, "\n");
+    if (!quote.trim() || quote.length > maxSelectedPassageQuoteChars) {
+        throw new NoodleApiError("Invalid selected passage quote.", 400);
+    }
+    const rawPrefix = raw.prefix === undefined || raw.prefix === null ? "" : raw.prefix;
+    const rawSuffix = raw.suffix === undefined || raw.suffix === null ? "" : raw.suffix;
+    if (typeof rawPrefix !== "string" || typeof rawSuffix !== "string") {
+        throw new NoodleApiError("Invalid selected passage context.", 400);
+    }
+    const prefix = rawPrefix.replace(/\r\n/g, "\n");
+    const suffix = rawSuffix.replace(/\r\n/g, "\n");
+    if (prefix.length > maxSelectedPassageAffixChars || suffix.length > maxSelectedPassageAffixChars) {
+        throw new NoodleApiError("Selected passage context exceeded maximum length.", 400);
+    }
+    return { quote, prefix, suffix };
+}
+
 export function validateSelectionInput(body) {
     if (
         !body ||
@@ -120,6 +149,7 @@ export function validateSelectionInput(body) {
         throw new NoodleApiError("Invalid selection kind.", 400);
     }
     const title = typeof body.title === "string" ? body.title.trim() : "";
+    const selectedPassage = validateSelectedPassage(body.selectedPassage ?? body.selected_passage);
     if (body.kind === "overview") {
         const rawOverviewId = body.id ?? body.overview_document_id;
         if (
@@ -134,9 +164,13 @@ export function validateSelectionInput(body) {
             kind: "overview",
             ...(typeof rawOverviewId === "string" && rawOverviewId ? { id: rawOverviewId } : {}),
             ...(title ? { title } : {}),
+            ...(selectedPassage ? { selectedPassage } : {}),
         };
     }
     if (body.kind === "decisions" || body.kind === "updates") {
+        if (selectedPassage) {
+            throw new NoodleApiError("Selected passage is not supported on list views.", 400);
+        }
         return {
             kind: body.kind,
             ...(title ? { title } : {}),
@@ -148,6 +182,7 @@ export function validateSelectionInput(body) {
             kind: "section",
             id: sectionId,
             ...(title ? { title } : {}),
+            ...(selectedPassage ? { selectedPassage } : {}),
         };
     }
     if (body.kind === "doc") {
@@ -165,6 +200,7 @@ export function validateSelectionInput(body) {
             id: rawDocId,
             pageType,
             ...(title ? { title } : {}),
+            ...(selectedPassage ? { selectedPassage } : {}),
         };
     }
     if (body.kind === "status_update") {
@@ -173,6 +209,7 @@ export function validateSelectionInput(body) {
             kind: "status_update",
             id: statusUpdateId,
             ...(title ? { title } : {}),
+            ...(selectedPassage ? { selectedPassage } : {}),
         };
     }
     const decisionId = validateIdSegment(body.id ?? body.decision_id, "decision ID");
@@ -180,6 +217,7 @@ export function validateSelectionInput(body) {
         kind: "decision",
         id: decisionId,
         ...(title ? { title } : {}),
+        ...(selectedPassage ? { selectedPassage } : {}),
     };
 }
 
@@ -702,6 +740,28 @@ function docReadToolForPageType(pageType) {
     return "noodle_get_doc";
 }
 
+function withSelectedPassage(target, selection) {
+    const rawPassage = selection?.selectedPassage ?? selection?.selected_passage;
+    if (!rawPassage || typeof rawPassage !== "object" || typeof rawPassage.quote !== "string" || !rawPassage.quote.trim()) {
+        return target;
+    }
+    const selectedPassage = {
+        quote: rawPassage.quote,
+        prefix: typeof rawPassage.prefix === "string" ? rawPassage.prefix : "",
+        suffix: typeof rawPassage.suffix === "string" ? rawPassage.suffix : "",
+    };
+    return {
+        ...target,
+        ...(target.activeSelection ? {
+            activeSelection: {
+                ...target.activeSelection,
+                selectedPassage,
+            },
+        } : {}),
+        selectedPassage,
+    };
+}
+
 export function buildActiveTarget(initialTarget, selection) {
     if (!selection || typeof selection !== "object") {
         return initialTarget;
@@ -721,7 +781,7 @@ export function buildActiveTarget(initialTarget, selection) {
             page_type: pageType,
             ...(title ? { title } : {}),
         };
-        return updated;
+        return withSelectedPassage(updated, selection);
     }
     if (selection.kind === "section" && typeof selection.id === "string") {
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
@@ -737,7 +797,7 @@ export function buildActiveTarget(initialTarget, selection) {
                 document_id: selection.id,
                 ...(title ? { title } : {}),
             };
-            return updated;
+            return withSelectedPassage(updated, selection);
         }
         const updated = resolveDocContext(baseUrl);
         const coords = extractTargetCoordinates(initialTarget);
@@ -749,7 +809,7 @@ export function buildActiveTarget(initialTarget, selection) {
             } : { url: baseUrl }),
             document_id: selection.id,
         };
-        return {
+        return withSelectedPassage({
             ...updated,
             displayTitle: `${coords.owner} / Noodle ${coords.number} / ${title || "Section"}`,
             locator: sectionLocator,
@@ -761,7 +821,7 @@ export function buildActiveTarget(initialTarget, selection) {
                 document_id: selection.id,
                 ...(title ? { title } : {}),
             },
-        };
+        }, selection);
     }
     if (selection.kind === "overview") {
         const updated = resolveDocContext(baseUrl);
@@ -771,7 +831,7 @@ export function buildActiveTarget(initialTarget, selection) {
             ...(typeof selection.id === "string" && selection.id ? { overview_document_id: selection.id } : {}),
             ...(title ? { title } : {}),
         };
-        return updated;
+        return withSelectedPassage(updated, selection);
     }
     if (selection.kind === "decisions") {
         const updated = resolveDocContext(baseUrl);
@@ -800,7 +860,7 @@ export function buildActiveTarget(initialTarget, selection) {
         const updated = resolveDocContext(baseUrl);
         const coords = extractTargetCoordinates(initialTarget);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
-        return {
+        return withSelectedPassage({
             ...updated,
             displayTitle: `${coords.owner} / Noodle ${coords.number} / Update${title ? `: ${title}` : ""}`,
             readTool: null,
@@ -811,7 +871,7 @@ export function buildActiveTarget(initialTarget, selection) {
                 status_update_id: selection.id,
                 ...(title ? { title } : {}),
             },
-        };
+        }, selection);
     }
     if (selection.kind === "decision" && typeof selection.id === "string") {
         const updated = resolveDocContext(baseUrl);
@@ -825,7 +885,7 @@ export function buildActiveTarget(initialTarget, selection) {
             } : { url: baseUrl }),
             decision_id: selection.id,
         };
-        return {
+        return withSelectedPassage({
             ...updated,
             displayTitle: `${coords.owner} / Noodle ${coords.number} / Decision${title ? `: ${title}` : ""}`,
             locator: decisionLocator,
@@ -836,7 +896,7 @@ export function buildActiveTarget(initialTarget, selection) {
                 decision_id: selection.id,
                 ...(title ? { title } : {}),
             },
-        };
+        }, selection);
     }
     return initialTarget;
 }

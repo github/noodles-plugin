@@ -15,7 +15,22 @@ import { renderViewerHtml } from "./viewer-html.mjs";
 
 export { isValidCanvasToken };
 export const canvasTokenHeader = "x-noodles-canvas-token";
-const maxRequestBodyBytes = 16384;
+export const viewerDocumentCsp = "frame-src 'self'; object-src 'none'; base-uri 'self';";
+export const htmlPreviewCsp = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data:",
+    "font-src data:",
+    "media-src data:",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "sandbox allow-scripts",
+].join("; ") + ";";
+const maxRequestBodyBytes = 32768;
 const maxDocBodyBytes = 1048576;
 
 const staticAssets = new Map([
@@ -164,6 +179,9 @@ export async function startNoodleCanvasServer({
 
     function updateTarget(nextTarget) {
         const sameTargetUrl = currentTarget?.url === nextTarget?.url;
+        if (!sameTargetUrl) {
+            cachedHtmlDocs.clear();
+        }
         currentTarget = nextTarget;
         if (!sameTargetUrl || !activeSelection) {
             hasExplicitSelection = false;
@@ -182,6 +200,24 @@ export async function startNoodleCanvasServer({
 
     let origin = "http://127.0.0.1";
     let token = new CanvasAuthToken(tokenValue);
+    let previewToken = new CanvasAuthToken();
+    const cachedHtmlDocs = new Map();
+
+    function buildHtmlPreviewPath(docId, doc) {
+        const rev = String(doc?.base_sequence ?? doc?.baseSequence ?? doc?.updated_at ?? doc?.updatedAt ?? "");
+        const params = new URLSearchParams({
+            id: String(docId),
+            preview_token: previewToken.value,
+            ...(rev ? { rev } : {}),
+        });
+        return `/api/html-preview?${params.toString()}`;
+    }
+
+    function formatHtmlPreviewDocument(rawHtml) {
+        const raw = String(rawHtml ?? "");
+        const clean = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+        return `<!DOCTYPE html>${clean}`;
+    }
 
     const server = createServer(async (req, res) => {
         try {
@@ -203,6 +239,7 @@ export async function startNoodleCanvasServer({
                 const html = renderViewerHtml();
                 res.writeHead(200, {
                     "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": viewerDocumentCsp,
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
                 });
@@ -251,6 +288,70 @@ export async function startNoodleCanvasServer({
             if (pathname.startsWith("/api/")) {
                 if (!checkApiFetchSite(req)) {
                     writeJson(res, 403, { error: "Forbidden: cross-site API request rejected." });
+                    return;
+                }
+
+                if (pathname === "/api/html-preview") {
+                    if (req.method !== "GET" && req.method !== "HEAD") {
+                        res.writeHead(405, {
+                            Allow: "GET, HEAD",
+                            "Content-Type": "text/plain; charset=utf-8",
+                            "Cache-Control": "no-store",
+                            "X-Content-Type-Options": "nosniff",
+                        });
+                        res.end(req.method === "HEAD" ? undefined : "Method not allowed.");
+                        return;
+                    }
+                    const suppliedPreviewToken = searchParams.get("preview_token");
+                    if (!previewToken.matches(suppliedPreviewToken)) {
+                        res.writeHead(403, {
+                            "Content-Type": "text/plain; charset=utf-8",
+                            "Cache-Control": "no-store",
+                            "X-Content-Type-Options": "nosniff",
+                        });
+                        res.end(req.method === "HEAD" ? undefined : "Forbidden: invalid or missing preview token.");
+                        return;
+                    }
+                    const rawDocId = searchParams.get("id");
+                    if (!rawDocId) {
+                        res.writeHead(400, {
+                            "Content-Type": "text/plain; charset=utf-8",
+                            "Cache-Control": "no-store",
+                            "X-Content-Type-Options": "nosniff",
+                        });
+                        res.end(req.method === "HEAD" ? undefined : "Missing document id.");
+                        return;
+                    }
+                    const safeDocId = validateIdSegment(rawDocId, "document ID");
+                    const requestedRev = searchParams.get("rev") ?? "";
+                    const requestTarget = currentTarget;
+                    const cacheKey = `${requestTarget?.noodleUrl ?? ""}:${safeDocId}`;
+                    const cached = cachedHtmlDocs.get(cacheKey);
+                    let rawHtml;
+                    if (cached && (!requestedRev || cached.rev === requestedRev)) {
+                        rawHtml = cached.html;
+                    } else {
+                        const result = await apiClient.fetchDoc(requestTarget, safeDocId, "html");
+                        const doc = result?.document ?? {};
+                        rawHtml = String(doc.html ?? "");
+                        const fetchedRev = String(doc.base_sequence ?? doc.baseSequence ?? doc.updated_at ?? doc.updatedAt ?? "");
+                        if (currentTarget === requestTarget) {
+                            cachedHtmlDocs.set(cacheKey, { html: rawHtml, rev: fetchedRev });
+                        }
+                    }
+                    const body = formatHtmlPreviewDocument(rawHtml);
+                    res.writeHead(200, {
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": htmlPreviewCsp,
+                        "Referrer-Policy": "no-referrer",
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    });
+                    if (req.method === "HEAD") {
+                        res.end();
+                    } else {
+                        res.end(body);
+                    }
                     return;
                 }
 
@@ -318,7 +419,24 @@ export async function startNoodleCanvasServer({
                             writeJson(res, 400, { error: "Missing document id." });
                             return;
                         }
-                        const result = await apiClient.fetchDoc(currentTarget, docId, pageType);
+                        const safeDocId = validateIdSegment(docId, "document ID");
+                        const requestTarget = currentTarget;
+                        const result = await apiClient.fetchDoc(requestTarget, safeDocId, pageType);
+                        if (result?.kind === "html") {
+                            const doc = result.document ?? {};
+                            const rev = String(doc.base_sequence ?? doc.baseSequence ?? doc.updated_at ?? doc.updatedAt ?? "");
+                            if (currentTarget === requestTarget) {
+                                cachedHtmlDocs.set(`${requestTarget?.noodleUrl ?? ""}:${safeDocId}`, {
+                                    html: String(doc.html ?? ""),
+                                    rev,
+                                });
+                            }
+                            writeJson(res, 200, {
+                                ...result,
+                                previewUrl: buildHtmlPreviewPath(safeDocId, doc),
+                            });
+                            return;
+                        }
                         writeJson(res, 200, result);
                         return;
                     }
@@ -473,6 +591,19 @@ export async function startNoodleCanvasServer({
                         return;
                     }
                     const body = await readJsonBody(req);
+                    const expectedTargetUrl = typeof body.targetUrl === "string" && body.targetUrl
+                        ? body.targetUrl
+                        : null;
+                    const expectedNoodleUrl = typeof body.noodleUrl === "string" && body.noodleUrl
+                        ? body.noodleUrl
+                        : null;
+                    if (
+                        (expectedTargetUrl && currentTarget?.url && expectedTargetUrl !== currentTarget.url) ||
+                        (expectedNoodleUrl && currentTarget?.noodleUrl && expectedNoodleUrl !== currentTarget.noodleUrl)
+                    ) {
+                        writeJson(res, 409, { error: "Target changed before selection was applied." });
+                        return;
+                    }
                     activeSelection = validateSelectionInput(body);
                     hasExplicitSelection = true;
                     const updatedTarget = buildActiveTarget(currentTarget, activeSelection);

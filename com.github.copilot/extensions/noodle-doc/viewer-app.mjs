@@ -180,7 +180,22 @@ export function createPresencePoller({
     };
 }
 
-const previewCspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; form-action 'none';\">";
+export const previewCspContent = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data:",
+    "font-src data:",
+    "media-src data:",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "sandbox allow-scripts",
+].join("; ") + ";";
+
+export const previewCspMeta = `<meta http-equiv="Content-Security-Policy" content="${previewCspContent}">`;
 
 const svgIcons = {
     book: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"></path></svg>',
@@ -194,6 +209,11 @@ const svgIcons = {
     plus: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"></path></svg>',
     starOutline: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Zm0 2.445L6.615 5.5a.75.75 0 0 1-.564.41l-3.097.45 2.24 2.184a.75.75 0 0 1 .216.664l-.528 3.084 2.769-1.456a.75.75 0 0 1 .698 0l2.77 1.456-.53-3.084a.75.75 0 0 1 .216-.664l2.24-2.183-3.096-.45a.75.75 0 0 1-.564-.41L8 2.694Z"></path></svg>',
     starFill: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"></path></svg>',
+    minus: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 7.75A.75.75 0 0 1 2.75 7h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 7.75Z"></path></svg>',
+    fitView: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 10a.75.75 0 0 1 .75.75v2.5c0 .138.112.25.25.25h2.5a.75.75 0 0 1 0 1.5h-2.5A1.75 1.75 0 0 1 1 13.25v-2.5a.75.75 0 0 1 .75-.75Zm12.5 0a.75.75 0 0 1 .75.75v2.5A1.75 1.75 0 0 1 13.25 15h-2.5a.75.75 0 0 1 0-1.5h2.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 .75-.75ZM2.75 2.5a.25.25 0 0 0-.25.25v2.5a.75.75 0 0 1-1.5 0v-2.5C1 1.784 1.784 1 2.75 1h2.5a.75.75 0 0 1 0 1.5Zm10.5-1.5C14.216 1 15 1.784 15 2.75v2.5a.75.75 0 0 1-1.5 0v-2.5a.25.25 0 0 0-.25-.25h-2.5a.75.75 0 0 1 0-1.5Z"></path></svg>',
+    code: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z"></path></svg>',
+    copy: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>',
+    check: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"></path></svg>',
 };
 
 function renderBadgeStatus(status) {
@@ -614,77 +634,624 @@ function renderPageHeaderIcon(kind, pageType) {
     return svgIcons.doc;
 }
 
-function buildSandboxedHtmlSrcdoc(rawHtml) {
-    return previewCspMeta + String(rawHtml ?? "");
+export function injectPreviewCsp(rawHtml) {
+    const raw = String(rawHtml ?? "");
+    const clean = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+    // Emit a controlled <!DOCTYPE html> and CSP <meta> before any untrusted bytes so
+    // standards mode (CSS1Compat) is always active and comment/doctype parser differentials
+    // (such as <!--><script>...) can never execute markup ahead of the policy.
+    return `<!DOCTYPE html>${previewCspMeta}${clean}`;
 }
 
-function renderDoodle(board) {
+export function buildSandboxedHtmlSrcdoc(rawHtml) {
+    return injectPreviewCsp(rawHtml);
+}
+
+export function renderHtmlPageView({
+    html = "",
+    previewUrl = "",
+    title = "HTML Page",
+    viewMode = "preview",
+    frameRev = 0,
+} = {}) {
+    if (viewMode === "code") {
+        return [
+            '<div id="doc-inline-banner" class="full-bleed-banner-slot"></div>',
+            `<div class="html-code-view" tabindex="0" role="region" aria-label="HTML source code"><pre class="html-code-pre"><code class="html-code-content">${esc(html ?? "")}</code></pre></div>`,
+        ].join("");
+    }
+    const revNum = Number(frameRev) || 0;
+    let previewSrc = "about:blank";
+    if (typeof previewUrl === "string" && previewUrl.startsWith("/api/html-preview?")) {
+        const sep = previewUrl.includes("?") ? "&" : "?";
+        previewSrc = `${previewUrl}${sep}_f=${revNum}`;
+    }
+    return [
+        '<div id="doc-inline-banner" class="full-bleed-banner-slot"></div>',
+        `<iframe class="html-preview-frame" title="${esc(`HTML preview: ${title || "HTML Page"}`)}" sandbox="allow-scripts" referrerpolicy="no-referrer" src="${esc(previewSrc)}" data-frame-rev="${revNum}"></iframe>`,
+    ].join("");
+}
+
+export const DOODLE_MIN_ZOOM = 0.25;
+export const DOODLE_MAX_ZOOM = 4;
+export const DOODLE_ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+export function clampDoodleZoom(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 1;
+    return Math.min(DOODLE_MAX_ZOOM, Math.max(DOODLE_MIN_ZOOM, num));
+}
+
+export function stepDoodleZoom(currentZoom, direction) {
+    const current = clampDoodleZoom(currentZoom);
+    if (direction > 0) {
+        for (const step of DOODLE_ZOOM_STEPS) {
+            if (step > current + 0.01) return step;
+        }
+        return DOODLE_MAX_ZOOM;
+    }
+    if (direction < 0) {
+        for (let i = DOODLE_ZOOM_STEPS.length - 1; i >= 0; i--) {
+            if (DOODLE_ZOOM_STEPS[i] < current - 0.01) return DOODLE_ZOOM_STEPS[i];
+        }
+        return DOODLE_MIN_ZOOM;
+    }
+    return current;
+}
+
+export function zoomDoodleViewportAt(viewportState, nextZoom, focalPoint = { x: 0, y: 0 }) {
+    const currentZoom = clampDoodleZoom(viewportState?.zoom ?? 1);
+    const targetZoom = clampDoodleZoom(nextZoom);
+    const fx = Number.isFinite(focalPoint?.x) ? focalPoint.x : 0;
+    const fy = Number.isFinite(focalPoint?.y) ? focalPoint.y : 0;
+    const panX = Number.isFinite(viewportState?.panX) ? viewportState.panX : 0;
+    const panY = Number.isFinite(viewportState?.panY) ? viewportState.panY : 0;
+    const worldX = (fx - panX) / currentZoom;
+    const worldY = (fy - panY) / currentZoom;
+    return {
+        zoom: targetZoom,
+        panX: fx - worldX * targetZoom,
+        panY: fy - worldY * targetZoom,
+    };
+}
+
+export function computeDoodleBounds(board) {
     const shapes = Array.isArray(board?.shapes) ? board.shapes : [];
     const connectors = Array.isArray(board?.connectors) ? board.connectors : [];
     if (shapes.length === 0 && connectors.length === 0) {
-        return '<div class="empty-state">This Doodle is empty.</div>';
+        return { minX: 0, minY: 0, maxX: 800, maxY: 480, width: 800, height: 480, isEmpty: true };
     }
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    const shapeMap = new Map();
-    for (const s of shapes) {
-        shapeMap.set(s.id, s);
-        const sx = Number(s.box?.x ?? 0);
-        const sy = Number(s.box?.y ?? 0);
-        const sw = Number(s.box?.width ?? 140);
-        const sh = Number(s.box?.height ?? 60);
-        minX = Math.min(minX, sx);
-        minY = Math.min(minY, sy);
-        maxX = Math.max(maxX, sx + sw);
-        maxY = Math.max(maxY, sy + sh);
-    }
-    if (!Number.isFinite(minX)) {
-        minX = 0; minY = 0; maxX = 800; maxY = 480;
-    }
-    const pad = 40;
-    const viewX = minX - pad;
-    const viewY = minY - pad;
-    const viewW = Math.max(400, maxX - minX + pad * 2);
-    const viewH = Math.max(260, maxY - minY + pad * 2);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
 
-    const svgParts = [
-        `<div class="doodle-surface"><svg viewBox="${viewX} ${viewY} ${viewW} ${viewH}" width="100%" height="${Math.min(640, viewH)}" xmlns="http://www.w3.org/2000/svg">`,
-    ];
+    for (const s of shapes) {
+        if (!s || typeof s !== "object") continue;
+        const hasPoints = Array.isArray(s.points) && s.points.length > 0;
+        if (hasPoints) {
+            for (const pt of s.points) {
+                const px = Number(Array.isArray(pt) ? pt[0] : pt?.x);
+                const py = Number(Array.isArray(pt) ? pt[1] : pt?.y);
+                if (Number.isFinite(px) && Number.isFinite(py)) {
+                    minX = Math.min(minX, px);
+                    minY = Math.min(minY, py);
+                    maxX = Math.max(maxX, px);
+                    maxY = Math.max(maxY, py);
+                }
+            }
+        }
+        if (s.kind === "drawing" || (hasPoints && s.box === undefined && s.x === undefined && s.y === undefined)) {
+            continue;
+        }
+        const sx = Number(s.box?.x ?? s.x ?? 0);
+        const sy = Number(s.box?.y ?? s.y ?? 0);
+        const sw = Math.max(20, Number(s.box?.width ?? s.width ?? 140));
+        const sh = Math.max(20, Number(s.box?.height ?? s.height ?? 60));
+        if (Number.isFinite(sx) && Number.isFinite(sy)) {
+            minX = Math.min(minX, sx);
+            minY = Math.min(minY, sy);
+            maxX = Math.max(maxX, sx + sw);
+            maxY = Math.max(maxY, sy + (s.kind === "actor" ? sh + 22 : sh));
+        }
+    }
 
     for (const c of connectors) {
-        const src = shapeMap.get(c.source?.shape_id);
-        const tgt = shapeMap.get(c.target?.shape_id);
+        if (!c || !Array.isArray(c.waypoints)) continue;
+        for (const wp of c.waypoints) {
+            const wx = Number(wp?.x);
+            const wy = Number(wp?.y);
+            if (Number.isFinite(wx) && Number.isFinite(wy)) {
+                minX = Math.min(minX, wx);
+                minY = Math.min(minY, wy);
+                maxX = Math.max(maxX, wx);
+                maxY = Math.max(maxY, wy);
+            }
+        }
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+        minX = 0;
+        minY = 0;
+        maxX = 800;
+        maxY = 480;
+    }
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const width = Math.max(120, maxX - minX);
+    const height = Math.max(80, maxY - minY);
+    return {
+        minX: centerX - width / 2,
+        minY: centerY - height / 2,
+        maxX: centerX + width / 2,
+        maxY: centerY + height / 2,
+        width,
+        height,
+        isEmpty: false,
+    };
+}
+
+export function fitDoodleViewport(bounds, viewportWidth, viewportHeight, padding = 48) {
+    const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 800;
+    const vh = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 520;
+    const bw = Math.max(1, Number(bounds?.width) || 400);
+    const bh = Math.max(1, Number(bounds?.height) || 260);
+    const minX = Number.isFinite(bounds?.minX) ? bounds.minX : 0;
+    const minY = Number.isFinite(bounds?.minY) ? bounds.minY : 0;
+    const availW = Math.max(40, vw - padding * 2);
+    const availH = Math.max(40, vh - padding * 2);
+    const fitScale = Math.min(availW / bw, availH / bh);
+    const zoom = clampDoodleZoom(Math.min(1, fitScale));
+    const centerX = minX + bw / 2;
+    const centerY = minY + bh / 2;
+    return {
+        zoom,
+        panX: vw / 2 - centerX * zoom,
+        panY: vh / 2 - centerY * zoom,
+    };
+}
+
+function safeSvgPaint(rawColor, fallback) {
+    if (typeof rawColor !== "string") return fallback;
+    const trimmed = rawColor.trim();
+    // Accept only opaque 3-digit or 6-digit hex colors so WCAG foreground contrast is exact regardless of theme background.
+    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed)) return trimmed;
+    return fallback;
+}
+
+function srgbChannelToLinear(channel255) {
+    const s = Math.max(0, Math.min(255, channel255)) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminanceRgb(r, g, b) {
+    return 0.2126 * srgbChannelToLinear(r) + 0.7152 * srgbChannelToLinear(g) + 0.0722 * srgbChannelToLinear(b);
+}
+
+const darkTextLuminance = relativeLuminanceRgb(0x1f, 0x23, 0x28);
+const lightTextLuminance = relativeLuminanceRgb(0xf0, 0xf6, 0xfc);
+
+function wcagContrastRatio(l1, l2) {
+    const lighter = Math.max(l1, l2);
+    const darker = Math.min(l1, l2);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function pickShapeLabelFill(customFill, shapeKind) {
+    // Actor labels render beneath the figure on the canvas background rather than inside the shape fill.
+    if (shapeKind === "actor" || typeof customFill !== "string" || !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(customFill)) {
+        return "var(--fg-default)";
+    }
+    const hex = customFill.slice(1);
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    if (hex.length === 3) {
+        r = Number.parseInt(hex[0] + hex[0], 16);
+        g = Number.parseInt(hex[1] + hex[1], 16);
+        b = Number.parseInt(hex[2] + hex[2], 16);
+    } else {
+        r = Number.parseInt(hex.slice(0, 2), 16);
+        g = Number.parseInt(hex.slice(2, 4), 16);
+        b = Number.parseInt(hex.slice(4, 6), 16);
+    }
+    const bgLum = relativeLuminanceRgb(r, g, b);
+    const darkContrast = wcagContrastRatio(bgLum, darkTextLuminance);
+    const lightContrast = wcagContrastRatio(bgLum, lightTextLuminance);
+    return darkContrast >= lightContrast ? "#1f2328" : "#f0f6fc";
+}
+
+export function intersectDoodleShapeOutline(shape, towardPoint) {
+    const sx = Number(shape?.box?.x ?? shape?.x ?? 0);
+    const sy = Number(shape?.box?.y ?? shape?.y ?? 0);
+    const sw = Math.max(1, Number(shape?.box?.width ?? shape?.width ?? 140));
+    const sh = Math.max(1, Number(shape?.box?.height ?? shape?.height ?? 60));
+    const hw = sw / 2;
+    const hh = sh / 2;
+    const cx = sx + hw;
+    const cy = sy + hh;
+    const dx = Number(towardPoint?.x ?? cx) - cx;
+    const dy = Number(towardPoint?.y ?? cy) - cy;
+    if (Math.hypot(dx, dy) < 1e-6 || shape?.kind === "text" || shape?.kind === "drawing") {
+        return { x: cx, y: cy };
+    }
+    let scale = 1;
+    if (shape?.kind === "ellipse") {
+        const denom = Math.hypot(dx / hw, dy / hh);
+        scale = denom > 0 ? 1 / denom : 0;
+    } else if (shape?.kind === "diamond") {
+        const denom = Math.abs(dx) / hw + Math.abs(dy) / hh;
+        scale = denom > 0 ? 1 / denom : 0;
+    } else {
+        const denom = Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+        scale = denom > 0 ? 1 / denom : 0;
+    }
+    return {
+        x: Math.round((cx + dx * scale) * 100) / 100,
+        y: Math.round((cy + dy * scale) * 100) / 100,
+    };
+}
+
+export function renderDoodleHtml(board) {
+    const shapes = Array.isArray(board?.shapes) ? board.shapes : [];
+    const connectors = Array.isArray(board?.connectors) ? board.connectors : [];
+    const bounds = computeDoodleBounds(board);
+    if (bounds.isEmpty) {
+        return '<div class="doodle-viewport is-empty" id="doodle-viewport"><div class="empty-state">This Doodle is empty.</div></div>';
+    }
+
+    const shapeMap = new Map();
+    for (const s of shapes) {
+        if (s && s.id) shapeMap.set(s.id, s);
+    }
+
+    const svgParts = [
+        '<div class="doodle-viewport" id="doodle-viewport" tabindex="0" role="region" aria-label="Doodle canvas" data-zoom="1" data-pan-x="0" data-pan-y="0">',
+        '<svg class="doodle-svg" id="doodle-svg" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">',
+        "<defs>",
+        '<pattern id="doodle-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">',
+        '<circle cx="1" cy="1" r="1" fill="var(--border-default)" opacity="0.7" />',
+        "</pattern>",
+        '<marker id="doodle-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
+        '<path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="var(--fg-muted)" />',
+        "</marker>",
+        "</defs>",
+        '<rect class="doodle-grid-bg" width="100%" height="100%" fill="url(#doodle-dot-grid)" />',
+        '<g class="doodle-camera" id="doodle-camera" transform="translate(0, 0) scale(1)">',
+    ];
+
+    const filledSections = shapes
+        .filter((s) => s?.kind === "section" && safeSvgPaint(s.fill ?? s.color, ""))
+        .map((s) => ({
+            x: Number(s.box?.x ?? s.x ?? 0),
+            y: Number(s.box?.y ?? s.y ?? 0),
+            w: Number(s.box?.width ?? s.width ?? 140),
+            h: Number(s.box?.height ?? s.height ?? 60),
+            fill: safeSvgPaint(s.fill ?? s.color, ""),
+        }));
+
+    function findEnclosingSectionFill(px, py) {
+        let match = "";
+        for (const sec of filledSections) {
+            if (px >= sec.x && px <= sec.x + sec.w && py >= sec.y && py <= sec.y + sec.h) {
+                match = sec.fill;
+            }
+        }
+        return match;
+    }
+
+    function emitShape(s) {
+        if (!s || typeof s !== "object") return;
+        const sx = Number(s.box?.x ?? s.x ?? 0);
+        const sy = Number(s.box?.y ?? s.y ?? 0);
+        const sw = Number(s.box?.width ?? s.width ?? 140);
+        const sh = Number(s.box?.height ?? s.height ?? 60);
+        const kind = s.kind || "rounded";
+        const isSection = kind === "section";
+        const defaultFill = isSection
+            ? "transparent"
+            : kind === "sticky"
+                ? "var(--bg-attention-subtle)"
+                : "var(--bg-default)";
+        const customHexFill = safeSvgPaint(s.fill ?? s.color, "");
+        const fill = customHexFill || defaultFill;
+        const stroke = safeSvgPaint(s.stroke ?? s.borderColor, "var(--border-default)");
+        const dash = isSection || s.line?.dashed ? ' stroke-dasharray="5,4"' : "";
+        const label = s.label !== undefined ? String(s.label) : (isSection ? "Section" : "");
+
+        if (kind === "drawing") {
+            const validPts = Array.isArray(s.points)
+                ? s.points
+                    .map((pt) => ({
+                        x: Number(Array.isArray(pt) ? pt[0] : pt?.x),
+                        y: Number(Array.isArray(pt) ? pt[1] : pt?.y),
+                    }))
+                    .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y))
+                : [];
+            if (validPts.length === 1) {
+                svgParts.push(`<circle class="doodle-shape" data-shape-id="${esc(s.id || "")}" cx="${validPts[0].x}" cy="${validPts[0].y}" r="2" fill="${stroke}"/>`);
+            } else if (validPts.length > 1) {
+                const dPts = validPts.map((pt) => `${pt.x},${pt.y}`).join(" ");
+                svgParts.push(`<polyline class="doodle-shape" data-shape-id="${esc(s.id || "")}" points="${dPts}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dash}/>`);
+            }
+            return;
+        }
+
+        if (kind === "text") {
+            const tx = sx + sw / 2;
+            const ty = sy + sh / 2 + 4;
+            const textBackdropFill = customHexFill || findEnclosingSectionFill(tx, ty);
+            const textFill = pickShapeLabelFill(textBackdropFill, "text");
+            svgParts.push(
+                `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
+                `<text x="${tx}" y="${ty}" text-anchor="middle" fill="${textFill}" font-size="13" font-weight="500">${esc(label)}</text>`,
+                "</g>",
+            );
+            return;
+        }
+
+        let shapeGraphic = "";
+        let labelY = sy + sh / 2 + 4;
+        if (kind === "ellipse") {
+            shapeGraphic = `<ellipse cx="${sx + sw / 2}" cy="${sy + sh / 2}" rx="${sw / 2}" ry="${sh / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
+        } else if (kind === "diamond") {
+            const pts = `${sx + sw / 2},${sy} ${sx + sw},${sy + sh / 2} ${sx + sw / 2},${sy + sh} ${sx},${sy + sh / 2}`;
+            shapeGraphic = `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
+        } else if (kind === "database") {
+            const ry = Math.min(12, Math.max(6, sh * 0.16));
+            const pathD = `M ${sx} ${sy + ry} L ${sx} ${sy + sh - ry} A ${sw / 2} ${ry} 0 0 0 ${sx + sw} ${sy + sh - ry} L ${sx + sw} ${sy + ry}`;
+            shapeGraphic = [
+                `<path d="${pathD}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`,
+                `<ellipse cx="${sx + sw / 2}" cy="${sy + ry}" rx="${sw / 2}" ry="${ry}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`,
+            ].join("");
+            labelY = sy + ry + (sh - ry) / 2 + 4;
+        } else if (kind === "actor") {
+            const cx = sx + sw / 2;
+            const headR = Math.min(12, Math.max(7, Math.min(sw, sh) * 0.18));
+            const headCy = sy + headR + 4;
+            const torsoTop = headCy + headR;
+            const torsoBot = sy + sh * 0.68;
+            const armY = torsoTop + (torsoBot - torsoTop) * 0.35;
+            const armSpan = Math.min(sw * 0.35, 22);
+            const legBot = sy + sh - 2;
+            shapeGraphic = [
+                `<circle cx="${cx}" cy="${headCy}" r="${headR}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`,
+                `<path d="M ${cx} ${torsoTop} L ${cx} ${torsoBot} M ${cx - armSpan} ${armY} L ${cx + armSpan} ${armY} M ${cx} ${torsoBot} L ${cx - armSpan * 0.8} ${legBot} M ${cx} ${torsoBot} L ${cx + armSpan * 0.8} ${legBot}" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
+            ].join("");
+            labelY = sy + sh + 15;
+        } else {
+            const rx = kind === "rectangle" ? 2 : kind === "sticky" ? 4 : 8;
+            shapeGraphic = `<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
+            if (isSection) {
+                labelY = sy + 20;
+            }
+        }
+
+        const labelX = sx + sw / 2;
+        const labelFill = kind === "actor"
+            ? pickShapeLabelFill(findEnclosingSectionFill(labelX, labelY), "text")
+            : pickShapeLabelFill(customHexFill || (isSection ? "" : findEnclosingSectionFill(labelX, labelY)), kind);
+
+        svgParts.push(
+            `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
+            shapeGraphic,
+            label ? `<text x="${labelX}" y="${labelY}" text-anchor="middle" fill="${labelFill}" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(label)}</text>` : "",
+            "</g>",
+        );
+    }
+
+    // 1. Paint section containers first so filled sections never occlude connectors or child shapes.
+    for (const s of shapes) {
+        if (s?.kind === "section") emitShape(s);
+    }
+
+    // 2. Paint connectors clipped to source/target shape outlines so arrowheads remain visible.
+    for (const c of connectors) {
+        const srcId = c?.source?.shape_id ?? c?.from;
+        const tgtId = c?.target?.shape_id ?? c?.to;
+        const src = shapeMap.get(srcId);
+        const tgt = shapeMap.get(tgtId);
         if (!src || !tgt) continue;
-        const x1 = Number(src.box?.x ?? 0) + Number(src.box?.width ?? 120) / 2;
-        const y1 = Number(src.box?.y ?? 0) + Number(src.box?.height ?? 60) / 2;
-        const x2 = Number(tgt.box?.x ?? 0) + Number(tgt.box?.width ?? 120) / 2;
-        const y2 = Number(tgt.box?.y ?? 0) + Number(tgt.box?.height ?? 60) / 2;
-        svgParts.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--fg-muted)" stroke-width="2" />`);
+        const srcCenter = {
+            x: Number(src.box?.x ?? src.x ?? 0) + Number(src.box?.width ?? src.width ?? 140) / 2,
+            y: Number(src.box?.y ?? src.y ?? 0) + Number(src.box?.height ?? src.height ?? 60) / 2,
+        };
+        const tgtCenter = {
+            x: Number(tgt.box?.x ?? tgt.x ?? 0) + Number(tgt.box?.width ?? tgt.width ?? 140) / 2,
+            y: Number(tgt.box?.y ?? tgt.y ?? 0) + Number(tgt.box?.height ?? tgt.height ?? 60) / 2,
+        };
+        const wps = Array.isArray(c.waypoints)
+            ? c.waypoints
+                .map((wp) => ({ x: Number(wp?.x), y: Number(wp?.y) }))
+                .filter((wp) => Number.isFinite(wp.x) && Number.isFinite(wp.y))
+            : [];
+        const startAnchor = intersectDoodleShapeOutline(src, wps[0] ?? tgtCenter);
+        const endAnchor = intersectDoodleShapeOutline(tgt, wps.at(-1) ?? srcCenter);
+        const pts = [startAnchor, ...wps, endAnchor];
+        const dash = c.line?.dashed || c.style === "dashed" ? ' stroke-dasharray="5,4"' : "";
+        const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(" ");
+        svgParts.push(
+            `<polyline class="doodle-connector" points="${polyPoints}" fill="none" stroke="var(--fg-muted)" stroke-width="1.75"${dash} marker-end="url(#doodle-arrow)" />`,
+        );
         if (c.label) {
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2 - 6;
+            const midIdx = Math.floor((pts.length - 1) / 2);
+            const pA = pts[midIdx];
+            const pB = pts[Math.min(pts.length - 1, midIdx + 1)];
+            const mx = (pA.x + pB.x) / 2;
+            const my = (pA.y + pB.y) / 2 - 6;
             svgParts.push(`<text x="${mx}" y="${my}" text-anchor="middle" fill="var(--fg-muted)" font-size="11">${esc(c.label)}</text>`);
         }
     }
 
+    // 3. Paint non-section shapes above connectors.
     for (const s of shapes) {
-        const sx = Number(s.box?.x ?? 0);
-        const sy = Number(s.box?.y ?? 0);
-        const sw = Number(s.box?.width ?? 140);
-        const sh = Number(s.box?.height ?? 60);
-        const isSection = s.kind === "section";
-        const fill = isSection ? "transparent" : "var(--bg-default)";
-        const dash = isSection || s.line?.dashed ? ' stroke-dasharray="5,4"' : "";
-        svgParts.push(
-            `<g><rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="8" fill="${fill}" stroke="var(--border-default)" stroke-width="1.5"${dash}/>`,
-            `<text x="${sx + sw / 2}" y="${sy + (isSection ? 20 : sh / 2 + 4)}" text-anchor="middle" fill="var(--fg-default)" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(s.label || s.kind)}</text></g>`,
-        );
+        if (s && s.kind !== "section") emitShape(s);
     }
 
-    svgParts.push("</svg></div>");
+    svgParts.push(
+        "</g>",
+        "</svg>",
+        '<div class="doodle-controls" role="toolbar" aria-label="Doodle viewport controls">',
+        `<button type="button" class="doodle-control-btn" id="doodle-zoom-out" title="Zoom out" aria-label="Zoom out">${svgIcons.minus}</button>`,
+        '<button type="button" class="doodle-control-btn doodle-zoom-readout" id="doodle-zoom-reset" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button>',
+        `<button type="button" class="doodle-control-btn" id="doodle-zoom-in" title="Zoom in" aria-label="Zoom in">${svgIcons.plus}</button>`,
+        '<span class="doodle-controls-divider" aria-hidden="true"></span>',
+        `<button type="button" class="doodle-control-btn" id="doodle-zoom-fit" title="Fit to view" aria-label="Fit to view">${svgIcons.fitView}</button>`,
+        "</div>",
+        "</div>",
+    );
     return svgParts.join("");
 }
 
+const passageParagraphBreakTags = new Set([
+    "P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "TABLE", "HR",
+]);
+const passageInterBlockContainers = new Set([
+    "DIV", "ARTICLE", "SECTION", "UL", "OL", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR",
+]);
+
+export function extractPassageFromRange(containerEl, range, {
+    contextChars = 32,
+    maxQuoteChars = 4000,
+} = {}) {
+    if (!containerEl || !range || range.collapsed) return null;
+    const { startContainer, startOffset, endContainer, endOffset } = range;
+    if (!startContainer || !endContainer) return null;
+
+    let buf = "";
+    let selStart = null;
+    let selEnd = null;
+
+    function ensureTrailingNewlines(count) {
+        if (!buf) return;
+        let existing = 0;
+        while (existing < buf.length && buf[buf.length - 1 - existing] === "\n") {
+            existing++;
+        }
+        if (existing < count) {
+            buf += "\n".repeat(count - existing);
+        }
+    }
+
+    function isInterBlockContainer(node) {
+        if (!node) return false;
+        if (node === containerEl) return true;
+        const tag = String(node.tagName || "").toUpperCase();
+        return passageInterBlockContainers.has(tag);
+    }
+
+    function visit(node, inPre) {
+        if (!node) return;
+        if (node.nodeType === 3) {
+            const rawVal = String(node.nodeValue ?? "");
+            if (!inPre && rawVal.trim() === "" && isInterBlockContainer(node.parentNode)) {
+                if (node === startContainer) selStart = buf.length;
+                if (node === endContainer) selEnd = buf.length;
+                return;
+            }
+            const norm = rawVal.replace(/\r\n/g, "\n");
+            if (node === startContainer) {
+                const clamped = Math.max(0, Math.min(rawVal.length, Number(startOffset) || 0));
+                selStart = buf.length + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
+            }
+            if (node === endContainer) {
+                const clamped = Math.max(0, Math.min(rawVal.length, Number(endOffset) || 0));
+                selEnd = buf.length + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
+            }
+            buf += norm;
+            return;
+        }
+        if (node.nodeType !== 1) return;
+        const tag = String(node.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "BUTTON" || tag === "SCRIPT" || tag === "STYLE") {
+            if (node === startContainer) selStart = buf.length;
+            if (node === endContainer) selEnd = buf.length;
+            return;
+        }
+        if (tag === "BR") {
+            if (node === startContainer && startOffset === 0) selStart = buf.length;
+            if (node === endContainer && endOffset === 0) selEnd = buf.length;
+            buf += "\n";
+            if (node === startContainer && startOffset > 0) selStart = buf.length;
+            if (node === endContainer && endOffset > 0) selEnd = buf.length;
+            return;
+        }
+        if ((tag === "TD" || tag === "TH") && buf.length > 0 && !buf.endsWith("\n") && !buf.endsWith("\t")) {
+            buf += "\t";
+        }
+        const nextInPre = inPre || tag === "PRE";
+        const children = Array.from(node.childNodes || []);
+        for (let i = 0; i < children.length; i++) {
+            if (node === startContainer && startOffset === i) selStart = buf.length;
+            if (node === endContainer && endOffset === i) selEnd = buf.length;
+            visit(children[i], nextInPre);
+        }
+        if (node === startContainer && startOffset >= children.length) selStart = buf.length;
+        if (node === endContainer && endOffset >= children.length) selEnd = buf.length;
+
+        if (node !== containerEl) {
+            if (passageParagraphBreakTags.has(tag)) {
+                ensureTrailingNewlines(2);
+            } else if (tag === "LI" || tag === "TR" || tag === "DIV") {
+                ensureTrailingNewlines(1);
+            }
+        }
+    }
+
+    visit(containerEl, false);
+    if (selStart === null || selEnd === null || selEnd <= selStart) {
+        return null;
+    }
+
+    const cleanTotalLen = buf.replace(/\n+$/, "").length;
+    const boundedEnd = Math.min(selEnd, buf.length);
+    const rawSelected = buf.slice(selStart, boundedEnd);
+    const leadMatch = /^\s+/.exec(rawSelected);
+    const lead = leadMatch ? leadMatch[0] : "";
+    const afterLead = rawSelected.slice(lead.length);
+    if (!afterLead) return null;
+    const trailMatch = /\s+$/.exec(afterLead);
+    const trail = trailMatch ? trailMatch[0] : "";
+    const trimmedQuote = trail ? afterLead.slice(0, -trail.length) : afterLead;
+    if (!trimmedQuote) return null;
+
+    const exceedsLimit = trimmedQuote.length > maxQuoteChars;
+    const quote = exceedsLimit
+        ? trimmedQuote.slice(0, maxQuoteChars)
+        : trimmedQuote;
+    const beforeFull = buf.slice(0, selStart) + lead;
+    const afterFull = (trail + buf.slice(boundedEnd, Math.max(boundedEnd, cleanTotalLen))).replace(/\n+$/, "");
+
+    return {
+        quote,
+        prefix: contextChars > 0 ? beforeFull.slice(-contextChars) : "",
+        suffix: contextChars > 0 ? afterFull.slice(0, contextChars) : "",
+        ...(exceedsLimit ? { fullQuote: trimmedQuote, exceedsLimit: true } : {}),
+    };
+}
+
+export function formatSelectionChipLabel(quote, maxChars = 32) {
+    const collapsed = String(quote ?? "").replace(/\s+/g, " ").trim();
+    if (!collapsed) return "";
+    const snippet = collapsed.length > maxChars
+        ? `${collapsed.slice(0, maxChars).trimEnd()}…`
+        : collapsed;
+    return `Selected: "${snippet}"`;
+}
+
+export function formatMarkdownBlockquote(quote) {
+    const normalized = String(quote ?? "").replace(/\r\n/g, "\n").trim();
+    if (!normalized) return "";
+    return normalized
+        .split("\n")
+        .map((line) => (line ? `> ${line}` : ">"))
+        .join("\n");
+}
+
 function initViewerApp() {
+    // Keep window.location.href untouched (never call history.replaceState) so Tauri's
+    // ExtensionCanvas readiness check (window.location.href === expectedUrl) completes immediately.
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const token = hashParams.get("token") || "";
 
@@ -697,8 +1264,20 @@ function initViewerApp() {
 
     const state = {
         overview: null,
+        activeTargetUrl: "",
         selected: null,
+        confirmedSelection: null,
+        confirmedPassage: null,
         doc: null,
+        htmlDoc: null,
+        htmlViewMode: "preview",
+        htmlFrameNonce: 0,
+        doodleCleanup: null,
+        pendingPassage: null,
+        pendingSelectionRange: null,
+        pointerSelecting: false,
+        copyFeedbackTimer: null,
+        contentCommitted: false,
         isEditing: false,
         editSession: null,
         unsavedDrafts: new Map(),
@@ -729,11 +1308,18 @@ function initViewerApp() {
         sidebarExpandBtn: document.getElementById("sidebar-expand-btn"),
         sidebarNav: document.getElementById("sidebar-nav"),
         mainPane: document.getElementById("main-pane"),
+        pageHeaderFrame: document.getElementById("page-header-frame"),
         pageHeaderIcon: document.getElementById("page-header-icon"),
         pageHeaderTitle: document.getElementById("page-header-title"),
+        headerSelectionChip: document.getElementById("header-selection-chip"),
+        headerSelectionChipLabel: document.getElementById("header-selection-chip-label"),
+        clearSelectionChipBtn: document.getElementById("clear-selection-chip-btn"),
         pageEditActions: document.getElementById("page-edit-actions"),
         starPageBtn: document.getElementById("star-page-btn"),
         contentContainer: document.getElementById("content-container"),
+        selectionHandoffPill: document.getElementById("selection-handoff-pill"),
+        selectionAddToChatBtn: document.getElementById("selection-add-to-chat-btn"),
+        selectionCopyQuoteBtn: document.getElementById("selection-copy-quote-btn"),
         syncStatus: document.getElementById("sync-status"),
         syncDot: document.getElementById("sync-dot"),
         syncLabel: document.getElementById("sync-label"),
@@ -868,6 +1454,163 @@ function initViewerApp() {
         els.starPageBtn.innerHTML = isStarred ? svgIcons.starFill : svgIcons.starOutline;
     }
 
+    function teardownDoodleViewport() {
+        if (typeof state.doodleCleanup === "function") {
+            state.doodleCleanup();
+            state.doodleCleanup = null;
+        }
+    }
+
+    function setMainPaneFullBleed(isFullBleed) {
+        const fullBleed = Boolean(isFullBleed);
+        if (!fullBleed) {
+            teardownDoodleViewport();
+        }
+        els.mainPane?.classList.toggle("is-full-bleed", fullBleed);
+        els.contentContainer?.classList.toggle("is-full-bleed", fullBleed);
+    }
+
+    function syncHeaderSelectionChip() {
+        if (!els.headerSelectionChip || !els.headerSelectionChipLabel) return;
+        const passage = state.confirmedPassage;
+        if (!passage || typeof passage.quote !== "string" || !passage.quote.trim()) {
+            els.headerSelectionChip.hidden = true;
+            els.headerSelectionChipLabel.textContent = "";
+            els.headerSelectionChip.removeAttribute("title");
+            return;
+        }
+        const label = formatSelectionChipLabel(passage.quote, 32);
+        const tooltipPreview = formatSelectionChipLabel(passage.quote, 120);
+        els.headerSelectionChipLabel.textContent = label;
+        els.headerSelectionChip.setAttribute("title", `${tooltipPreview} — queued for your next chat message`);
+        els.headerSelectionChip.hidden = false;
+    }
+
+    function hideSelectionPill() {
+        state.pendingPassage = null;
+        state.pendingSelectionRange = null;
+        if (els.selectionHandoffPill) {
+            els.selectionHandoffPill.hidden = true;
+        }
+        if (els.selectionAddToChatBtn) {
+            els.selectionAddToChatBtn.disabled = false;
+            els.selectionAddToChatBtn.removeAttribute("title");
+            const labelSpan = els.selectionAddToChatBtn.querySelector("span");
+            if (labelSpan) labelSpan.textContent = "Add to chat";
+        }
+        if (state.copyFeedbackTimer !== null) {
+            clearTimeout(state.copyFeedbackTimer);
+            state.copyFeedbackTimer = null;
+        }
+        if (els.selectionCopyQuoteBtn) {
+            els.selectionCopyQuoteBtn.classList.remove("is-copied");
+            els.selectionCopyQuoteBtn.innerHTML = svgIcons.copy;
+            els.selectionCopyQuoteBtn.setAttribute("title", "Copy Markdown quote");
+            els.selectionCopyQuoteBtn.setAttribute("aria-label", "Copy Markdown quote");
+        }
+    }
+
+    function resolveActiveReadableSelection() {
+        if (
+            state.isEditing ||
+            !state.contentCommitted ||
+            !state.loadedContentKey ||
+            !els.contentContainer ||
+            typeof window.getSelection !== "function"
+        ) {
+            return null;
+        }
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+            return null;
+        }
+        const range = sel.getRangeAt(0);
+        const startEl = range.startContainer?.nodeType === 1
+            ? range.startContainer
+            : range.startContainer?.parentElement;
+        const endEl = range.endContainer?.nodeType === 1
+            ? range.endContainer
+            : range.endContainer?.parentElement;
+        if (!startEl || !endEl) return null;
+        const startBody = startEl.closest(".markdown-body");
+        const endBody = endEl.closest(".markdown-body");
+        if (!startBody || startBody !== endBody || !els.contentContainer.contains(startBody)) {
+            return null;
+        }
+        if (startBody.closest(".is-editing") || startBody.classList.contains("wysiwyg-editor-surface")) {
+            return null;
+        }
+        const passage = extractPassageFromRange(startBody, range);
+        if (!passage) return null;
+        return { range, passage };
+    }
+
+    function positionSelectionPill(range) {
+        if (!els.selectionHandoffPill || !els.mainPane || !range) return;
+        const rect = range.getBoundingClientRect();
+        const paneRect = els.mainPane.getBoundingClientRect();
+        const headerBottom = els.pageHeaderFrame
+            ? els.pageHeaderFrame.getBoundingClientRect().bottom
+            : paneRect.top + 44;
+
+        if (
+            (rect.width === 0 && rect.height === 0) ||
+            rect.bottom < headerBottom ||
+            rect.top > paneRect.bottom
+        ) {
+            els.selectionHandoffPill.hidden = true;
+            return;
+        }
+
+        els.selectionHandoffPill.hidden = false;
+        const pillRect = els.selectionHandoffPill.getBoundingClientRect();
+        const pillW = pillRect.width || 136;
+        const pillH = pillRect.height || 34;
+
+        const centerX = rect.left + rect.width / 2;
+        const minLeft = Math.max(8, paneRect.left + 8);
+        const maxLeft = Math.max(minLeft, paneRect.right - pillW - 8);
+        const left = Math.min(maxLeft, Math.max(minLeft, Math.round(centerX - pillW / 2)));
+
+        let top = Math.round(rect.top - pillH - 8);
+        if (top < headerBottom + 6) {
+            top = Math.min(Math.round(paneRect.bottom - pillH - 8), Math.round(rect.bottom + 8));
+        }
+
+        els.selectionHandoffPill.style.left = `${left}px`;
+        els.selectionHandoffPill.style.top = `${top}px`;
+    }
+
+    function updateSelectionPillFromDom() {
+        const resolved = resolveActiveReadableSelection();
+        if (!resolved) {
+            hideSelectionPill();
+            return;
+        }
+        state.pendingPassage = resolved.passage;
+        state.pendingSelectionRange = resolved.range;
+        if (els.selectionAddToChatBtn) {
+            const tooLong = Boolean(resolved.passage.exceedsLimit);
+            els.selectionAddToChatBtn.disabled = tooLong;
+            const labelSpan = els.selectionAddToChatBtn.querySelector("span");
+            if (tooLong) {
+                if (labelSpan) labelSpan.textContent = "Over 4,000-char limit";
+                els.selectionAddToChatBtn.setAttribute("title", "Selection exceeds the 4,000-character chat attachment limit. Use Copy Markdown quote instead.");
+            } else {
+                if (labelSpan) labelSpan.textContent = "Add to chat";
+                els.selectionAddToChatBtn.removeAttribute("title");
+            }
+            if (els.selectionCopyQuoteBtn && !els.selectionCopyQuoteBtn.classList.contains("is-copied")) {
+                const copyLabel = tooLong
+                    ? "Copy Markdown quote (selection exceeds 4,000-character chat attachment limit)"
+                    : "Copy Markdown quote";
+                els.selectionCopyQuoteBtn.setAttribute("aria-label", copyLabel);
+                els.selectionCopyQuoteBtn.setAttribute("title", copyLabel);
+            }
+        }
+        positionSelectionPill(resolved.range);
+    }
+
     function updatePageHeaderFrame({
         title = "",
         kind = "overview",
@@ -887,12 +1630,21 @@ function initViewerApp() {
                     <button type="button" class="btn" id="cancel-edit-btn">Cancel</button>
                     <button type="button" class="btn btn-primary" id="save-edit-btn">Save</button>
                 `;
+            } else if (pageType === "html") {
+                const isPreview = state.htmlViewMode !== "code";
+                els.pageEditActions.innerHTML = `
+                    <div class="segmented-control" role="group" aria-label="HTML page view">
+                        <button type="button" class="segmented-control-btn${isPreview ? " active" : ""}" data-html-view-mode="preview" aria-pressed="${String(isPreview)}">Preview</button>
+                        <button type="button" class="segmented-control-btn${!isPreview ? " active" : ""}" data-html-view-mode="code" aria-pressed="${String(!isPreview)}">Code</button>
+                    </div>
+                `;
             } else if (isEditableMarkdown) {
                 els.pageEditActions.innerHTML = '<button type="button" class="btn" id="edit-doc-btn">Edit</button>';
             } else {
                 els.pageEditActions.innerHTML = "";
             }
         }
+        syncHeaderSelectionChip();
         syncStarPageButton(starrableDocId, kind);
     }
 
@@ -1036,21 +1788,98 @@ function initViewerApp() {
         }
     }
 
-    async function notifySelection(selection) {
-        if (!selection) return;
-        state.pendingSelectionSync = true;
-        const payload = {
-            kind: selection.kind,
-            ...(selection.id ? { id: selection.id } : {}),
-            ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
-            ...(selection.title ? { title: selection.title } : {}),
+    let targetEpoch = 0;
+    let queuedSelectionEntry = null;
+    let selectionSyncLoop = null;
+    let selectionSyncWaiters = [];
+
+    function resetSelectionSyncForTargetChange() {
+        targetEpoch++;
+        queuedSelectionEntry = null;
+        const abandoned = selectionSyncWaiters;
+        selectionSyncWaiters = [];
+        for (const w of abandoned) {
+            w.resolve();
+        }
+    }
+
+    function startSelectionSyncWorker() {
+        if (selectionSyncLoop || queuedSelectionEntry === null) return;
+        selectionSyncLoop = (async () => {
+            while (queuedSelectionEntry !== null) {
+                const entry = queuedSelectionEntry;
+                const waiters = selectionSyncWaiters;
+                queuedSelectionEntry = null;
+                selectionSyncWaiters = [];
+                if (entry.epoch !== targetEpoch) {
+                    for (const w of waiters) w.resolve();
+                    continue;
+                }
+                try {
+                    await apiFetch("/api/select", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(entry.payload),
+                    });
+                    if (entry.epoch === targetEpoch) {
+                        state.confirmedSelection = {
+                            kind: entry.payload.kind,
+                            ...(entry.payload.id ? { id: entry.payload.id } : {}),
+                            ...(entry.payload.pageType ? { pageType: entry.payload.pageType } : {}),
+                            ...(entry.payload.title ? { title: entry.payload.title } : {}),
+                        };
+                        state.confirmedPassage = entry.payload.selectedPassage
+                            ? { ...entry.payload.selectedPassage }
+                            : null;
+                        syncHeaderSelectionChip();
+                        if (queuedSelectionEntry === null && entry.contentGen === state.contentGen) {
+                            state.pendingSelectionSync = false;
+                        }
+                    }
+                    if (queuedSelectionEntry === null) {
+                        selectionSyncLoop = null;
+                    }
+                    for (const w of waiters) w.resolve();
+                } catch (error) {
+                    if (entry.epoch === targetEpoch) {
+                        state.pendingSelectionSync = true;
+                    }
+                    if (queuedSelectionEntry === null) {
+                        selectionSyncLoop = null;
+                    }
+                    for (const w of waiters) w.reject(error);
+                }
+                if (!selectionSyncLoop && queuedSelectionEntry !== null) {
+                    startSelectionSyncWorker();
+                    return;
+                }
+            }
+            selectionSyncLoop = null;
+        })();
+    }
+
+    function notifySelection(selection) {
+        if (!selection || !state.activeTargetUrl) return Promise.resolve();
+        const noodleUrlValue = state.overview?.noodleUrl || "";
+        queuedSelectionEntry = {
+            epoch: targetEpoch,
+            contentGen: state.contentGen,
+            payload: {
+                kind: selection.kind,
+                ...(selection.id ? { id: selection.id } : {}),
+                ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
+                ...(selection.title ? { title: selection.title } : {}),
+                ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
+                targetUrl: state.activeTargetUrl,
+                ...(noodleUrlValue ? { noodleUrl: noodleUrlValue } : {}),
+            },
         };
-        await apiFetch("/api/select", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
+        state.pendingSelectionSync = true;
+
+        return new Promise((resolve, reject) => {
+            selectionSyncWaiters.push({ resolve, reject });
+            startSelectionSyncWorker();
         });
-        state.pendingSelectionSync = false;
     }
 
     function hydrateSelectionFromOverview(overview, forceReset = false) {
@@ -1064,13 +1893,29 @@ function initViewerApp() {
             typeof active === "object" &&
             ["overview", "doc", "section", "decision", "decisions", "updates", "status_update"].includes(active.kind)
         ) {
-            state.selected = {
+            const rawPassage = active.selectedPassage ?? active.selected_passage;
+            const restoredPassage = rawPassage && typeof rawPassage === "object" && typeof rawPassage.quote === "string" && rawPassage.quote.trim()
+                ? {
+                    quote: rawPassage.quote,
+                    prefix: typeof rawPassage.prefix === "string" ? rawPassage.prefix : "",
+                    suffix: typeof rawPassage.suffix === "string" ? rawPassage.suffix : "",
+                }
+                : null;
+            state.confirmedPassage = restoredPassage;
+            const baseSelected = {
                 kind: active.kind,
                 id: active.id || active.document_id || active.section_id || active.decision_id || active.status_update_id || null,
                 pageType: active.pageType || active.page_type || (active.kind === "section" ? "section" : "document"),
                 title: active.title || "",
             };
+            state.confirmedSelection = { ...baseSelected };
+            state.selected = {
+                ...baseSelected,
+                ...(restoredPassage ? { selectedPassage: restoredPassage } : {}),
+            };
         } else if (overview.requestedDocumentId) {
+            state.confirmedSelection = null;
+            state.confirmedPassage = null;
             const matchedRequested = Array.isArray(overview.docs)
                 ? overview.docs.find((d) => d?.id === overview.requestedDocumentId)
                 : null;
@@ -1086,10 +1931,12 @@ function initViewerApp() {
                     kind: "doc",
                     id: overview.requestedDocumentId,
                     pageType: matchedRequested?.type || "document",
-                    title: matchedRequested?.title || "",
+                    title: matchedRequested?.type === "section" ? "" : (matchedRequested?.title || ""),
                 };
             }
         } else {
+            state.confirmedSelection = null;
+            state.confirmedPassage = null;
             state.selected = {
                 kind: "overview",
                 id: overview.noodle?.overview_document_id || null,
@@ -1097,17 +1944,278 @@ function initViewerApp() {
                 title: overview.noodle?.title || "",
             };
         }
+        syncHeaderSelectionChip();
         if (overview.requestedDocumentId && !state.userToggledSidebar) {
             setSidebarCollapsed(true);
         }
     }
 
-    function renderDocumentArticle(doc, docId, kind) {
+    function mountDoodleViewport(board) {
+        teardownDoodleViewport();
+        const viewportEl = document.getElementById("doodle-viewport");
+        const cameraEl = document.getElementById("doodle-camera");
+        if (!viewportEl || !cameraEl || viewportEl.classList.contains("is-empty")) {
+            return;
+        }
+        const gridPatternEl = document.getElementById("doodle-dot-grid");
+        const zoomOutBtn = document.getElementById("doodle-zoom-out");
+        const zoomResetBtn = document.getElementById("doodle-zoom-reset");
+        const zoomInBtn = document.getElementById("doodle-zoom-in");
+        const zoomFitBtn = document.getElementById("doodle-zoom-fit");
+        const bounds = computeDoodleBounds(board);
+
+        let camera = { zoom: 1, panX: 0, panY: 0 };
+        let userAdjusted = false;
+        let activePointer = null;
+
+        function getViewportCenter() {
+            const w = viewportEl.clientWidth || 800;
+            const h = viewportEl.clientHeight || 520;
+            return { x: w / 2, y: h / 2 };
+        }
+
+        function applyCamera(nextCamera) {
+            camera = {
+                zoom: clampDoodleZoom(nextCamera.zoom),
+                panX: Number.isFinite(nextCamera.panX) ? nextCamera.panX : 0,
+                panY: Number.isFinite(nextCamera.panY) ? nextCamera.panY : 0,
+            };
+            const roundedPanX = Math.round(camera.panX * 100) / 100;
+            const roundedPanY = Math.round(camera.panY * 100) / 100;
+            const roundedZoom = Math.round(camera.zoom * 1000) / 1000;
+            cameraEl.setAttribute("transform", `translate(${roundedPanX}, ${roundedPanY}) scale(${roundedZoom})`);
+            if (gridPatternEl) {
+                gridPatternEl.setAttribute("patternTransform", `translate(${roundedPanX}, ${roundedPanY}) scale(${roundedZoom})`);
+            }
+            viewportEl.setAttribute("data-zoom", String(roundedZoom));
+            viewportEl.setAttribute("data-pan-x", String(roundedPanX));
+            viewportEl.setAttribute("data-pan-y", String(roundedPanY));
+            if (zoomResetBtn) {
+                const pct = `${Math.round(camera.zoom * 100)}%`;
+                zoomResetBtn.textContent = pct;
+                zoomResetBtn.setAttribute("aria-label", `Reset zoom (${pct})`);
+            }
+            if (zoomOutBtn) {
+                zoomOutBtn.disabled = camera.zoom <= DOODLE_MIN_ZOOM + 1e-4;
+            }
+            if (zoomInBtn) {
+                zoomInBtn.disabled = camera.zoom >= DOODLE_MAX_ZOOM - 1e-4;
+            }
+        }
+
+        function fitToView() {
+            const w = viewportEl.clientWidth || 800;
+            const h = viewportEl.clientHeight || 520;
+            applyCamera(fitDoodleViewport(bounds, w, h, 48));
+        }
+
+        fitToView();
+
+        let resizeObserver = null;
+        if (typeof ResizeObserver === "function") {
+            resizeObserver = new ResizeObserver(() => {
+                if (!userAdjusted && viewportEl.clientWidth > 0 && viewportEl.clientHeight > 0) {
+                    fitToView();
+                }
+            });
+            resizeObserver.observe(viewportEl);
+        }
+
+        const onPointerDown = (event) => {
+            if (event.target.closest(".doodle-controls")) return;
+            if (event.button !== 0 && event.button !== 1) return;
+            event.preventDefault();
+            userAdjusted = true;
+            viewportEl.focus({ preventScroll: true });
+            activePointer = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                startPanX: camera.panX,
+                startPanY: camera.panY,
+            };
+            viewportEl.classList.add("is-panning");
+            if (typeof viewportEl.setPointerCapture === "function") {
+                try {
+                    viewportEl.setPointerCapture(event.pointerId);
+                } catch {
+                    // ignore synthetic pointer events without hardware capture
+                }
+            }
+        };
+
+        const onPointerMove = (event) => {
+            if (!activePointer || event.pointerId !== activePointer.pointerId) return;
+            const dx = event.clientX - activePointer.startX;
+            const dy = event.clientY - activePointer.startY;
+            applyCamera({
+                zoom: camera.zoom,
+                panX: activePointer.startPanX + dx,
+                panY: activePointer.startPanY + dy,
+            });
+        };
+
+        const finishPointerPan = (event) => {
+            if (!activePointer) return;
+            if (event && event.pointerId !== undefined && event.pointerId !== activePointer.pointerId) return;
+            const pid = activePointer.pointerId;
+            activePointer = null;
+            viewportEl.classList.remove("is-panning");
+            if (typeof viewportEl.releasePointerCapture === "function") {
+                try {
+                    viewportEl.releasePointerCapture(pid);
+                } catch {
+                    // ignore
+                }
+            }
+        };
+
+        const onWheel = (event) => {
+            event.preventDefault();
+            userAdjusted = true;
+            const lineScale = event.deltaMode === 1 ? 16 : 1;
+            const dx = (event.deltaX || 0) * lineScale;
+            const dy = (event.deltaY || 0) * lineScale;
+            if (event.ctrlKey || event.metaKey) {
+                const rect = viewportEl.getBoundingClientRect();
+                const focal = {
+                    x: Number.isFinite(event.clientX) ? event.clientX - rect.left : getViewportCenter().x,
+                    y: Number.isFinite(event.clientY) ? event.clientY - rect.top : getViewportCenter().y,
+                };
+                const clampedDelta = Math.max(-120, Math.min(120, dy));
+                const factor = Math.exp(-clampedDelta * 0.004);
+                applyCamera(zoomDoodleViewportAt(camera, camera.zoom * factor, focal));
+            } else {
+                applyCamera({
+                    zoom: camera.zoom,
+                    panX: camera.panX - dx,
+                    panY: camera.panY - dy,
+                });
+            }
+        };
+
+        const onKeyDown = (event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey) {
+                return;
+            }
+            if (event.target.closest(".doodle-controls") && (event.key === "Enter" || event.key === " ")) {
+                return;
+            }
+            if (event.key === "+" || event.key === "=") {
+                event.preventDefault();
+                userAdjusted = true;
+                applyCamera(zoomDoodleViewportAt(camera, stepDoodleZoom(camera.zoom, 1), getViewportCenter()));
+            } else if (event.key === "-" || event.key === "_") {
+                event.preventDefault();
+                userAdjusted = true;
+                applyCamera(zoomDoodleViewportAt(camera, stepDoodleZoom(camera.zoom, -1), getViewportCenter()));
+            } else if (event.key === "0") {
+                event.preventDefault();
+                userAdjusted = true;
+                applyCamera(zoomDoodleViewportAt(camera, 1, getViewportCenter()));
+            } else if (event.key === "f" || event.key === "F") {
+                event.preventDefault();
+                userAdjusted = false;
+                fitToView();
+            } else if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault();
+                userAdjusted = true;
+                const step = 40;
+                applyCamera({
+                    zoom: camera.zoom,
+                    panX: camera.panX + (event.key === "ArrowLeft" ? step : event.key === "ArrowRight" ? -step : 0),
+                    panY: camera.panY + (event.key === "ArrowUp" ? step : event.key === "ArrowDown" ? -step : 0),
+                });
+            }
+        };
+
+        viewportEl.addEventListener("pointerdown", onPointerDown);
+        viewportEl.addEventListener("pointermove", onPointerMove);
+        viewportEl.addEventListener("pointerup", finishPointerPan);
+        viewportEl.addEventListener("pointercancel", finishPointerPan);
+        viewportEl.addEventListener("lostpointercapture", finishPointerPan);
+        viewportEl.addEventListener("wheel", onWheel, { passive: false });
+        viewportEl.addEventListener("keydown", onKeyDown);
+
+        zoomOutBtn?.addEventListener("click", () => {
+            userAdjusted = true;
+            applyCamera(zoomDoodleViewportAt(camera, stepDoodleZoom(camera.zoom, -1), getViewportCenter()));
+        });
+        zoomInBtn?.addEventListener("click", () => {
+            userAdjusted = true;
+            applyCamera(zoomDoodleViewportAt(camera, stepDoodleZoom(camera.zoom, 1), getViewportCenter()));
+        });
+        zoomResetBtn?.addEventListener("click", () => {
+            userAdjusted = true;
+            if (Math.abs(camera.zoom - 1) < 0.001) {
+                const center = getViewportCenter();
+                applyCamera({
+                    zoom: 1,
+                    panX: center.x - (bounds.minX + bounds.width / 2),
+                    panY: center.y - (bounds.minY + bounds.height / 2),
+                });
+            } else {
+                applyCamera(zoomDoodleViewportAt(camera, 1, getViewportCenter()));
+            }
+        });
+        zoomFitBtn?.addEventListener("click", () => {
+            userAdjusted = false;
+            fitToView();
+        });
+
+        state.doodleCleanup = () => {
+            resizeObserver?.disconnect();
+            viewportEl.removeEventListener("pointerdown", onPointerDown);
+            viewportEl.removeEventListener("pointermove", onPointerMove);
+            viewportEl.removeEventListener("pointerup", finishPointerPan);
+            viewportEl.removeEventListener("pointercancel", finishPointerPan);
+            viewportEl.removeEventListener("lostpointercapture", finishPointerPan);
+            viewportEl.removeEventListener("wheel", onWheel);
+            viewportEl.removeEventListener("keydown", onKeyDown);
+        };
+    }
+
+    function renderHtmlDocumentSurface(doc, docId, previewUrl = "") {
+        const overview = state.overview || {};
+        const displayTitle = doc.title || overview.noodle?.title || "HTML Page";
+        const selectedKind = state.selected?.kind || "doc";
+        if (!state.htmlDoc || state.htmlDoc.id !== docId) {
+            state.htmlViewMode = "preview";
+        }
+        state.htmlFrameNonce++;
+        state.htmlDoc = {
+            id: docId,
+            title: displayTitle,
+            html: String(doc.html ?? ""),
+            previewUrl: typeof previewUrl === "string" ? previewUrl : "",
+        };
+        setMainPaneFullBleed(true);
+        updatePageHeaderFrame({
+            title: displayTitle,
+            kind: selectedKind,
+            pageType: "html",
+            isEditableMarkdown: false,
+            starrableDocId: docId || null,
+        });
+        els.contentContainer.innerHTML = renderHtmlPageView({
+            html: state.htmlDoc.html,
+            previewUrl: state.htmlDoc.previewUrl,
+            title: displayTitle,
+            viewMode: state.htmlViewMode,
+            frameRev: state.htmlFrameNonce,
+        });
+    }
+
+    function renderDocumentArticle(doc, docId, kind, { previewUrl = "" } = {}) {
+        hideSelectionPill();
         const overview = state.overview || {};
         const displayTitle = doc.title || overview.noodle?.title || "Document";
         const selectedKind = state.selected?.kind || "doc";
         const isInteractiveDoc = kind === "document" && Boolean(docId);
 
+        if (state.selected && state.selected.id === docId && !state.selected.title && displayTitle) {
+            state.selected.title = displayTitle;
+        }
         if (isInteractiveDoc) {
             state.doc = {
                 id: docId,
@@ -1120,22 +2228,39 @@ function initViewerApp() {
             state.doc = null;
         }
 
+        if (kind !== "html") {
+            state.htmlDoc = null;
+        }
+
+        if (kind === "html") {
+            renderHtmlDocumentSurface(doc, docId, previewUrl);
+            return;
+        }
+
+        if (kind === "doodle") {
+            setMainPaneFullBleed(true);
+            updatePageHeaderFrame({
+                title: displayTitle,
+                kind: selectedKind,
+                pageType: "doodle",
+                isEditableMarkdown: false,
+                starrableDocId: docId || null,
+            });
+            els.contentContainer.innerHTML = `<div id="doc-inline-banner" class="full-bleed-banner-slot"></div>${renderDoodleHtml(doc)}`;
+            mountDoodleViewport(doc);
+            return;
+        }
+
+        setMainPaneFullBleed(false);
         updatePageHeaderFrame({
             title: displayTitle,
             kind: selectedKind,
-            pageType: kind === "document" ? "document" : kind,
+            pageType: "document",
             isEditableMarkdown: isInteractiveDoc,
             starrableDocId: docId || null,
         });
 
-        let bodyHtml = "";
-        if (kind === "html") {
-            bodyHtml = `<iframe class="html-preview-frame" sandbox="" referrerpolicy="no-referrer" srcdoc="${esc(buildSandboxedHtmlSrcdoc(doc.html || ""))}"></iframe>`;
-        } else if (kind === "doodle") {
-            bodyHtml = renderDoodle(doc);
-        } else {
-            bodyHtml = `<div class="markdown-body">${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
-        }
+        const bodyHtml = `<div class="markdown-body">${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
 
         els.contentContainer.innerHTML = `
             <article>
@@ -1221,6 +2346,11 @@ function initViewerApp() {
 
     function enterEditMode(existingDraft = null, { focusTarget = "body" } = {}) {
         if (!state.doc || !state.doc.id || state.savingTask) return;
+        hideSelectionPill();
+        if (typeof window.getSelection === "function") {
+            window.getSelection()?.removeAllRanges();
+        }
+        setMainPaneFullBleed(false);
         const savedDraft = existingDraft || state.unsavedDrafts.get(state.doc.id);
         state.isEditing = true;
         state.editSession = savedDraft ? {
@@ -1596,7 +2726,10 @@ function initViewerApp() {
     }
 
     function renderDecisionsListView(overview) {
+        hideSelectionPill();
+        setMainPaneFullBleed(false);
         state.doc = null;
+        state.htmlDoc = null;
         const decisions = Array.isArray(overview?.decisions) ? overview.decisions : [];
         const webUrl = overview?.noodle?.html_url || overview?.noodleUrl || "https://noodles.github.com";
         els.externalLink.href = webUrl;
@@ -1633,7 +2766,10 @@ function initViewerApp() {
     }
 
     function renderUpdatesListView(overview) {
+        hideSelectionPill();
+        setMainPaneFullBleed(false);
         state.doc = null;
+        state.htmlDoc = null;
         const webUrl = overview?.noodle?.html_url || overview?.noodleUrl || "https://noodles.github.com";
         els.externalLink.href = webUrl;
         updatePageHeaderFrame({
@@ -1692,7 +2828,10 @@ function initViewerApp() {
             const payloadKey = `section:${JSON.stringify(mergedSection)}:${JSON.stringify(directChildren)}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
+            hideSelectionPill();
+            setMainPaneFullBleed(false);
             state.doc = null;
+            state.htmlDoc = null;
 
             const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
             els.externalLink.href = `${baseNoodleWeb}/documents/${encodeURIComponent(selected.id)}`;
@@ -1717,7 +2856,10 @@ function initViewerApp() {
             const payloadKey = `status-update:${JSON.stringify(upd)}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
+            hideSelectionPill();
+            setMainPaneFullBleed(false);
             state.doc = null;
+            state.htmlDoc = null;
 
             const webUrl = overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com";
             els.externalLink.href = webUrl;
@@ -1752,7 +2894,10 @@ function initViewerApp() {
             const payloadKey = `decision:${JSON.stringify(dec)}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
+            hideSelectionPill();
+            setMainPaneFullBleed(false);
             state.doc = null;
+            state.htmlDoc = null;
 
             const webUrl = overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com";
             els.externalLink.href = webUrl;
@@ -1798,7 +2943,10 @@ function initViewerApp() {
             const payloadKey = `empty-overview:${overview.noodle?.title || ""}:${desc || ""}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
+            hideSelectionPill();
+            setMainPaneFullBleed(false);
             state.doc = null;
+            state.htmlDoc = null;
             const webUrl = overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com";
             els.externalLink.href = webUrl;
             const fallbackTitle = overview.noodle?.title || "Noodle / Doc";
@@ -1844,7 +2992,7 @@ function initViewerApp() {
             ? baseNoodleWeb
             : `${baseNoodleWeb}/documents/${encodeURIComponent(docId)}`;
 
-        renderDocumentArticle(doc, docId, result.kind);
+        renderDocumentArticle(doc, docId, result.kind, { previewUrl: result.previewUrl || "" });
         if (result.kind === "document" && state.unsavedDrafts.has(docId)) {
             enterEditMode(state.unsavedDrafts.get(docId));
         }
@@ -1877,10 +3025,18 @@ function initViewerApp() {
             const shouldRehydrateTarget = forceRehydrateSelection || targetUrlChanged;
             if (targetUrlChanged) {
                 persistActiveDraftIfDirty();
+                resetSelectionSyncForTargetChange();
+                hideSelectionPill();
+                setMainPaneFullBleed(false);
+                state.confirmedSelection = null;
+                state.confirmedPassage = null;
+                syncHeaderSelectionChip();
                 state.isEditing = false;
                 state.editSession = null;
                 state.savedLinkRange = null;
                 state.doc = null;
+                state.htmlDoc = null;
+                state.contentCommitted = false;
                 state.loadedContentKey = null;
             }
             if (prevOverview && prevOverview.noodle?.id && prevOverview.noodle.id === overview.noodle?.id) {
@@ -1895,6 +3051,7 @@ function initViewerApp() {
                 }
             }
             state.overview = overview;
+            state.activeTargetUrl = overview.targetUrl || overview.noodleUrl || "";
             const noodleTitle = overview.noodle?.title || "Noodle / Doc";
             document.title = noodleTitle;
 
@@ -1924,6 +3081,7 @@ function initViewerApp() {
             if (contentGen !== state.contentGen) return;
             const committed = await loadSelectedContent({ preserveScroll, gen: contentGen });
             if (!committed || contentGen !== state.contentGen) return;
+            state.contentCommitted = true;
 
             if (announceSelection || state.pendingSelectionSync || targetUrlChanged) {
                 await notifySelection(state.selected);
@@ -1936,6 +3094,8 @@ function initViewerApp() {
             if (contentGen !== state.contentGen) return;
             setSyncState("error", "Offline");
             if (!state.isEditing) {
+                setMainPaneFullBleed(false);
+                state.contentCommitted = false;
                 state.loadedContentKey = null;
                 els.contentContainer.innerHTML = `
                     <div class="error-banner" role="alert">
@@ -1953,7 +3113,12 @@ function initViewerApp() {
     async function handleSelectItem({ kind, id, pageType = "document", title = "", source }) {
         if (!state.overview) return;
         const gen = ++state.contentGen;
+        const prevSelected = state.selected ? { ...state.selected } : null;
         persistActiveDraftIfDirty();
+        hideSelectionPill();
+        if (typeof window.getSelection === "function") {
+            window.getSelection()?.removeAllRanges();
+        }
         state.isEditing = false;
         state.editSession = null;
         state.savedLinkRange = null;
@@ -1961,6 +3126,8 @@ function initViewerApp() {
         state.savingTask = false;
         state.pendingRefreshAfterSave = false;
         state.doc = null;
+        state.htmlDoc = null;
+        state.contentCommitted = false;
         state.selected = { kind, id, pageType, title, ...(source ? { source } : {}) };
         state.pendingSelectionSync = true;
         state.loadedContentKey = null;
@@ -1976,11 +3143,15 @@ function initViewerApp() {
             setSyncState("syncing", "Loading");
             const committed = await loadSelectedContent({ preserveScroll: false, gen });
             if (!committed || gen !== state.contentGen) return;
-            await notifySelection(state.selected);
-            if (gen !== state.contentGen) return;
-            setSyncState("", "Live");
+            state.contentCommitted = true;
         } catch (error) {
             if (gen !== state.contentGen) return;
+            if (prevSelected) {
+                state.selected = prevSelected;
+                buildSidebar();
+            }
+            setMainPaneFullBleed(false);
+            state.contentCommitted = false;
             state.loadedContentKey = null;
             setSyncState("error", "Error");
             els.contentContainer.innerHTML = `
@@ -1988,6 +3159,15 @@ function initViewerApp() {
                     <strong>Could not load page:</strong> ${esc(error.message || "Unknown error")}
                 </div>
             `;
+            return;
+        }
+        try {
+            await notifySelection(state.selected);
+            if (gen !== state.contentGen) return;
+            setSyncState("", "Live");
+        } catch {
+            if (gen !== state.contentGen) return;
+            setSyncState("error", "Error");
         }
     }
 
@@ -2039,6 +3219,7 @@ function initViewerApp() {
 
             if (createdId) {
                 persistActiveDraftIfDirty();
+                hideSelectionPill();
                 state.isEditing = false;
                 state.editSession = null;
                 state.savedLinkRange = null;
@@ -2046,6 +3227,7 @@ function initViewerApp() {
                 state.savingTask = false;
                 state.pendingRefreshAfterSave = false;
                 state.doc = null;
+                state.htmlDoc = null;
                 state.selected = {
                     kind: "doc",
                     id: createdId,
@@ -2053,6 +3235,7 @@ function initViewerApp() {
                     title: createdTitle,
                     source: "pages",
                 };
+                syncHeaderSelectionChip();
                 state.hydratedSelection = true;
                 state.loadedContentKey = null;
                 state.pendingSelectionSync = true;
@@ -2289,8 +3472,226 @@ function initViewerApp() {
         });
     }
 
+    async function handleAttachSelectionToChat() {
+        const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
+        if (!passage || passage.exceedsLimit || !state.selected || !state.activeTargetUrl) return;
+        const originEpoch = targetEpoch;
+        state.selected = {
+            ...state.selected,
+            selectedPassage: {
+                quote: passage.quote,
+                prefix: passage.prefix,
+                suffix: passage.suffix,
+            },
+        };
+        hideSelectionPill();
+        if (typeof window.getSelection === "function") {
+            window.getSelection()?.removeAllRanges();
+        }
+        setSyncState("syncing", "Saving");
+        try {
+            await notifySelection(state.selected);
+            if (originEpoch !== targetEpoch) return;
+            setSyncState("", "Live");
+        } catch {
+            if (originEpoch !== targetEpoch) return;
+            setSyncState("error", "Error");
+        }
+    }
+
+    async function handleClearAttachedSelection() {
+        const confirmedBase = state.confirmedSelection || state.selected;
+        if (!state.confirmedPassage || !state.activeTargetUrl || !confirmedBase) return;
+        const originEpoch = targetEpoch;
+        const { selectedPassage: _ignored, ...cleanBase } = confirmedBase;
+        if (
+            state.selected &&
+            state.selected.kind === cleanBase.kind &&
+            (state.selected.id || null) === (cleanBase.id || null)
+        ) {
+            const { selectedPassage: _removed, ...restSelected } = state.selected;
+            state.selected = restSelected;
+        }
+        if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = true;
+        setSyncState("syncing", "Saving");
+        try {
+            await notifySelection(cleanBase);
+            if (originEpoch !== targetEpoch) return;
+            setSyncState("", "Live");
+        } catch {
+            if (originEpoch !== targetEpoch) return;
+            setSyncState("error", "Error");
+        } finally {
+            if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = false;
+        }
+    }
+
+    async function writeTextToClipboard(text) {
+        if (navigator?.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch {
+                // Fall back to execCommand("copy") when Clipboard API permission is denied in webviews.
+            }
+        }
+        if (typeof document.execCommand === "function" && document.body) {
+            const prevActive = document.activeElement;
+            const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+            const savedRanges = [];
+            if (sel) {
+                for (let i = 0; i < sel.rangeCount; i++) {
+                    savedRanges.push(sel.getRangeAt(i).cloneRange());
+                }
+            }
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            ta.style.pointerEvents = "none";
+            document.body.appendChild(ta);
+            try {
+                ta.select();
+                return Boolean(document.execCommand("copy"));
+            } finally {
+                ta.remove();
+                if (sel && savedRanges.length > 0) {
+                    try {
+                        sel.removeAllRanges();
+                        for (const r of savedRanges) {
+                            sel.addRange(r);
+                        }
+                    } catch {
+                        // ignore selection restoration errors
+                    }
+                }
+                if (prevActive && typeof prevActive.focus === "function" && prevActive.isConnected) {
+                    try {
+                        prevActive.focus({ preventScroll: true });
+                    } catch {
+                        // ignore focus restoration errors
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    async function handleCopyQuoteFromSelection() {
+        const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
+        if (!passage) return;
+        const formatted = formatMarkdownBlockquote(passage.fullQuote ?? passage.quote);
+        if (!formatted) return;
+        try {
+            const copied = await writeTextToClipboard(formatted);
+            if (!copied) return;
+            if (els.selectionCopyQuoteBtn) {
+                els.selectionCopyQuoteBtn.classList.add("is-copied");
+                els.selectionCopyQuoteBtn.innerHTML = svgIcons.check;
+                els.selectionCopyQuoteBtn.setAttribute("title", "Copied Markdown quote");
+                els.selectionCopyQuoteBtn.setAttribute("aria-label", "Copied Markdown quote");
+                if (state.copyFeedbackTimer !== null) {
+                    clearTimeout(state.copyFeedbackTimer);
+                }
+                state.copyFeedbackTimer = setTimeout(() => {
+                    state.copyFeedbackTimer = null;
+                    if (els.selectionCopyQuoteBtn) {
+                        els.selectionCopyQuoteBtn.classList.remove("is-copied");
+                        els.selectionCopyQuoteBtn.innerHTML = svgIcons.copy;
+                        els.selectionCopyQuoteBtn.setAttribute("title", "Copy Markdown quote");
+                        els.selectionCopyQuoteBtn.setAttribute("aria-label", "Copy Markdown quote");
+                    }
+                }, 1500);
+            }
+        } catch {
+            // ignore clipboard errors in restricted environments
+        }
+    }
+
+    if (els.selectionHandoffPill) {
+        els.selectionHandoffPill.addEventListener("pointerdown", (event) => {
+            // Keep the active DOM text selection alive while clicking pill actions.
+            event.preventDefault();
+        });
+    }
+
+    els.contentContainer.addEventListener("pointerdown", (event) => {
+        if (!state.isEditing && event.button === 0 && event.target.closest(".markdown-body")) {
+            state.pointerSelecting = true;
+        }
+    });
+
+    const finishPointerSelection = () => {
+        if (!state.pointerSelecting) return;
+        state.pointerSelecting = false;
+        updateSelectionPillFromDom();
+    };
+    window.addEventListener("pointerup", finishPointerSelection);
+    window.addEventListener("pointercancel", finishPointerSelection);
+
+    document.addEventListener("selectionchange", () => {
+        if (state.pointerSelecting) return;
+        updateSelectionPillFromDom();
+    });
+
+    els.mainPane.addEventListener("scroll", () => {
+        if (!state.pendingSelectionRange) return;
+        positionSelectionPill(state.pendingSelectionRange);
+    }, { passive: true });
+
+    window.addEventListener("resize", () => {
+        if (!state.pendingSelectionRange) return;
+        positionSelectionPill(state.pendingSelectionRange);
+    });
+
     els.mainPane.addEventListener("click", (event) => {
         if (event.target.closest("#star-page-btn")) {
+            return;
+        }
+        if (event.target.closest("#selection-add-to-chat-btn")) {
+            event.preventDefault();
+            handleAttachSelectionToChat();
+            return;
+        }
+        if (event.target.closest("#selection-copy-quote-btn")) {
+            event.preventDefault();
+            handleCopyQuoteFromSelection();
+            return;
+        }
+        if (event.target.closest("#clear-selection-chip-btn")) {
+            event.preventDefault();
+            handleClearAttachedSelection();
+            return;
+        }
+        const htmlModeBtn = event.target.closest("[data-html-view-mode]");
+        if (htmlModeBtn && state.htmlDoc) {
+            event.preventDefault();
+            const restoreFocus = document.activeElement === htmlModeBtn;
+            const nextMode = htmlModeBtn.getAttribute("data-html-view-mode") === "code" ? "code" : "preview";
+            if (state.htmlViewMode !== nextMode) {
+                state.htmlViewMode = nextMode;
+                if (nextMode === "preview") {
+                    state.htmlFrameNonce++;
+                }
+                updatePageHeaderFrame({
+                    title: state.htmlDoc.title,
+                    kind: state.selected?.kind || "doc",
+                    pageType: "html",
+                    isEditableMarkdown: false,
+                    starrableDocId: state.htmlDoc.id || null,
+                });
+                els.contentContainer.innerHTML = renderHtmlPageView({
+                    html: state.htmlDoc.html,
+                    previewUrl: state.htmlDoc.previewUrl,
+                    title: state.htmlDoc.title,
+                    viewMode: state.htmlViewMode,
+                    frameRev: state.htmlFrameNonce,
+                });
+                if (restoreFocus) {
+                    els.pageEditActions?.querySelector(`[data-html-view-mode="${nextMode}"]`)?.focus({ preventScroll: true });
+                }
+            }
             return;
         }
         const createInPaneBtn = event.target.closest("[data-create-doc-parent]");
@@ -2585,6 +3986,14 @@ function initViewerApp() {
     });
 
     document.addEventListener("keydown", (event) => {
+        if (!state.isEditing && event.key === "Escape" && els.selectionHandoffPill && !els.selectionHandoffPill.hidden) {
+            event.preventDefault();
+            hideSelectionPill();
+            if (typeof window.getSelection === "function") {
+                window.getSelection()?.removeAllRanges();
+            }
+            return;
+        }
         if (!state.isEditing || event.defaultPrevented) return;
         const shortcut = resolveEditorKeyShortcut(event);
         if (shortcut?.action === "save") {
@@ -2638,6 +4047,9 @@ function initViewerApp() {
                     }
                 } else if (payload.type === "target_updated") {
                     persistActiveDraftIfDirty();
+                    resetSelectionSyncForTargetChange();
+                    hideSelectionPill();
+                    setMainPaneFullBleed(false);
                     state.isEditing = false;
                     state.editSession = null;
                     state.savedLinkRange = null;
@@ -2645,14 +4057,20 @@ function initViewerApp() {
                     state.savingTask = false;
                     state.pendingRefreshAfterSave = false;
                     state.doc = null;
+                    state.htmlDoc = null;
                     state.overview = null;
+                    state.activeTargetUrl = "";
+                    state.selected = null;
+                    state.confirmedSelection = null;
+                    state.confirmedPassage = null;
+                    syncHeaderSelectionChip();
+                    state.contentCommitted = false;
                     state.loadedContentKey = null;
                     state.hydratedSelection = false;
                     refreshAll({ preserveScroll: false, announceSelection: true, forceRehydrateSelection: true });
                 } else if (payload.type === "refresh") {
-                    if (!state.savingTask && !state.isEditing) {
-                        state.loadedContentKey = null;
-                    }
+                    // Preserve state.loadedContentKey during background refreshes so unchanged HTML previews
+                    // and Doodle camera viewports are not torn down by unrelated Noodle writes.
                     refreshAll({ preserveScroll: true });
                 }
             } catch {
