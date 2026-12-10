@@ -62,7 +62,10 @@ uncertain, check the current state before another attempt.
   [Sections](reference/sections.md) for bookmark colors, and
   [starred pages](reference/starred-pages.md) for personal stars and ordering.
 - Before deleting a Section, confirm whether to move its descendants up or
-  delete them. Read decision history before removing a transition.
+  delete them. Read a decision's entries before deleting its latest decision
+  or reopen entry.
+- Describe a decision's status the way the Noodles UI does: Opened, Reopened
+  (an open decision whose latest status entry is a reopen), or Decided.
 
 ### Publishing to Updates
 

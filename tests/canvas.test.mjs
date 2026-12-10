@@ -87,6 +87,7 @@ import {
     syncSidebarCollapsedDom,
     zoomDoodleViewportAt,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
+import { renderDecisionStatusBadge } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
 const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
 const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
@@ -1331,6 +1332,13 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.doesNotMatch(pillsHtml, /javascript:/);
 });
 
+test("decision badges use the Noodles UI status labels and keep their status classes", () => {
+    assert.deepEqual(["pending", "resolved"].map(renderDecisionStatusBadge), [
+        '<span class="status-badge status-pending">Opened</span>',
+        '<span class="status-badge status-resolved">Decided</span>',
+    ]);
+});
+
 test("presence poller refreshes every 30s when visible, polls immediately on sidebar expand and visibilitychange, and guards against races", async () => {
     assert.equal(presencePollIntervalMs, 30_000);
 
@@ -2410,9 +2418,9 @@ test("hooks.onPostToolUse broadcasts refresh events to open Canvas panel servers
         "noodle_create_decision",
         "noodle_update_decision",
         "noodle_edit_decision_markdown",
-        "noodle_add_decision_sub_decision",
+        "noodle_add_decision_entry",
         "noodle_delete_decision",
-        "noodle_delete_decision_sub_decision",
+        "noodle_delete_decision_entry",
         "noodle_create_context_item",
         "noodle_update_context_item",
         "noodle_delete_context_item",
@@ -2433,7 +2441,7 @@ test("hooks.onPostToolUse broadcasts refresh events to open Canvas panel servers
         "noodle_list",
         "noodle_list_docs",
         "noodle_list_decisions",
-        "noodle_list_decision_sub_decisions",
+        "noodle_list_decision_entries",
         "noodle_list_context_items",
         "noodles-remote-noodle_get_doc",
         "noodles-remote-noodle_list_docs",
