@@ -5846,9 +5846,11 @@ test("Doodle multi-line tspan wrapping, vertical centering, section top-alignmen
     // 1. Section title wraps into <tspan> lines, stays top-aligned at y="20", and contrasts with #1e293b -> #f0f6fc.
     assert.match(boardHtml, /data-shape-id="dark-sec"[\s\S]*?<text x="110" y="20"[^>]*fill="#f0f6fc"[^>]*><tspan x="110" dy="0">/);
 
-    // 2. Opaque rectangle & sticky without customHexFill inside dark section use fill="var(--fg-default)" and wrap into <tspan>.
+    // 2. Opaque rectangle & sticky without customHexFill inside dark section use fill="var(--fg-default)",
+    //    default sticky paints an opaque var(--bg-default) underlay beneath translucent var(--bg-attention-subtle),
+    //    and labels wrap into <tspan>.
     assert.match(boardHtml, /data-shape-id="opaque-rect-in-dark-sec"[\s\S]*?fill="var\(--bg-default\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"[^>]*><tspan[^>]*>Multi-word<\/tspan><tspan/);
-    assert.match(boardHtml, /data-shape-id="opaque-sticky-in-dark-sec"[\s\S]*?fill="var\(--bg-attention-subtle\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"/);
+    assert.match(boardHtml, /data-shape-id="opaque-sticky-in-dark-sec"[\s\S]*?<rect[^>]*fill="var\(--bg-default\)"\s*\/>[\s\S]*?fill="var\(--bg-attention-subtle\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"/);
 
     // 3. Text inside dark section contrasts against section fill (#f0f6fc), while text outside ignores unpainted s.fill and uses var(--fg-default).
     assert.match(boardHtml, /data-shape-id="text-in-dark-sec"[\s\S]*?<text[^>]*fill="#f0f6fc"/);
@@ -6392,10 +6394,17 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 menu.querySelector('[data-menu-action="delete-section"]').click();
                 const dialogBackdrop = document.getElementById("section-delete-backdrop");
                 await waitFor(() => !dialogBackdrop.hidden, "delete section dialog open");
+                const backgroundInertWhileOpen = document.getElementById("sidebar").inert === true && document.getElementById("main-pane").inert === true;
+                // Verify Shift+Tab from Cancel wraps to the last dialog button instead of escaping behind the modal!
+                const cancelBtn = document.getElementById("section-delete-cancel-btn");
+                cancelBtn.focus();
+                cancelBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+                const wrappedFocusMatchesDeleteBtn = document.activeElement?.getAttribute("data-delete-section-confirm") === "delete";
                 const promoteBtnText = dialogBackdrop.querySelector('[data-delete-section-confirm="promote"]')?.textContent?.trim();
                 const deleteBtnText = dialogBackdrop.querySelector('[data-delete-section-confirm="delete"]')?.textContent?.trim();
                 dialogBackdrop.querySelector('[data-delete-section-confirm="delete"]').click();
                 await waitFor(() => dialogBackdrop.hidden && document.querySelector(".doc-title")?.textContent === "Polish Noodle" && document.getElementById("sync-status")?.hidden, "fallback to Overview after deleting section and pages");
+                const backgroundRestoredAfterClose = document.getElementById("sidebar").inert === false && document.getElementById("main-pane").inert === false;
 
                 // 5. Empty section shows simple confirm ("Delete section" -> descendants=promote)
                 document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${emptySecId}"]\`).click();
@@ -6409,6 +6418,9 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 return {
                     removeStarLabel,
                     titleAfterCancel,
+                    backgroundInertWhileOpen,
+                    wrappedFocusMatchesDeleteBtn,
+                    backgroundRestoredAfterClose,
                     promoteBtnText,
                     deleteBtnText,
                     emptyConfirmLabels,
@@ -6421,6 +6433,9 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     assert.deepEqual(menuCheck.result.value, {
         removeStarLabel: "Remove from Starred",
         titleAfterCancel: "API Spec",
+        backgroundInertWhileOpen: true,
+        wrappedFocusMatchesDeleteBtn: true,
+        backgroundRestoredAfterClose: true,
         promoteBtnText: "Keep pages",
         deleteBtnText: "Delete section and pages",
         emptyConfirmLabels: ["Delete section"],

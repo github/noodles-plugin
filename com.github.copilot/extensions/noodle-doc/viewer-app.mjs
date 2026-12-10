@@ -1691,7 +1691,10 @@ export function renderDoodleHtml(board) {
             maxHeightPx = 34;
         } else {
             const rx = kind === "rectangle" ? 2 : kind === "sticky" ? 4 : 8;
-            shapeGraphic = `<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
+            const stickyUnderlay = kind === "sticky" && !customHexFill
+                ? `<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="${rx}" fill="var(--bg-default)"/>`
+                : "";
+            shapeGraphic = `${stickyUnderlay}<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
             if (isSection) {
                 topBaselineY = sy + 20;
                 maxWidthPx = Math.max(24, sw - 24);
@@ -2097,11 +2100,12 @@ function initViewerApp() {
         loading: false,
         creatingDoc: false,
         togglingStar: false,
-        mutatingSidebar: false,
         renamingRow: null,
         contextMenu: null,
         deleteSectionDialog: null,
     };
+    const activeSidebarMutations = new Set();
+    const isMutatingSidebar = () => activeSidebarMutations.size > 0;
 
     const els = {
         appShell: document.getElementById("app-shell"),
@@ -2198,6 +2202,9 @@ function initViewerApp() {
     function setSidebarCollapsed(collapsed) {
         if (syncSidebarCollapsedDom(els, collapsed)) {
             presencePoller?.onSidebarExpanded();
+        }
+        if (els.sidebar && state.deleteSectionDialog) {
+            els.sidebar.inert = true;
         }
     }
 
@@ -4091,7 +4098,7 @@ function initViewerApp() {
         forceRehydrateSelection = false,
         quiet = false,
     } = {}) {
-        if ((state.savingTask || state.editSession?.saving || state.togglingStar || state.mutatingSidebar) && !forceRehydrateSelection) {
+        if ((state.savingTask || state.editSession?.saving || state.togglingStar || isMutatingSidebar()) && !forceRehydrateSelection) {
             state.pendingRefreshAfterSave = true;
             return;
         }
@@ -4116,6 +4123,7 @@ function initViewerApp() {
             );
             const shouldRehydrateTarget = forceRehydrateSelection || targetUrlChanged;
             if (targetUrlChanged) {
+                activeSidebarMutations.clear();
                 closeSidebarContextMenu();
                 closeSectionDeleteDialog();
                 state.renamingRow = null;
@@ -4713,8 +4721,9 @@ function initViewerApp() {
         }
         const originScope = getNoodleStorageScope(state.overview);
         const expectedTargetUrl = state.overview?.targetUrl || null;
+        const opToken = Symbol("rename");
         renameSession.saving = true;
-        state.mutatingSidebar = true;
+        activeSidebarMutations.add(opToken);
         interruptInFlightOverviewRefresh();
         if (inputEl) inputEl.disabled = true;
         setSyncState("syncing", "Saving");
@@ -4758,14 +4767,16 @@ function initViewerApp() {
             setSyncState("", "Live");
             succeeded = true;
         } catch (error) {
-            state.renamingRow = null;
+            if (state.renamingRow === renameSession) {
+                state.renamingRow = null;
+            }
             if (state.overview && getNoodleStorageScope(state.overview) === originScope) {
                 buildSidebar({ force: true });
                 surfaceActionError("Could not rename item", error);
             }
         } finally {
-            state.mutatingSidebar = false;
-            if (state.pendingRefreshAfterSave && succeeded) {
+            activeSidebarMutations.delete(opToken);
+            if (!isMutatingSidebar() && state.pendingRefreshAfterSave && succeeded) {
                 state.pendingRefreshAfterSave = false;
                 refreshAll({ preserveScroll: true });
             }
@@ -4773,10 +4784,11 @@ function initViewerApp() {
     }
 
     async function handleUpdateSectionField(sectionId, patch) {
-        if (!state.overview || !sectionId || state.mutatingSidebar) return;
+        if (!state.overview || !sectionId || isMutatingSidebar()) return;
         const originScope = getNoodleStorageScope(state.overview);
         const expectedTargetUrl = state.overview?.targetUrl || null;
-        state.mutatingSidebar = true;
+        const opToken = Symbol("updateSection");
+        activeSidebarMutations.add(opToken);
         interruptInFlightOverviewRefresh();
         setSyncState("syncing", "Saving");
         let succeeded = false;
@@ -4814,17 +4826,27 @@ function initViewerApp() {
                 surfaceActionError("Could not update section", error);
             }
         } finally {
-            state.mutatingSidebar = false;
-            if (state.pendingRefreshAfterSave && succeeded) {
+            activeSidebarMutations.delete(opToken);
+            if (!isMutatingSidebar() && state.pendingRefreshAfterSave && succeeded) {
                 state.pendingRefreshAfterSave = false;
                 refreshAll({ preserveScroll: true });
             }
         }
     }
 
+    function setModalBackgroundInert(inert) {
+        if (els.sidebar) {
+            els.sidebar.inert = Boolean(inert) || els.sidebar.classList.contains("collapsed");
+        }
+        if (els.mainPane) {
+            els.mainPane.inert = Boolean(inert);
+        }
+    }
+
     function closeSectionDeleteDialog({ restoreFocus = false } = {}) {
         const prev = state.deleteSectionDialog;
         state.deleteSectionDialog = null;
+        setModalBackgroundInert(false);
         if (els.sectionDeleteBackdrop) {
             els.sectionDeleteBackdrop.hidden = true;
             els.sectionDeleteBackdrop.innerHTML = "";
@@ -4872,6 +4894,7 @@ function initViewerApp() {
                 </div>
             </div>
         `;
+        setModalBackgroundInert(true);
         els.sectionDeleteBackdrop.hidden = false;
         els.sectionDeleteBackdrop.querySelector("#section-delete-cancel-btn")?.focus({ preventScroll: true });
     }
@@ -4882,13 +4905,15 @@ function initViewerApp() {
         if (strategy !== "promote" && strategy !== "delete") return;
         const originScope = getNoodleStorageScope(state.overview);
         const expectedTargetUrl = state.overview?.targetUrl || "";
+        const opToken = Symbol("deleteSection");
         dialogState.deleting = true;
-        state.mutatingSidebar = true;
+        activeSidebarMutations.add(opToken);
         interruptInFlightOverviewRefresh();
         for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
             btn.disabled = true;
         }
         setSyncState("syncing", "Saving");
+        let nextRefreshOptions = null;
         try {
             const params = new URLSearchParams({
                 descendants: strategy,
@@ -4898,7 +4923,9 @@ function initViewerApp() {
                 method: "DELETE",
             });
             if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
-                closeSectionDeleteDialog();
+                if (state.deleteSectionDialog === dialogState) {
+                    closeSectionDeleteDialog();
+                }
                 return;
             }
             const deletedDescendantSet = new Set(dialogState.descendantIds);
@@ -4917,7 +4944,9 @@ function initViewerApp() {
             const wasDeletedDescendant = strategy === "delete" &&
                 state.selected?.kind === "doc" &&
                 deletedDescendantSet.has(state.selected.id);
-            closeSectionDeleteDialog();
+            if (state.deleteSectionDialog === dialogState) {
+                closeSectionDeleteDialog();
+            }
 
             if (wasSelectedSection || wasDeletedDescendant) {
                 hideSelectionPill();
@@ -4935,23 +4964,28 @@ function initViewerApp() {
                     title: state.overview?.noodle?.title || "",
                 };
                 state.pendingSelectionSync = true;
-                state.mutatingSidebar = false;
-                await refreshAll({ preserveScroll: false, announceSelection: true });
-                return;
+                nextRefreshOptions = { preserveScroll: false, announceSelection: true };
+            } else {
+                nextRefreshOptions = { preserveScroll: true };
             }
-            state.mutatingSidebar = false;
-            await refreshAll({ preserveScroll: true });
         } catch (error) {
             dialogState.deleting = false;
-            state.mutatingSidebar = false;
-            for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
-                btn.disabled = false;
+            if (state.deleteSectionDialog === dialogState) {
+                for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
+                    btn.disabled = false;
+                }
+                els.sectionDeleteBackdrop?.querySelector("#section-delete-cancel-btn")?.focus({ preventScroll: true });
+                setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
+                const errSlot = document.getElementById("section-delete-error-slot");
+                if (errSlot) {
+                    errSlot.innerHTML = `<div class="error-banner" role="alert">${esc(error?.message || "Could not delete section.")}</div>`;
+                }
             }
-            setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
-            const errSlot = document.getElementById("section-delete-error-slot");
-            if (errSlot) {
-                errSlot.innerHTML = `<div class="error-banner" role="alert">${esc(error?.message || "Could not delete section.")}</div>`;
-            }
+        } finally {
+            activeSidebarMutations.delete(opToken);
+        }
+        if (nextRefreshOptions) {
+            await refreshAll(nextRefreshOptions);
         }
     }
 
@@ -5359,6 +5393,27 @@ function initViewerApp() {
             if (confirmBtn) {
                 event.preventDefault();
                 confirmDeleteSection(confirmBtn.getAttribute("data-delete-section-confirm"));
+            }
+        });
+
+        els.sectionDeleteBackdrop.addEventListener("keydown", (event) => {
+            if (event.key !== "Tab" || els.sectionDeleteBackdrop.hidden) return;
+            const focusable = Array.from(
+                els.sectionDeleteBackdrop.querySelectorAll("button:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)"),
+            );
+            if (focusable.length === 0) {
+                event.preventDefault();
+                return;
+            }
+            const currIdx = focusable.indexOf(document.activeElement);
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.shiftKey) {
+                const prevIdx = currIdx <= 0 ? focusable.length - 1 : currIdx - 1;
+                focusable[prevIdx]?.focus({ preventScroll: true });
+            } else {
+                const nextIdx = currIdx === -1 || currIdx >= focusable.length - 1 ? 0 : currIdx + 1;
+                focusable[nextIdx]?.focus({ preventScroll: true });
             }
         });
     }
@@ -6113,7 +6168,7 @@ function initViewerApp() {
     presencePoller = createPresencePoller({
         fetchPresence: () => apiFetch("/api/presence"),
         getTargetState: () => state.overview,
-        isBusy: () => state.loading || state.savingTask || state.togglingStar || state.mutatingSidebar || Boolean(state.editSession?.saving),
+        isBusy: () => state.loading || state.savingTask || state.togglingStar || isMutatingSidebar() || Boolean(state.editSession?.saving),
         isDocumentHidden: () => Boolean(document.hidden),
         isSidebarVisible,
         onPresenceUpdated: () => buildSidebar(),
@@ -6127,7 +6182,7 @@ function initViewerApp() {
             !state.isEditing &&
             !state.creatingDoc &&
             !state.togglingStar &&
-            !state.mutatingSidebar &&
+            !isMutatingSidebar() &&
             !isRenamingOrMenuOpen(),
         ),
         isDocumentHidden: () => Boolean(document.hidden),
@@ -6159,6 +6214,7 @@ function initViewerApp() {
                         refreshAll({ preserveScroll: true, announceSelection: Boolean(state.selected) });
                     }
                 } else if (payload.type === "target_updated") {
+                    activeSidebarMutations.clear();
                     closeSidebarContextMenu();
                     closeSectionDeleteDialog();
                     state.renamingRow = null;
