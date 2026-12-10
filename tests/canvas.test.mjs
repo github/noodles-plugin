@@ -51,6 +51,7 @@ import {
     renderSidebarNavHtml,
     syncSidebarCollapsedDom,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
+import { renderDecisionStatusBadge } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
 const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
 const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
@@ -1238,6 +1239,13 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(pillsHtml, /class="presence-avatar-img" src="https:\/\/avatars\.githubusercontent\.com\/u\/1\?v=4"/);
     assert.match(pillsHtml, /<span class="presence-avatar-initial">m<\/span>/);
     assert.doesNotMatch(pillsHtml, /javascript:/);
+});
+
+test("decision badges use the Noodles UI status labels and keep their status classes", () => {
+    assert.deepEqual(["pending", "resolved"].map(renderDecisionStatusBadge), [
+        '<span class="status-badge status-pending">Opened</span>',
+        '<span class="status-badge status-resolved">Decided</span>',
+    ]);
 });
 
 test("presence poller refreshes every 30s when visible, polls immediately on sidebar expand and visibilitychange, and guards against races", async () => {

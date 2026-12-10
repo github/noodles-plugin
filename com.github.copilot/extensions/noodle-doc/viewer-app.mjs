@@ -193,10 +193,20 @@ const svgIcons = {
     chevronRight: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"></path></svg>',
 };
 
-function renderBadgeStatus(status) {
+const decisionStatusLabels = {
+    pending: "Opened",
+    resolved: "Decided",
+};
+
+function renderBadgeStatus(status, labels = {}) {
     const safeStatus = safeClassToken(status);
     if (!status) return "";
-    return `<span class="status-badge${safeStatus ? ` status-${safeStatus}` : ""}">${esc(formatStatusLabel(status))}</span>`;
+    const label = Object.hasOwn(labels, status) ? labels[status] : formatStatusLabel(status);
+    return `<span class="status-badge${safeStatus ? ` status-${safeStatus}` : ""}">${esc(label)}</span>`;
+}
+
+export function renderDecisionStatusBadge(status) {
+    return renderBadgeStatus(status, decisionStatusLabels);
 }
 
 export function collectContainerChainForDoc(docs, targetDocId) {
@@ -1307,7 +1317,7 @@ function initViewerApp() {
                 <button type="button" class="feed-card" data-select-kind="decision" data-select-id="${esc(dec.id)}" data-select-title="${esc(dec.title)}">
                     <div class="feed-card-header">
                         <h3 class="feed-card-title">${esc(dec.title || "Decision")}</h3>
-                        ${renderBadgeStatus(dec.status)}
+                        ${renderDecisionStatusBadge(dec.status)}
                     </div>
                     <div class="doc-meta">
                         ${dec.owner?.login ? `<span>Owner: @${esc(dec.owner.login)}</span>` : ""}
@@ -1460,7 +1470,7 @@ function initViewerApp() {
                     <header class="doc-header">
                         <h1 class="doc-title">${esc(dec.title || "Decision")}</h1>
                         <div class="doc-meta">
-                            ${renderBadgeStatus(dec.status)}
+                            ${renderDecisionStatusBadge(dec.status)}
                             ${dec.owner?.login ? `<span>Owner: @${esc(dec.owner.login)}</span>` : ""}
                             ${dec.author?.login ? `<span>Author: @${esc(dec.author.login)}</span>` : ""}
                             ${dec.target_date ? `<span>Target: ${esc(dec.target_date)}</span>` : ""}
