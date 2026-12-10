@@ -3,7 +3,7 @@
     "noodles-remote": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/x/noodles",
-      "headersHelper": "printf '{\"Authorization\":\"Bearer %s\"}' \"$(gh auth token -h github.com)\""
+      "headersHelper": "t=\"$GITHUB_PAT\"; [ -n \"$t\" ] || t=\"$(gh auth token -h github.com 2>/dev/null)\"; printf '{\"Authorization\":\"Bearer %s\"}' \"$t\""
     }
   }
 }
