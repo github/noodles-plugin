@@ -1,7 +1,7 @@
 {
   "name": "noodles",
   "description": "Read and edit GitHub Noodles with your coding agent.",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "author": {
     "name": "GitHub"
   },
