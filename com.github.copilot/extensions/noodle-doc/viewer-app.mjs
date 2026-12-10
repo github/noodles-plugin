@@ -2440,8 +2440,6 @@ function initViewerApp() {
                 const trailingNewline = baselineMd.endsWith("\n") && !serialized.endsWith("\n") ? "\n" : "";
                 state.editSession.markdown = serialized ? serialized + trailingNewline : "";
                 state.editSession.bodyDirty = true;
-                surfaceEl._sourceMarkdown = state.editSession.markdown;
-                baselineEditorSurfaceBlocks(surfaceEl, state.editSession.markdown);
                 state.editSession.liveDomDirty = false;
             }
         }

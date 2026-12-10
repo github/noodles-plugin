@@ -2160,6 +2160,21 @@ test("WYSIWYG editor toolbar, Markdown input rules, keyboard shortcuts, and pres
         activeBlock: { tagName: "P" },
         onMutated: () => { mutatedCount++; },
     });
+    // Re-selecting an already-active heading radio item is idempotent and does not convert it to P
+    executeWysiwygCommand("h2", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        activeBlock: { tagName: "H2" },
+        onMutated: () => { mutatedCount++; },
+    });
+    executeWysiwygCommand("p", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        activeBlock: { tagName: "H2" },
+        onMutated: () => { mutatedCount++; },
+    });
     executeWysiwygCommand("link", {
         surfaceEl: fakeSurface,
         doc: fakeDoc,
@@ -2169,8 +2184,9 @@ test("WYSIWYG editor toolbar, Markdown input rules, keyboard shortcuts, and pres
     assert.deepEqual(execCalls, [
         { cmd: "bold", ui: false, val: null },
         { cmd: "formatBlock", ui: false, val: "H2" },
+        { cmd: "formatBlock", ui: false, val: "P" },
     ]);
-    assert.equal(mutatedCount, 2);
+    assert.equal(mutatedCount, 3);
     assert.deepEqual(openedLinkRange, { cloned: true });
 
     // Verify viewer-html.mjs, viewer-app.mjs, and viewer.css wire in-place editing and safe presence polling
@@ -3104,11 +3120,38 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
                 headingMenu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
                 const escapeClosedMenuWithoutExitingEdit = headingMenu.hidden && Boolean(document.getElementById("wysiwyg-editor-surface"));
 
-                // Switch to Raw Markdown mode, edit raw markdown, switch back to Live, then back to Raw and Save!
+                // Regression: multi-edit line-count change in Live mode must keep untouched trailing blocks intact when switching to Raw!
+                const insertedP = document.createElement("p");
+                insertedP.textContent = "Inserted paragraph shifting line offsets.";
+                insertedP.setAttribute("data-md-dirty", "true");
+                firstP.before(insertedP);
+                surface.dispatchEvent(new Event("input", { bubbles: true }));
+                firstP.setAttribute("data-md-dirty", "true");
+                firstP.append(" Extra inline text.");
+                surface.dispatchEvent(new Event("input", { bubbles: true }));
+
+                // Re-selecting Heading 2 on an existing H2 keeps it as H2 (idempotent radio item)
+                const existingH2 = surface.querySelector("h2");
+                const h2Range = document.createRange();
+                h2Range.selectNodeContents(existingH2);
+                h2Range.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(h2Range);
+                headingTrigger.click();
+                toolbar.querySelector('.toolbar-heading-menu-item[data-wysiwyg-cmd="h2"]').click();
+                const reselectingH2PreservedHeading = Boolean(surface.querySelector("h2")) &&
+                    surface.querySelector("h2").textContent === "Section Heading";
+
+                // Switch to Raw Markdown mode, edit raw markdown, switch back to Live, then Save!
                 const rawRadio = toolbar.querySelector('[data-editor-mode="raw"]');
                 rawRadio.click();
                 await waitFor(() => Boolean(document.getElementById("raw-markdown-textarea")), "switched to Raw mode");
                 const rawTextarea = document.getElementById("raw-markdown-textarea");
+                const rawPreservedUntouchedBlocksAfterShift =
+                    rawTextarea.value.includes("Inserted paragraph shifting line offsets.") &&
+                    rawTextarea.value.includes("Extra inline text.") &&
+                    rawTextarea.value.includes("- [ ] Open task") &&
+                    rawTextarea.value.includes("> Important callout");
                 const rawCs = window.getComputedStyle(rawTextarea);
                 const rawSnapshot = {
                     borderTopWidth: rawCs.borderTopWidth,
@@ -3157,6 +3200,8 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
                     anyRevisionText,
                     menuOpened,
                     escapeClosedMenuWithoutExitingEdit,
+                    reselectingH2PreservedHeading,
+                    rawPreservedUntouchedBlocksAfterShift,
                     rawBorderTop: rawSnapshot.borderTopWidth,
                     rawBg: rawSnapshot.backgroundColor,
                     formattingHiddenInRaw,
@@ -3192,6 +3237,8 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
     assert.equal(ui.anyRevisionText, false);
     assert.equal(ui.menuOpened, true);
     assert.equal(ui.escapeClosedMenuWithoutExitingEdit, true);
+    assert.equal(ui.reselectingH2PreservedHeading, true);
+    assert.equal(ui.rawPreservedUntouchedBlocksAfterShift, true);
     assert.equal(ui.rawBorderTop, "0px");
     assert.equal(ui.rawBg, ui.mainPaneBg);
     assert.equal(ui.formattingHiddenInRaw, true);

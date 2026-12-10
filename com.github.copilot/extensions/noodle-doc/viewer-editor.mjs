@@ -1324,17 +1324,19 @@ export function executeWysiwygCommand(cmd, {
     if (normalizedCmd === "h1" || normalizedCmd === "h2" || normalizedCmd === "h3") {
         const targetTag = normalizedCmd.toUpperCase();
         const block = initialBlock;
+        if (block && block.tagName === targetTag) {
+            return true;
+        }
         markBlockDirty(block, surfaceEl, win);
-        const nextTag = block && block.tagName === targetTag ? "P" : targetTag;
-        doc?.execCommand?.("formatBlock", false, nextTag);
+        doc?.execCommand?.("formatBlock", false, targetTag);
         const afterBlock = getActiveBlockInSurface(surfaceEl, win);
         if (
             block &&
-            (!afterBlock || afterBlock.tagName !== nextTag) &&
+            (!afterBlock || afterBlock.tagName !== targetTag) &&
             ["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6"].includes(block.tagName) &&
             typeof block.replaceWith === "function"
         ) {
-            const replacement = doc.createElement(nextTag.toLowerCase());
+            const replacement = doc.createElement(targetTag.toLowerCase());
             moveInlineChildren(block, replacement, doc);
             block.replaceWith(replacement);
             markBlockDirty(replacement, surfaceEl, win);
