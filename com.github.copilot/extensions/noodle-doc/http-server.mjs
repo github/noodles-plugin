@@ -76,6 +76,18 @@ function checkApiFetchSite(req) {
     return typeof secFetchSite !== "string" || secFetchSite === "same-origin" || secFetchSite === "none";
 }
 
+function assertExpectedTargetUrl(rawExpectedTargetUrl, requestTarget, currentTarget, actionPhrase) {
+    if (rawExpectedTargetUrl === undefined || rawExpectedTargetUrl === null || rawExpectedTargetUrl === "") {
+        return;
+    }
+    if (typeof rawExpectedTargetUrl !== "string") {
+        throw new NoodleApiError("Invalid expectedTargetUrl.", 400);
+    }
+    if (rawExpectedTargetUrl !== currentTarget?.url || requestTarget?.url !== currentTarget?.url) {
+        throw new NoodleApiError(`The Noodle Canvas target changed. Refresh before ${actionPhrase}.`, 409);
+    }
+}
+
 function listenOnLoopback(server, port) {
     return new Promise((resolve, reject) => {
         const onListening = () => {
@@ -493,16 +505,7 @@ export async function startNoodleCanvasServer({
                     }
                     const body = await readJsonBody(req);
                     const expectedTargetUrl = body.expectedTargetUrl ?? body.expected_target_url;
-                    if (expectedTargetUrl !== undefined && expectedTargetUrl !== null && expectedTargetUrl !== "") {
-                        if (typeof expectedTargetUrl !== "string") {
-                            writeJson(res, 400, { error: "Invalid expectedTargetUrl." });
-                            return;
-                        }
-                        if (expectedTargetUrl !== currentTarget?.url || requestTarget?.url !== currentTarget?.url) {
-                            writeJson(res, 409, { error: "The Noodle Canvas target changed. Refresh before creating a page." });
-                            return;
-                        }
-                    }
+                    assertExpectedTargetUrl(expectedTargetUrl, requestTarget, currentTarget, "creating a page");
                     const created = await apiClient.createDoc(requestTarget, {
                         title: body.title ?? "Untitled",
                         type: body.type ?? "document",
@@ -514,12 +517,154 @@ export async function startNoodleCanvasServer({
                     return;
                 }
 
+                if (pathname === "/api/doc-metadata") {
+                    if (req.method !== "PATCH") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const requestTarget = currentTarget;
+                    const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                    if (contentType !== "application/json") {
+                        writeJson(res, 415, { error: "Unsupported Media Type: expected application/json." });
+                        return;
+                    }
+                    const titleFn = apiClient?.updateNoodleDocTitle ?? apiClient?.updateDocTitle;
+                    if (typeof titleFn !== "function") {
+                        writeJson(res, 501, { error: "Title update is not supported by this API client." });
+                        return;
+                    }
+                    const body = await readJsonBody(req);
+                    assertExpectedTargetUrl(
+                        body.expectedTargetUrl ?? body.expected_target_url,
+                        requestTarget,
+                        currentTarget,
+                        "renaming this item",
+                    );
+                    const rawDocId = body.documentId ?? body.document_id ?? body.id;
+                    if (!rawDocId) {
+                        writeJson(res, 400, { error: "Missing document id." });
+                        return;
+                    }
+                    const safeDocId = validateIdSegment(rawDocId, "document ID");
+                    const updated = await titleFn.call(apiClient, requestTarget, safeDocId, {
+                        title: body.title,
+                    });
+                    const updatedTitle = updated?.title ?? (typeof body.title === "string" ? body.title.trim() : "");
+                    if (
+                        updatedTitle &&
+                        currentTarget?.noodleUrl === requestTarget?.noodleUrl &&
+                        activeSelection &&
+                        activeSelection.id === safeDocId
+                    ) {
+                        activeSelection = {
+                            ...activeSelection,
+                            title: updatedTitle,
+                        };
+                        hasExplicitSelection = true;
+                        const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
+                        await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
+                    }
+                    onNoodleMutated?.(requestTarget);
+                    writeJson(res, 200, { document: updated, doc: updated });
+                    return;
+                }
+
+                if (pathname === "/api/sections" || pathname.startsWith("/api/sections/")) {
+                    if (req.method !== "PATCH" && req.method !== "DELETE") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const requestTarget = currentTarget;
+                    const rawSegment = pathname.startsWith("/api/sections/")
+                        ? pathname.slice("/api/sections/".length)
+                        : (searchParams.get("id") ?? "");
+                    let decodedId = "";
+                    try {
+                        decodedId = decodeURIComponent(rawSegment);
+                    } catch {
+                        writeJson(res, 400, { error: "Invalid section ID." });
+                        return;
+                    }
+                    if (!decodedId) {
+                        writeJson(res, 400, { error: "Missing section id." });
+                        return;
+                    }
+                    const safeSectionId = validateIdSegment(decodedId, "section ID");
+
+                    if (req.method === "PATCH") {
+                        const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                        if (contentType !== "application/json") {
+                            writeJson(res, 415, { error: "Unsupported Media Type: expected application/json." });
+                            return;
+                        }
+                        if (typeof apiClient?.updateSection !== "function") {
+                            writeJson(res, 501, { error: "Section updates are not supported by this API client." });
+                            return;
+                        }
+                        const body = await readJsonBody(req);
+                        assertExpectedTargetUrl(
+                            body.expectedTargetUrl ?? body.expected_target_url,
+                            requestTarget,
+                            currentTarget,
+                            "updating this section",
+                        );
+                        const patchPayload = {
+                            ...(Object.hasOwn(body, "status") ? { status: body.status } : {}),
+                            ...(Object.hasOwn(body, "color") ? { color: body.color } : {}),
+                            ...(Object.hasOwn(body, "target_date") ? { target_date: body.target_date } : {}),
+                        };
+                        const section = await apiClient.updateSection(requestTarget, safeSectionId, patchPayload);
+                        onNoodleMutated?.(requestTarget);
+                        writeJson(res, 200, { section, document: section });
+                        return;
+                    }
+
+                    const deleteContentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                    const deleteBody = deleteContentType === "application/json" ? await readJsonBody(req) : {};
+                    const expectedTargetUrl = searchParams.get("expectedTargetUrl") ??
+                        searchParams.get("expected_target_url") ??
+                        deleteBody.expectedTargetUrl ??
+                        deleteBody.expected_target_url;
+                    assertExpectedTargetUrl(expectedTargetUrl, requestTarget, currentTarget, "deleting this section");
+                    if (typeof apiClient?.deleteSection !== "function") {
+                        writeJson(res, 501, { error: "Section deletion is not supported by this API client." });
+                        return;
+                    }
+                    const descendants = searchParams.get("descendants") ?? deleteBody.descendants;
+                    await apiClient.deleteSection(requestTarget, safeSectionId, { descendants });
+                    if (
+                        currentTarget?.noodleUrl === requestTarget?.noodleUrl &&
+                        activeSelection?.kind === "section" &&
+                        activeSelection.id === safeSectionId
+                    ) {
+                        activeSelection = { kind: "overview" };
+                        hasExplicitSelection = true;
+                        const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
+                        await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
+                    }
+                    onNoodleMutated?.(requestTarget);
+                    writeJson(res, 200, { ok: true, deletedSectionId: safeSectionId, descendants });
+                    return;
+                }
+
                 if (pathname === "/api/starred-docs" || pathname.startsWith("/api/starred-docs/")) {
                     if (req.method !== "PUT" && req.method !== "DELETE") {
                         writeJson(res, 405, { error: "Method not allowed." });
                         return;
                     }
                     const requestTarget = currentTarget;
+                    const starContentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                    const starBody = starContentType === "application/json" ? await readJsonBody(req) : {};
+                    const starExpectedTargetUrl = searchParams.get("expectedTargetUrl") ??
+                        searchParams.get("expected_target_url") ??
+                        starBody.expectedTargetUrl ??
+                        starBody.expected_target_url;
+                    assertExpectedTargetUrl(
+                        starExpectedTargetUrl,
+                        requestTarget,
+                        currentTarget,
+                        "updating starred pages",
+                    );
                     const rawSegment = pathname.startsWith("/api/starred-docs/")
                         ? pathname.slice("/api/starred-docs/".length)
                         : (searchParams.get("id") ?? "");

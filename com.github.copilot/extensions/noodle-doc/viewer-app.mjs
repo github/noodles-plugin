@@ -220,6 +220,48 @@ export function createPresencePoller({
     };
 }
 
+export const focusRefreshCooldownMs = 2000;
+
+export function createFocusRefreshController({
+    isIdle,
+    isDocumentHidden = () => false,
+    onRefresh,
+    now = () => Date.now(),
+    cooldownMs = focusRefreshCooldownMs,
+}) {
+    let lastRefreshCompletedAt = 0;
+
+    function maybeRefresh() {
+        if (isDocumentHidden() || !isIdle()) {
+            return false;
+        }
+        const currentNow = Number(now());
+        if (!Number.isFinite(currentNow) || lastRefreshCompletedAt <= 0) {
+            return false;
+        }
+        if (currentNow - lastRefreshCompletedAt < cooldownMs) {
+            return false;
+        }
+        onRefresh?.();
+        return true;
+    }
+
+    return {
+        markRefreshCompleted(timestamp = now()) {
+            const ts = Number(timestamp);
+            if (Number.isFinite(ts) && ts > 0) {
+                lastRefreshCompletedAt = ts;
+            }
+        },
+        reset() {
+            lastRefreshCompletedAt = 0;
+        },
+        getLastRefreshCompletedAt: () => lastRefreshCompletedAt,
+        onWindowFocus: () => maybeRefresh(),
+        onVisibilityChange: () => maybeRefresh(),
+    };
+}
+
 export const previewCspContent = [
     "default-src 'none'",
     "script-src 'unsafe-inline'",
@@ -247,7 +289,10 @@ const svgIcons = {
     bookmark: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2.75C3 1.784 3.784 1 4.75 1h6.5c.966 0 1.75.784 1.75 1.75v11.5a.75.75 0 0 1-1.227.579L8 11.722l-3.773 3.107A.751.751 0 0 1 3 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.91l3.023-2.489a.75.75 0 0 1 .954 0l3.023 2.49V2.75a.25.25 0 0 0-.25-.25Z"></path></svg>',
     chevronDown: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"></path></svg>',
     chevronRight: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"></path></svg>',
-    plus: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"></path></svg>',
+    plus: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"></path></svg>',
+    plus24: '<svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"></path></svg>',
+    scale24: '<svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor"><path d="M8.75.75V2h.985c.304 0 .603.08.867.231l1.29.736c.038.022.08.033.124.033h2.234a.75.75 0 0 1 0 1.5h-.427l2.111 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.006.005-.01.01-.045.04c-.21.176-.441.327-.686.45C14.556 10.78 13.88 11 13 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L12.178 4.5h-.162c-.305 0-.604-.079-.868-.231l-1.29-.736a.245.245 0 0 0-.124-.033H8.75V13h2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5h2.5V3.5h-.984a.245.245 0 0 0-.124.033l-1.289.737c-.265.15-.564.23-.869.23h-.162l2.112 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.016.015-.045.04c-.21.176-.441.327-.686.45C4.556 10.78 3.88 11 3 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L2.178 4.5H1.75a.75.75 0 0 1 0-1.5h2.234a.249.249 0 0 0 .125-.033l1.288-.737c.265-.15.564-.23.869-.23h.984V.75a.75.75 0 0 1 1.5 0Zm2.945 8.477c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L13 6.327Zm-10 0c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L3 6.327Z"></path></svg>',
+    pulse24: '<svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2c.306 0 .582.187.696.471L10 10.731l1.304-3.26A.751.751 0 0 1 12 7h3.25a.75.75 0 0 1 0 1.5h-2.742l-1.812 4.528a.751.751 0 0 1-1.392 0L6 4.77 4.696 8.03A.75.75 0 0 1 4 8.5H.75a.75.75 0 0 1 0-1.5h2.742l1.812-4.529A.751.751 0 0 1 6 2Z"></path></svg>',
     starOutline: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Zm0 2.445L6.615 5.5a.75.75 0 0 1-.564.41l-3.097.45 2.24 2.184a.75.75 0 0 1 .216.664l-.528 3.084 2.769-1.456a.75.75 0 0 1 .698 0l2.77 1.456-.53-3.084a.75.75 0 0 1 .216-.664l2.24-2.183-3.096-.45a.75.75 0 0 1-.564-.41L8 2.694Z"></path></svg>',
     starFill: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"></path></svg>',
     minus: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 7.75A.75.75 0 0 1 2.75 7h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 7.75Z"></path></svg>',
@@ -255,10 +300,19 @@ const svgIcons = {
     code: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z"></path></svg>',
     copy: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>',
     check: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"></path></svg>',
+    kebabHorizontal: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm13 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"></path></svg>',
+    pencil: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"></path></svg>',
+    link: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="m7.775 3.275 1.25-1.25a3.5 3.5 0 1 1 4.95 4.95l-2.5 2.5a3.5 3.5 0 0 1-4.95 0 .751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018 1.998 1.998 0 0 0 2.83 0l2.5-2.5a2.002 2.002 0 0 0-2.83-2.83l-1.25 1.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042Zm-4.69 9.64a1.998 1.998 0 0 0 2.83 0l1.25-1.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042l-1.25 1.25a3.5 3.5 0 1 1-4.95-4.95l2.5-2.5a3.5 3.5 0 0 1 4.95 0 .751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018 1.998 1.998 0 0 0-2.83 0l-2.5 2.5a1.998 1.998 0 0 0 0 2.83Z"></path></svg>',
+    external: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"></path></svg>',
+    trash: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M11 1.75V3h2.25a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75ZM4.496 6.675l.66 6.6a.25.25 0 0 0 .249.225h5.19a.25.25 0 0 0 .249-.225l.66-6.6a.75.75 0 0 1 1.492.149l-.66 6.6A1.748 1.748 0 0 1 10.595 15h-5.19a1.75 1.75 0 0 1-1.741-1.575l-.66-6.6a.75.75 0 1 1 1.492-.15ZM6.5 1.75V3h3V1.75a.25.25 0 0 0-.25-.25h-2.5a.25.25 0 0 0-.25.25Z"></path></svg>',
+    circleDashed: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M9.504.43a.75.75 0 0 1 .992-.37 8.015 8.015 0 0 1 2.977 2.273.75.75 0 1 1-1.158.951 6.512 6.512 0 0 0-2.42-1.847.75.75 0 0 1-.391-1.007Zm-3.008 0a.75.75 0 0 1-.391 1.007A6.512 6.512 0 0 0 3.685 3.284a.75.75 0 1 1-1.158-.951A8.015 8.015 0 0 1 5.504.06a.75.75 0 0 1 .992.37ZM1.337 5.504a.75.75 0 0 1 .37.992 6.502 6.502 0 0 0 0 3.008.75.75 0 1 1-1.362.622 8.002 8.002 0 0 1 0-4.252.75.75 0 0 1 .992-.37Zm13.326 0a.75.75 0 0 1 .992.37 8.002 8.002 0 0 1 0 4.252.75.75 0 1 1-1.362-.622 6.502 6.502 0 0 0 0-3.008.75.75 0 0 1 .37-.992ZM2.527 12.716a.75.75 0 0 1 1.055.097 6.512 6.512 0 0 0 2.42 1.847.75.75 0 1 1-.622 1.362 8.015 8.015 0 0 1-2.977-2.273.75.75 0 0 1 .124-1.033Zm10.946 0a.75.75 0 0 1 .124 1.033 8.015 8.015 0 0 1-2.977 2.273.75.75 0 1 1-.622-1.362 6.512 6.512 0 0 0 2.42-1.847.75.75 0 0 1 1.055-.097Z"></path></svg>',
+    dotFill: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"></path></svg>',
+    palette: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 1 8 8c0 2.21-1.79 4-4 4h-1.25a.75.75 0 0 0-.75.75c0 .39.15.76.42 1.04.27.28.43.65.43 1.06 0 .64-.51 1.15-1.15 1.15H8A8 8 0 0 1 8 0Zm0 1.5a6.5 6.5 0 0 0 0 13h1.35a.35.35 0 0 0-.1-.25A2.25 2.25 0 0 1 8.5 12.75c0-1.24 1.01-2.25 2.25-2.25H12c1.38 0 2.5-1.12 2.5-2.5A6.5 6.5 0 0 0 8 1.5ZM5.5 6a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm2.5-2a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm3.5 1a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm1.5 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>',
 };
 
 const decisionStatusLabels = {
     pending: "Opened",
+    reopened: "Reopened",
     resolved: "Decided",
 };
 
@@ -269,8 +323,287 @@ function renderBadgeStatus(status, labels = {}) {
     return `<span class="status-badge${safeStatus ? ` status-${safeStatus}` : ""}">${esc(label)}</span>`;
 }
 
-export function renderDecisionStatusBadge(status) {
-    return renderBadgeStatus(status, decisionStatusLabels);
+export function decisionStatusLabel(status, reopened = false) {
+    if (!status) return "";
+    if ((status === "pending" && reopened) || status === "reopened") return "Reopened";
+    if (Object.hasOwn(decisionStatusLabels, status)) return decisionStatusLabels[status];
+    return formatStatusLabel(status);
+}
+
+export function isReopenedDecision(decision, subDecisions) {
+    if (!decision || typeof decision !== "object") return false;
+    if (decision.status === "reopened") return true;
+    if (decision.status !== "pending") return false;
+    if (Array.isArray(subDecisions)) {
+        for (let i = subDecisions.length - 1; i >= 0; i--) {
+            const entry = subDecisions[i];
+            if (!entry || typeof entry !== "object") continue;
+            const kind = normalizeDecisionEntryKind(entry.kind);
+            if (kind !== "update") {
+                return kind === "reopen";
+            }
+        }
+        return false;
+    }
+    if (decision.reopened === true) return true;
+    const latestStatusEntry = decision.latest_status_entry ?? decision.latestStatusEntry ?? null;
+    if (latestStatusEntry && typeof latestStatusEntry === "object") {
+        if (typeof latestStatusEntry.kind === "string" && normalizeDecisionEntryKind(latestStatusEntry.kind) === "reopen") {
+            return true;
+        }
+        if (latestStatusEntry.id && decision.id && latestStatusEntry.id !== decision.id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export function formatDecisionEntriesSummary(decision) {
+    if (!decision || typeof decision !== "object") return "";
+    const explicitTotal = Number(decision.entry_count ?? decision.entryCount);
+    if (Number.isInteger(explicitTotal) && explicitTotal > 1) {
+        return `${explicitTotal} entries`;
+    }
+    const rawSubCount = decision.sub_decision_count ??
+        decision.subDecisionCount ??
+        (Array.isArray(decision.sub_decisions)
+            ? decision.sub_decisions.length
+            : Array.isArray(decision.entries)
+                ? decision.entries.length
+                : 0);
+    const subCount = Number(rawSubCount);
+    if (!Number.isFinite(subCount) || subCount < 1) return "";
+    return `${Math.floor(subCount) + 1} entries`;
+}
+
+export function renderDecisionStatusBadge(status, options) {
+    if (!status) return "";
+    const reopened = typeof options === "boolean"
+        ? options
+        : Boolean(options && typeof options === "object" && options.reopened);
+    const normalizedClass = status === "reopened" ? "pending" : safeClassToken(status);
+    const label = decisionStatusLabel(status, reopened);
+    return `<span class="status-badge${normalizedClass ? ` status-${normalizedClass}` : ""}">${esc(label)}</span>`;
+}
+
+export function renderBlankSlateHtml({
+    title,
+    description = "",
+    iconHtml = "",
+    actionHtml = "",
+    headingLevel = null,
+    outlined = false,
+    extraClass = "",
+} = {}) {
+    const titleTag = headingLevel === 2 ? "h2" : "p";
+    const classes = ["blank-slate", outlined ? "is-outlined" : "", extraClass].filter(Boolean).join(" ");
+    return `
+        <div class="${classes}">
+            ${iconHtml ? `<span class="blank-slate-icon" aria-hidden="true">${iconHtml}</span>` : ""}
+            <${titleTag} class="blank-slate-title">${esc(title || "")}</${titleTag}>
+            ${description ? `<p class="blank-slate-description">${esc(description)}</p>` : ""}
+            ${actionHtml ? `<div class="blank-slate-action">${actionHtml}</div>` : ""}
+        </div>
+    `;
+}
+
+export function normalizeDecisionEntryKind(kind) {
+    const raw = String(kind ?? "").trim().toLowerCase();
+    if (raw === "resolution" || raw === "resolved" || raw === "decided") return "resolution";
+    if (raw === "reopen" || raw === "reopened") return "reopen";
+    return "update";
+}
+
+export function formatDecisionEntryTransition(kind) {
+    const normalized = normalizeDecisionEntryKind(kind);
+    if (normalized === "resolution") {
+        return {
+            kind: "resolution",
+            badgeLabel: "Decided",
+            statusClass: "status-resolved",
+            markerClass: "is-resolved",
+            actionText: "recorded a decision",
+            icon: svgIcons.check,
+        };
+    }
+    if (normalized === "reopen") {
+        return {
+            kind: "reopen",
+            badgeLabel: "Reopened",
+            statusClass: "status-pending",
+            markerClass: "is-pending",
+            actionText: "reopened this decision",
+            icon: svgIcons.circleDashed,
+        };
+    }
+    return {
+        kind: "update",
+        badgeLabel: "Update",
+        statusClass: "",
+        markerClass: "is-update",
+        actionText: "added an update",
+        icon: svgIcons.dotFill,
+    };
+}
+
+const decisionTimestampFormatter = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+});
+
+function formatDecisionEntryTimestamp(rawDate) {
+    const raw = String(rawDate ?? "").trim();
+    if (!raw) return "";
+    const parsed = Date.parse(raw);
+    if (Number.isNaN(parsed)) return raw;
+    return `${decisionTimestampFormatter.format(new Date(parsed))} UTC`;
+}
+
+export function renderDecisionDetailHtml(decision, entries = []) {
+    const dec = decision && typeof decision === "object" ? decision : {};
+    const rawList = Array.isArray(entries) ? entries : [];
+    const sortedEntries = rawList
+        .map((entry, index) => {
+            const ms = entry?.created_at ? Date.parse(String(entry.created_at)) : Number.NaN;
+            return { entry, index, ms };
+        })
+        .filter((item) => item.entry && typeof item.entry === "object")
+        .sort((a, b) => {
+            const aValid = Number.isFinite(a.ms);
+            const bValid = Number.isFinite(b.ms);
+            if (aValid && bValid && a.ms !== b.ms) return a.ms - b.ms;
+            if (aValid !== bValid) return aValid ? -1 : 1;
+            return a.index - b.index;
+        })
+        .map((item) => item.entry);
+
+    let timelineHtml = "";
+    if (sortedEntries.length > 0) {
+        const itemsHtml = sortedEntries.map((entry) => {
+            const transition = formatDecisionEntryTransition(entry.kind);
+            const authorLogin = entry.author?.login || entry.user?.login || "ghost";
+            const safeAvatar = safeImageSrc(entry.author?.avatar_url || entry.user?.avatar_url || "");
+            const rawCreatedAt = String(entry.created_at ?? entry.createdAt ?? "").trim();
+            const dateDisplay = formatDecisionEntryTimestamp(rawCreatedAt);
+            const rawTitle = String(entry.title ?? "").trim();
+            const showTitle = Boolean(
+                rawTitle && !(transition.kind === "update" && rawTitle.toLowerCase() === "untitled update"),
+            );
+            const entryMarkdown = entry.markdown ?? entry.body ?? "";
+            const renderedBody = renderMarkdownToHtml(String(entryMarkdown));
+            const badgeHtml = `<span class="status-badge${transition.statusClass ? ` ${transition.statusClass}` : ""}">${esc(transition.badgeLabel)}</span>`;
+            const avatarHtml = safeAvatar
+                ? `<img class="decision-entry-avatar" src="${safeAvatar}" alt="" aria-hidden="true">`
+                : "";
+            return `
+                <li class="decision-timeline-entry" data-entry-id="${esc(entry.id || "")}" data-entry-kind="${esc(transition.kind)}">
+                    <span class="decision-entry-marker ${transition.markerClass}" aria-hidden="true">${transition.icon}</span>
+                    <div class="decision-entry-card">
+                        <div class="decision-entry-header">
+                            <span class="decision-entry-byline">
+                                <span class="decision-entry-author">${avatarHtml}@${esc(authorLogin)}</span>
+                                <span>${esc(transition.actionText)}</span>
+                                ${dateDisplay ? `<time datetime="${esc(rawCreatedAt)}">${esc(dateDisplay)}</time>` : ""}
+                            </span>
+                            ${badgeHtml}
+                        </div>
+                        ${(showTitle || renderedBody) ? `
+                            <div class="decision-entry-content">
+                                ${showTitle ? `<h3 class="decision-entry-title">${esc(rawTitle)}</h3>` : ""}
+                                ${renderedBody ? `<div class="markdown-body decision-entry-body">${renderedBody}</div>` : ""}
+                            </div>
+                        ` : ""}
+                    </div>
+                </li>
+            `;
+        }).join("");
+
+        timelineHtml = `
+            <section class="decision-timeline" aria-label="Decision timeline">
+                <h2 class="decision-timeline-heading">Timeline</h2>
+                <ol class="decision-timeline-list">
+                    ${itemsHtml}
+                </ol>
+            </section>
+        `;
+    }
+
+    const reopened = isReopenedDecision(dec, sortedEntries.length > 0 ? sortedEntries : undefined);
+
+    return `
+        <article class="decision-article">
+            <header class="doc-header">
+                <h1 class="doc-title">${esc(dec.title || "Decision")}</h1>
+                <div class="doc-meta">
+                    ${renderDecisionStatusBadge(dec.status, { reopened })}
+                    ${dec.owner?.login ? `<span>Owner: @${esc(dec.owner.login)}</span>` : ""}
+                    ${dec.author?.login ? `<span>Author: @${esc(dec.author.login)}</span>` : ""}
+                    ${dec.target_date ? `<span>Target: ${esc(dec.target_date)}</span>` : ""}
+                </div>
+            </header>
+            <div class="markdown-body">${renderMarkdownToHtml(dec.markdown || "")}</div>
+            ${timelineHtml}
+        </article>
+    `;
+}
+
+export function renderDecisionsListHtml(overview) {
+    const decisions = Array.isArray(overview?.decisions) ? overview.decisions : [];
+    const cardsHtml = decisions.length === 0
+        ? renderBlankSlateHtml({
+            headingLevel: 2,
+            iconHtml: svgIcons.scale24,
+            title: "No decisions yet",
+            description: "Decisions on the pages here will appear in this list.",
+        })
+        : `<div class="feed-list">${decisions.map((dec) => {
+            const reopened = isReopenedDecision(dec);
+            const entriesSummary = formatDecisionEntriesSummary(dec);
+            return `
+                <button type="button" class="feed-card" data-select-kind="decision" data-select-id="${esc(dec.id)}" data-select-title="${esc(dec.title)}">
+                    <div class="feed-card-header">
+                        <h3 class="feed-card-title">${esc(dec.title || "Decision")}</h3>
+                        ${renderDecisionStatusBadge(dec.status, { reopened })}
+                    </div>
+                    <div class="doc-meta">
+                        ${dec.owner?.login ? `<span>Owner: @${esc(dec.owner.login)}</span>` : ""}
+                        ${dec.author?.login ? `<span>Author: @${esc(dec.author.login)}</span>` : ""}
+                        ${entriesSummary ? `<span class="decision-entries-count">${esc(entriesSummary)}</span>` : ""}
+                        ${dec.target_date ? `<span>Target: ${esc(dec.target_date)}</span>` : ""}
+                    </div>
+                </button>
+            `;
+        }).join("")}</div>`;
+
+    return `
+        <article>
+            <header class="doc-header">
+                <h1 class="doc-title">Decisions</h1>
+            </header>
+            ${cardsHtml}
+        </article>
+    `;
+}
+
+export function collectSectionDescendantPageIds(docs, sectionId) {
+    if (!sectionId || !Array.isArray(docs)) return [];
+    const ids = [];
+    for (const doc of docs) {
+        if (!doc || !doc.id || doc.type === "section") continue;
+        if (doc.parent_id === sectionId || doc.section_id === sectionId) {
+            ids.push(doc.id);
+            continue;
+        }
+        const chain = collectContainerChainForDoc(docs, doc.id);
+        if (chain.sectionIds.includes(sectionId)) {
+            ids.push(doc.id);
+        }
+    }
+    return ids;
 }
 
 export function collectContainerChainForDoc(docs, targetDocId) {
@@ -355,6 +688,7 @@ export function renderSidebarNavHtml({
     collapsedSectionIds = new Set(),
     expandedDocIds = null,
     collapsedDocIds = null,
+    renamingRow = null,
 }) {
     if (!overview) return "";
 
@@ -416,6 +750,21 @@ export function renderSidebarNavHtml({
     const starredItems = resolveStarredItems(overview);
     if (starredItems.length > 0) {
         const starredRowsHtml = starredItems.map((item) => {
+            const isRenamingStarred = Boolean(
+                renamingRow &&
+                renamingRow.id === item.id &&
+                renamingRow.source === "starred",
+            );
+            if (isRenamingStarred) {
+                const draftVal = renamingRow.draftTitle ?? item.title;
+                return `
+                    <div class="nav-tree-row is-renaming" data-starred-rename-id="${esc(item.id)}">
+                        <div class="nav-inline-rename-wrap" style="padding-left:calc(28px + 0 * 12px)">
+                            <input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(item.id)}" data-rename-kind="${esc(item.selectKind)}" value="${esc(draftVal)}" aria-label="${esc(`Rename ${item.title}`)}" maxlength="255">
+                        </div>
+                    </div>
+                `;
+            }
             const matchesSelection = (item.selectKind === "overview" && isHomeSelected) ||
                 (item.selectKind === "doc" && selected.kind === "doc" && selected.id === item.id);
             const isStarredRowActive = matchesSelection && (selected.source ? selected.source === "starred" : true);
@@ -484,25 +833,46 @@ export function renderSidebarNavHtml({
             const docTitle = doc.title || "Untitled";
             const toggleActionLabel = `${isDocCollapsed ? "Expand" : "Collapse"} sub-pages for ${docTitle}`;
             const addSubpageLabel = `New subpage under ${docTitle}`;
+            const moreActionsLabel = `More actions for ${docTitle}`;
+            const isRenamingPage = Boolean(
+                renamingRow &&
+                renamingRow.kind === "doc" &&
+                renamingRow.id === doc.id &&
+                renamingRow.source !== "starred",
+            );
 
-            pagesParts.push(`
-                <div class="nav-tree-row${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">
-                    ${hasSubPages ? `
-                        <button type="button" class="nav-tree-toggle" style="left:${toggleLeftStyle}" data-toggle-doc-children="${esc(doc.id)}" aria-expanded="${String(!isDocCollapsed)}" aria-label="${esc(toggleActionLabel)}" title="${esc(toggleActionLabel)}">
-                            ${isDocCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
+            if (isRenamingPage) {
+                const draftVal = renamingRow.draftTitle ?? docTitle;
+                pagesParts.push(`
+                    <div class="nav-tree-row is-renaming${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">
+                        <div class="nav-inline-rename-wrap" style="padding-left:calc(28px + ${depth} * 12px)">
+                            <input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(doc.id)}" data-rename-kind="doc" value="${esc(draftVal)}" aria-label="${esc(`Rename ${docTitle}`)}" maxlength="255">
+                        </div>
+                    </div>
+                `);
+            } else {
+                pagesParts.push(`
+                    <div class="nav-tree-row${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">
+                        ${hasSubPages ? `
+                            <button type="button" class="nav-tree-toggle" style="left:${toggleLeftStyle}" data-toggle-doc-children="${esc(doc.id)}" aria-expanded="${String(!isDocCollapsed)}" aria-label="${esc(toggleActionLabel)}" title="${esc(toggleActionLabel)}">
+                                ${isDocCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
+                            </button>
+                        ` : ""}
+                        <button type="button" class="nav-item${isActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:${paddingLeftStyle}" data-select-kind="doc" data-select-id="${esc(doc.id)}" data-select-type="${esc(pageType)}" data-select-title="${esc(docTitle)}" title="${esc(docTitle)}"${isActive ? ' aria-current="page"' : ""}>
+                            <span class="nav-item-label${hasSubPages ? "" : " leaf-page-label"}">
+                                <span class="nav-item-title">${esc(docTitle)}</span>
+                            </span>
+                            <span class="nav-item-trailing">${presenceHtml}</span>
                         </button>
-                    ` : ""}
-                    <button type="button" class="nav-item${isActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:${paddingLeftStyle}" data-select-kind="doc" data-select-id="${esc(doc.id)}" data-select-type="${esc(pageType)}" data-select-title="${esc(docTitle)}" title="${esc(docTitle)}"${isActive ? ' aria-current="page"' : ""}>
-                        <span class="nav-item-label${hasSubPages ? "" : " leaf-page-label"}">
-                            <span class="nav-item-title">${esc(docTitle)}</span>
-                        </span>
-                        <span class="nav-item-trailing">${presenceHtml}</span>
-                    </button>
-                    <button type="button" class="nav-row-add-btn" data-create-doc-parent="${esc(doc.id)}" aria-label="${esc(addSubpageLabel)}" title="${esc(addSubpageLabel)}">
-                        ${svgIcons.plus}
-                    </button>
-                </div>
-            `);
+                        <button type="button" class="nav-row-more-btn" data-row-menu-kind="doc" data-row-menu-id="${esc(doc.id)}" data-row-menu-type="${esc(pageType)}" data-row-menu-title="${esc(docTitle)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(moreActionsLabel)}" title="${esc(moreActionsLabel)}">
+                            ${svgIcons.kebabHorizontal}
+                        </button>
+                        <button type="button" class="nav-row-add-btn" data-create-doc-parent="${esc(doc.id)}" aria-label="${esc(addSubpageLabel)}" title="${esc(addSubpageLabel)}">
+                            ${svgIcons.plus}
+                        </button>
+                    </div>
+                `);
+            }
             if (hasSubPages && !isDocCollapsed) {
                 renderDocTree(doc.id, depth + 1);
             }
@@ -533,27 +903,47 @@ export function renderSidebarNavHtml({
         const subtitleHtml = subtitleParts ? `<span class="nav-section-subtitle">${subtitleParts}</span>` : "";
         const toggleLabel = `${isCollapsed ? "Expand" : "Collapse"} ${sectionTitle}`;
         const addInSectionLabel = `New page in ${sectionTitle}`;
+        const moreSectionLabel = `More actions for ${sectionTitle}`;
+        const isRenamingSection = Boolean(
+            renamingRow &&
+            renamingRow.kind === "section" &&
+            renamingRow.id === section.id,
+        );
 
-        pagesParts.push(`
-            <div class="nav-section-row${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">
-                <button type="button" class="nav-section-toggle" data-toggle-section-id="${esc(section.id)}" aria-expanded="${String(!isCollapsed)}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">
-                    ${isCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
-                </button>
-                <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}${sectionPresenceHtml ? " has-trailing" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
-                    <span class="nav-section-left">
-                        <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
-                        <span class="nav-section-label">
-                            <span class="nav-section-title">${esc(sectionTitle)}</span>
-                            ${subtitleHtml}
+        if (isRenamingSection) {
+            const draftVal = renamingRow.draftTitle ?? sectionTitle;
+            pagesParts.push(`
+                <div class="nav-section-row is-renaming${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">
+                    <div class="nav-inline-rename-wrap" style="padding-left:28px">
+                        <input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(section.id)}" data-rename-kind="section" value="${esc(draftVal)}" aria-label="${esc(`Rename ${sectionTitle}`)}" maxlength="255">
+                    </div>
+                </div>
+            `);
+        } else {
+            pagesParts.push(`
+                <div class="nav-section-row${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">
+                    <button type="button" class="nav-section-toggle" data-toggle-section-id="${esc(section.id)}" aria-expanded="${String(!isCollapsed)}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">
+                        ${isCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
+                    </button>
+                    <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}${sectionPresenceHtml ? " has-trailing" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
+                        <span class="nav-section-left">
+                            <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
+                            <span class="nav-section-label">
+                                <span class="nav-section-title">${esc(sectionTitle)}</span>
+                                ${subtitleHtml}
+                            </span>
                         </span>
-                    </span>
-                    <span class="nav-item-trailing">${sectionPresenceHtml}</span>
-                </button>
-                <button type="button" class="nav-row-add-btn" data-create-doc-parent="${esc(section.id)}" aria-label="${esc(addInSectionLabel)}" title="${esc(addInSectionLabel)}">
-                    ${svgIcons.plus}
-                </button>
-            </div>
-        `);
+                        <span class="nav-item-trailing">${sectionPresenceHtml}</span>
+                    </button>
+                    <button type="button" class="nav-row-more-btn" data-row-menu-kind="section" data-row-menu-id="${esc(section.id)}" data-row-menu-title="${esc(sectionTitle)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(moreSectionLabel)}" title="${esc(moreSectionLabel)}">
+                        ${svgIcons.kebabHorizontal}
+                    </button>
+                    <button type="button" class="nav-row-add-btn" data-create-doc-parent="${esc(section.id)}" aria-label="${esc(addInSectionLabel)}" title="${esc(addInSectionLabel)}">
+                        ${svgIcons.plus}
+                    </button>
+                </div>
+            `);
+        }
         if (!isCollapsed) {
             renderDocTree(section.id, 1);
         }
@@ -588,7 +978,11 @@ export function renderUpdatesListHtml(overview) {
     const cardsHtml = updatesUnavailable
         ? '<div class="error-banner" role="alert"><strong>Could not load status updates:</strong> Status updates are temporarily unavailable.</div>'
         : statusUpdates.length === 0
-            ? '<div class="empty-state">No status updates posted in this Noodle yet.</div>'
+            ? renderBlankSlateHtml({
+                iconHtml: svgIcons.pulse24,
+                title: "No updates yet",
+                description: "Updates will appear here when they’re posted.",
+            })
             : `<div class="feed-list">${statusUpdates.map((upd) => {
                 const dateLabel = upd.created_at || upd.updated_at || upd.target_date || "";
                 const authorLogin = upd.author?.login || upd.user?.login || "";
@@ -664,11 +1058,18 @@ export function renderSectionViewHtml({ section, overview, editable = false }) {
                 </ul>
             </section>
         `;
-    } else if (!hasMarkdown) {
+    } else {
         pagesSectionHtml = `
-            <section class="section-empty-pages" aria-label="Section pages">
-                <div>No pages in this section yet.</div>
-                <button type="button" class="btn btn-primary" data-create-doc-parent="${esc(sectionId)}" aria-label="${esc(`Create page in ${displayTitle}`)}">Create page</button>
+            <section aria-label="Section pages">
+                ${renderBlankSlateHtml({
+                    headingLevel: 2,
+                    iconHtml: svgIcons.plus24,
+                    title: "Build your section",
+                    description: "Sections help you organize your work by grouping related pages.",
+                    outlined: true,
+                    extraClass: "section-empty-pages",
+                    actionHtml: `<button type="button" class="btn btn-primary" data-create-doc-parent="${esc(sectionId)}" aria-label="${esc(`Create page in ${displayTitle}`)}">Create page</button>`,
+                })}
             </section>
         `;
     }
@@ -982,6 +1383,162 @@ export function intersectDoodleShapeOutline(shape, towardPoint) {
     };
 }
 
+const narrowDoodleChars = new Set([..."iljtfrI1!.,:;'|()[]"]);
+const wideDoodleChars = new Set([..."mwMW@%&"]);
+
+export function estimateDoodleTextWidth(text, fontSize = 12, fontWeight = 500) {
+    const str = String(text ?? "");
+    if (!str) return 0;
+    const weightScale = fontWeight >= 600 ? 1.04 : 1;
+    let total = 0;
+    for (const ch of str) {
+        const cp = ch.codePointAt(0) ?? 0;
+        if (ch === " ") {
+            total += 0.3 * fontSize;
+        } else if (narrowDoodleChars.has(ch)) {
+            total += 0.34 * fontSize;
+        } else if (wideDoodleChars.has(ch)) {
+            total += 0.84 * fontSize;
+        } else if (cp >= 0x1100) {
+            total += 1.0 * fontSize;
+        } else if (cp >= 0x41 && cp <= 0x5a) {
+            total += 0.68 * fontSize;
+        } else {
+            total += 0.56 * fontSize;
+        }
+    }
+    return total * weightScale;
+}
+
+function splitLongDoodleToken(token, maxWidthPx, fontSize, fontWeight) {
+    const chunks = [];
+    let current = "";
+    for (const ch of token) {
+        const next = current + ch;
+        if (current && estimateDoodleTextWidth(next, fontSize, fontWeight) > maxWidthPx) {
+            chunks.push(current);
+            current = ch;
+        } else {
+            current = next;
+        }
+    }
+    if (current) chunks.push(current);
+    return chunks;
+}
+
+function ellipsizeDoodleLine(line, maxWidthPx, fontSize, fontWeight) {
+    const clean = String(line ?? "").trimEnd();
+    if (!clean) return "…";
+    const chars = [...clean];
+    while (chars.length > 1 && estimateDoodleTextWidth(`${chars.join("").trimEnd()}…`, fontSize, fontWeight) > maxWidthPx) {
+        chars.pop();
+    }
+    return `${chars.join("").trimEnd()}…`;
+}
+
+export function wrapDoodleLabelLines(label, {
+    maxWidthPx = 116,
+    maxHeightPx = 44,
+    fontSize = 12,
+    fontWeight = 500,
+    lineHeight = Math.round(fontSize * 1.3),
+} = {}) {
+    const raw = String(label ?? "").replace(/\r\n/g, "\n");
+    if (!raw.trim()) return [];
+    const safeWidth = Math.max(18, Number(maxWidthPx) || 116);
+    const safeLineHeight = Math.max(12, Number(lineHeight) || Math.round(fontSize * 1.3));
+    const maxLines = Math.max(1, Math.floor(Math.max(safeLineHeight, Number(maxHeightPx) || 44) / safeLineHeight));
+
+    const wrapped = [];
+    const paragraphs = raw.split("\n");
+    for (const para of paragraphs) {
+        const trimmed = para.trim();
+        if (!trimmed) {
+            if (wrapped.length > 0 && wrapped.at(-1) !== "") {
+                wrapped.push("");
+            }
+            continue;
+        }
+        const words = trimmed.split(/\s+/);
+        let currentLine = "";
+        for (const word of words) {
+            if (estimateDoodleTextWidth(word, fontSize, fontWeight) > safeWidth) {
+                if (currentLine) {
+                    wrapped.push(currentLine);
+                    currentLine = "";
+                }
+                const pieces = splitLongDoodleToken(word, safeWidth, fontSize, fontWeight);
+                for (let i = 0; i < pieces.length - 1; i++) {
+                    wrapped.push(pieces[i]);
+                }
+                currentLine = pieces.at(-1) || "";
+                continue;
+            }
+            if (!currentLine) {
+                currentLine = word;
+                continue;
+            }
+            const candidate = `${currentLine} ${word}`;
+            if (estimateDoodleTextWidth(candidate, fontSize, fontWeight) <= safeWidth) {
+                currentLine = candidate;
+            } else {
+                wrapped.push(currentLine);
+                currentLine = word;
+            }
+        }
+        if (currentLine) {
+            wrapped.push(currentLine);
+        }
+    }
+
+    while (wrapped.length > 0 && wrapped.at(-1) === "") {
+        wrapped.pop();
+    }
+    if (wrapped.length === 0) return [];
+
+    if (wrapped.length > maxLines) {
+        const clamped = wrapped.slice(0, maxLines);
+        clamped[maxLines - 1] = ellipsizeDoodleLine(clamped[maxLines - 1], safeWidth, fontSize, fontWeight);
+        return clamped;
+    }
+    if (wrapped.length === 1 && estimateDoodleTextWidth(wrapped[0], fontSize, fontWeight) > safeWidth) {
+        return [ellipsizeDoodleLine(wrapped[0], safeWidth, fontSize, fontWeight)];
+    }
+    return wrapped;
+}
+
+function renderSvgWrappedText({
+    label,
+    x,
+    centerY = 0,
+    topBaselineY = null,
+    maxWidthPx,
+    maxHeightPx,
+    fill,
+    fontSize = 12,
+    fontWeight = 500,
+}) {
+    const lineHeight = Math.round(fontSize * 1.3);
+    const lines = wrapDoodleLabelLines(label, {
+        maxWidthPx,
+        maxHeightPx,
+        fontSize,
+        fontWeight,
+        lineHeight,
+    });
+    if (lines.length === 0) return "";
+    const firstY = topBaselineY !== null
+        ? Math.round(topBaselineY * 100) / 100
+        : Math.round((centerY + 4 - ((lines.length - 1) * lineHeight) / 2) * 100) / 100;
+    if (lines.length === 1) {
+        return `<text x="${x}" y="${firstY}" text-anchor="middle" fill="${fill}" font-size="${fontSize}" font-weight="${fontWeight}">${esc(lines[0])}</text>`;
+    }
+    const tspans = lines
+        .map((line, idx) => `<tspan x="${x}" dy="${idx === 0 ? 0 : lineHeight}">${esc(line)}</tspan>`)
+        .join("");
+    return `<text x="${x}" y="${firstY}" text-anchor="middle" fill="${fill}" font-size="${fontSize}" font-weight="${fontWeight}">${tspans}</text>`;
+}
+
 export function renderDoodleHtml(board) {
     const shapes = Array.isArray(board?.shapes) ? board.shapes : [];
     const connectors = Array.isArray(board?.connectors) ? board.connectors : [];
@@ -1013,6 +1570,7 @@ export function renderDoodleHtml(board) {
     const filledSections = shapes
         .filter((s) => s?.kind === "section" && safeSvgPaint(s.fill ?? s.color, ""))
         .map((s) => ({
+            id: s.id || null,
             x: Number(s.box?.x ?? s.x ?? 0),
             y: Number(s.box?.y ?? s.y ?? 0),
             w: Number(s.box?.width ?? s.width ?? 140),
@@ -1020,9 +1578,10 @@ export function renderDoodleHtml(board) {
             fill: safeSvgPaint(s.fill ?? s.color, ""),
         }));
 
-    function findEnclosingSectionFill(px, py) {
+    function findEnclosingSectionFill(px, py, excludeId = null) {
         let match = "";
         for (const sec of filledSections) {
+            if (excludeId && sec.id === excludeId) continue;
             if (px >= sec.x && px <= sec.x + sec.w && py >= sec.y && py <= sec.y + sec.h) {
                 match = sec.fill;
             }
@@ -1069,24 +1628,42 @@ export function renderDoodleHtml(board) {
 
         if (kind === "text") {
             const tx = sx + sw / 2;
-            const ty = sy + sh / 2 + 4;
-            const textBackdropFill = customHexFill || findEnclosingSectionFill(tx, ty);
-            const textFill = pickShapeLabelFill(textBackdropFill, "text");
+            const ty = sy + sh / 2;
+            // Text shapes never paint a background box; compute contrast solely against the actual backdrop.
+            const textFill = pickShapeLabelFill(findEnclosingSectionFill(tx, ty), "text");
+            const textSvg = renderSvgWrappedText({
+                label,
+                x: tx,
+                centerY: ty,
+                maxWidthPx: Math.max(32, sw - 8),
+                maxHeightPx: Math.max(18, sh - 4),
+                fill: textFill,
+                fontSize: 13,
+                fontWeight: 500,
+            });
             svgParts.push(
                 `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
-                `<text x="${tx}" y="${ty}" text-anchor="middle" fill="${textFill}" font-size="13" font-weight="500">${esc(label)}</text>`,
+                textSvg,
                 "</g>",
             );
             return;
         }
 
         let shapeGraphic = "";
-        let labelY = sy + sh / 2 + 4;
+        let centerY = sy + sh / 2;
+        let topBaselineY = null;
+        let maxWidthPx = Math.max(24, sw - 24);
+        let maxHeightPx = Math.max(16, sh - 16);
+
         if (kind === "ellipse") {
             shapeGraphic = `<ellipse cx="${sx + sw / 2}" cy="${sy + sh / 2}" rx="${sw / 2}" ry="${sh / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
+            maxWidthPx = Math.max(24, sw * 0.72 - 10);
+            maxHeightPx = Math.max(16, sh * 0.76 - 6);
         } else if (kind === "diamond") {
             const pts = `${sx + sw / 2},${sy} ${sx + sw},${sy + sh / 2} ${sx + sw / 2},${sy + sh} ${sx},${sy + sh / 2}`;
             shapeGraphic = `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
+            maxWidthPx = Math.max(24, sw * 0.58 - 8);
+            maxHeightPx = Math.max(16, sh * 0.64);
         } else if (kind === "database") {
             const ry = Math.min(12, Math.max(6, sh * 0.16));
             const pathD = `M ${sx} ${sy + ry} L ${sx} ${sy + sh - ry} A ${sw / 2} ${ry} 0 0 0 ${sx + sw} ${sy + sh - ry} L ${sx + sw} ${sy + ry}`;
@@ -1094,7 +1671,8 @@ export function renderDoodleHtml(board) {
                 `<path d="${pathD}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`,
                 `<ellipse cx="${sx + sw / 2}" cy="${sy + ry}" rx="${sw / 2}" ry="${ry}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`,
             ].join("");
-            labelY = sy + ry + (sh - ry) / 2 + 4;
+            centerY = sy + ry + (sh - ry) / 2;
+            maxHeightPx = Math.max(16, sh - ry * 2 - 10);
         } else if (kind === "actor") {
             const cx = sx + sw / 2;
             const headR = Math.min(12, Math.max(7, Math.min(sw, sh) * 0.18));
@@ -1108,24 +1686,47 @@ export function renderDoodleHtml(board) {
                 `<circle cx="${cx}" cy="${headCy}" r="${headR}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`,
                 `<path d="M ${cx} ${torsoTop} L ${cx} ${torsoBot} M ${cx - armSpan} ${armY} L ${cx + armSpan} ${armY} M ${cx} ${torsoBot} L ${cx - armSpan * 0.8} ${legBot} M ${cx} ${torsoBot} L ${cx + armSpan * 0.8} ${legBot}" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
             ].join("");
-            labelY = sy + sh + 15;
+            topBaselineY = sy + sh + 15;
+            maxWidthPx = Math.max(48, sw + 28);
+            maxHeightPx = 34;
         } else {
             const rx = kind === "rectangle" ? 2 : kind === "sticky" ? 4 : 8;
             shapeGraphic = `<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash}/>`;
             if (isSection) {
-                labelY = sy + 20;
+                topBaselineY = sy + 20;
+                maxWidthPx = Math.max(24, sw - 24);
+                maxHeightPx = Math.max(16, Math.min(sh - 12, 36));
+            } else if (kind === "sticky") {
+                maxWidthPx = Math.max(24, sw - 28);
+                maxHeightPx = Math.max(16, sh - 24);
             }
         }
 
         const labelX = sx + sw / 2;
+        const sampleY = topBaselineY !== null ? topBaselineY : centerY;
         const labelFill = kind === "actor"
-            ? pickShapeLabelFill(findEnclosingSectionFill(labelX, labelY), "text")
-            : pickShapeLabelFill(customHexFill || (isSection ? "" : findEnclosingSectionFill(labelX, labelY)), kind);
+            ? pickShapeLabelFill(findEnclosingSectionFill(labelX, sampleY), "text")
+            : isSection
+                ? pickShapeLabelFill(customHexFill || findEnclosingSectionFill(labelX, sampleY, s.id || null), "section")
+                // Opaque shapes without customHexFill paint var(--bg-default)/var(--bg-attention-subtle), never the enclosing section fill.
+                : pickShapeLabelFill(customHexFill, kind);
+
+        const textSvg = label ? renderSvgWrappedText({
+            label,
+            x: labelX,
+            centerY,
+            topBaselineY,
+            maxWidthPx,
+            maxHeightPx,
+            fill: labelFill,
+            fontSize: 12,
+            fontWeight: isSection ? 600 : 500,
+        }) : "";
 
         svgParts.push(
             `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
             shapeGraphic,
-            label ? `<text x="${labelX}" y="${labelY}" text-anchor="middle" fill="${labelFill}" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(label)}</text>` : "",
+            textSvg,
             "</g>",
         );
     }
@@ -1496,6 +2097,10 @@ function initViewerApp() {
         loading: false,
         creatingDoc: false,
         togglingStar: false,
+        mutatingSidebar: false,
+        renamingRow: null,
+        contextMenu: null,
+        deleteSectionDialog: null,
     };
 
     const els = {
@@ -1505,6 +2110,9 @@ function initViewerApp() {
         sidebarCollapseBtn: document.getElementById("sidebar-collapse-btn"),
         sidebarExpandBtn: document.getElementById("sidebar-expand-btn"),
         sidebarNav: document.getElementById("sidebar-nav"),
+        sidebarContextMenu: document.getElementById("sidebar-context-menu"),
+        sidebarSubmenu: document.getElementById("sidebar-context-submenu"),
+        sectionDeleteBackdrop: document.getElementById("section-delete-backdrop"),
         mainPane: document.getElementById("main-pane"),
         pageHeaderFrame: document.getElementById("page-header-frame"),
         pageHeaderIcon: document.getElementById("page-header-icon"),
@@ -1697,10 +2305,13 @@ function initViewerApp() {
         try {
             let range = explicitRange;
             if (!range) {
-                const bodyEl = els.contentContainer.querySelector(
+                const bodyEls = els.contentContainer.querySelectorAll(
                     ".markdown-body:not(.wysiwyg-editor-surface):not(.section-empty-overview)",
                 );
-                range = bodyEl ? resolvePassageRangeInContainer(bodyEl, passage, document) : null;
+                for (const bodyEl of bodyEls) {
+                    range = resolvePassageRangeInContainer(bodyEl, passage, document);
+                    if (range && !range.collapsed) break;
+                }
             }
             if (range && !range.collapsed) {
                 globalThis.CSS.highlights.set(persistentHighlightKey, new globalThis.Highlight(range));
@@ -1994,9 +2605,12 @@ function initViewerApp() {
         }
     }
 
-    function buildSidebar() {
+    function buildSidebar({ force = false } = {}) {
         const overview = state.overview;
         if (!overview) return;
+        if (!force && state.renamingRow && document.getElementById("sidebar-inline-rename-input")) {
+            return;
+        }
 
         const nextHtml = renderSidebarNavHtml({
             overview,
@@ -2004,8 +2618,9 @@ function initViewerApp() {
             collapsedSectionIds: state.collapsedSectionIds,
             expandedDocIds: state.expandedDocIds,
             collapsedDocIds: state.collapsedDocIds,
+            renamingRow: state.renamingRow,
         });
-        if (state.sidebarSignature === nextHtml) return;
+        if (!force && state.sidebarSignature === nextHtml) return;
         const navScrollTop = els.sidebarNav.scrollTop;
         const activeEl = document.activeElement;
         const focusedInNav = els.sidebarNav.contains(activeEl);
@@ -3222,7 +3837,6 @@ function initViewerApp() {
         setMainPaneFullBleed(false);
         state.doc = null;
         state.htmlDoc = null;
-        const decisions = Array.isArray(overview?.decisions) ? overview.decisions : [];
         const webUrl = overview?.noodle?.html_url || overview?.noodleUrl || "https://noodles.github.com";
         els.externalLink.href = webUrl;
         updatePageHeaderFrame({
@@ -3230,31 +3844,7 @@ function initViewerApp() {
             kind: "decisions",
             pageType: "decisions",
         });
-
-        const cardsHtml = decisions.length === 0
-            ? '<div class="empty-state">No decisions recorded in this Noodle yet.</div>'
-            : `<div class="feed-list">${decisions.map((dec) => `
-                <button type="button" class="feed-card" data-select-kind="decision" data-select-id="${esc(dec.id)}" data-select-title="${esc(dec.title)}">
-                    <div class="feed-card-header">
-                        <h3 class="feed-card-title">${esc(dec.title || "Decision")}</h3>
-                        ${renderDecisionStatusBadge(dec.status)}
-                    </div>
-                    <div class="doc-meta">
-                        ${dec.owner?.login ? `<span>Owner: @${esc(dec.owner.login)}</span>` : ""}
-                        ${dec.author?.login ? `<span>Author: @${esc(dec.author.login)}</span>` : ""}
-                        ${dec.target_date ? `<span>Target: ${esc(dec.target_date)}</span>` : ""}
-                    </div>
-                </button>
-            `).join("")}</div>`;
-
-        els.contentContainer.innerHTML = `
-            <article>
-                <header class="doc-header">
-                    <h1 class="doc-title">Decisions</h1>
-                </header>
-                ${cardsHtml}
-            </article>
-        `;
+        els.contentContainer.innerHTML = renderDecisionsListHtml(overview);
     }
 
     function renderUpdatesListView(overview) {
@@ -3386,7 +3976,9 @@ function initViewerApp() {
             const data = await apiFetch(`/api/decision?id=${encodeURIComponent(selected.id)}`);
             if (gen !== state.contentGen) return false;
             const dec = data.decision || {};
-            const payloadKey = `decision:${JSON.stringify(dec)}`;
+            const rawEntries = data.entries ?? data.sub_decisions ?? dec.entries ?? dec.sub_decisions;
+            const entries = Array.isArray(rawEntries) ? rawEntries : [];
+            const payloadKey = `decision:${JSON.stringify(dec)}:${JSON.stringify(entries)}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
             hideSelectionPill();
@@ -3401,20 +3993,7 @@ function initViewerApp() {
                 kind: "decision",
                 pageType: "decision",
             });
-            els.contentContainer.innerHTML = `
-                <article>
-                    <header class="doc-header">
-                        <h1 class="doc-title">${esc(dec.title || "Decision")}</h1>
-                        <div class="doc-meta">
-                            ${renderDecisionStatusBadge(dec.status)}
-                            ${dec.owner?.login ? `<span>Owner: @${esc(dec.owner.login)}</span>` : ""}
-                            ${dec.author?.login ? `<span>Author: @${esc(dec.author.login)}</span>` : ""}
-                            ${dec.target_date ? `<span>Target: ${esc(dec.target_date)}</span>` : ""}
-                        </div>
-                    </header>
-                    <div class="markdown-body">${renderMarkdownToHtml(dec.markdown || "")}</div>
-                </article>
-            `;
+            els.contentContainer.innerHTML = renderDecisionDetailHtml(dec, entries);
             syncPersistentPassageHighlight();
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
@@ -3496,8 +4075,23 @@ function initViewerApp() {
         return true;
     }
 
-    async function refreshAll({ preserveScroll = true, announceSelection = false, forceRehydrateSelection = false } = {}) {
-        if ((state.savingTask || state.editSession?.saving || state.togglingStar) && !forceRehydrateSelection) {
+    let focusRefreshController = null;
+
+    function isRenamingOrMenuOpen() {
+        return Boolean(
+            state.renamingRow ||
+            (els.sidebarContextMenu && !els.sidebarContextMenu.hidden) ||
+            (els.sectionDeleteBackdrop && !els.sectionDeleteBackdrop.hidden),
+        );
+    }
+
+    async function refreshAll({
+        preserveScroll = true,
+        announceSelection = false,
+        forceRehydrateSelection = false,
+        quiet = false,
+    } = {}) {
+        if ((state.savingTask || state.editSession?.saving || state.togglingStar || state.mutatingSidebar) && !forceRehydrateSelection) {
             state.pendingRefreshAfterSave = true;
             return;
         }
@@ -3505,7 +4099,9 @@ function initViewerApp() {
         const overviewGen = ++state.overviewGen;
         const contentGen = ++state.contentGen;
         state.loading = true;
-        setSyncState("syncing", "Syncing");
+        if (!quiet || els.syncDot?.classList.contains("error")) {
+            setSyncState("syncing", "Syncing");
+        }
         try {
             const overview = await apiFetch("/api/noodle");
             if (overviewGen !== state.overviewGen) return;
@@ -3520,6 +4116,9 @@ function initViewerApp() {
             );
             const shouldRehydrateTarget = forceRehydrateSelection || targetUrlChanged;
             if (targetUrlChanged) {
+                closeSidebarContextMenu();
+                closeSectionDeleteDialog();
+                state.renamingRow = null;
                 persistActiveDraftIfDirty();
                 resetSelectionSyncForTargetChange();
                 hideSelectionPill();
@@ -3586,6 +4185,7 @@ function initViewerApp() {
             }
 
             setSyncState("", "Live");
+            focusRefreshController?.markRefreshCompleted();
         } catch (error) {
             if (overviewGen !== state.overviewGen) return;
             if (contentGen !== state.contentGen) return;
@@ -3775,19 +4375,38 @@ function initViewerApp() {
         }
     }
 
-    async function handleToggleStar() {
-        if (!state.overview || state.togglingStar || !els.starPageBtn) return;
-        const docId = els.starPageBtn.getAttribute("data-star-doc-id");
+    function surfaceActionError(prefix, error) {
+        setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
+        const bannerHost = document.getElementById("doc-inline-banner") || els.contentContainer;
+        if (!bannerHost) return;
+        const bannerHtml = `
+            <div class="error-banner" role="alert">
+                <strong>${esc(prefix)}:</strong> ${esc(error?.message || "Unknown error")}
+            </div>
+        `;
+        if (bannerHost.id === "doc-inline-banner") {
+            bannerHost.innerHTML = bannerHtml;
+        } else {
+            bannerHost.querySelector(".error-banner")?.remove();
+            bannerHost.insertAdjacentHTML("afterbegin", bannerHtml);
+        }
+    }
+
+    async function handleToggleStar(explicitDocId = null) {
+        if (!state.overview || state.togglingStar) return;
+        const docId = explicitDocId || els.starPageBtn?.getAttribute("data-star-doc-id");
         if (!docId) return;
         const originScope = getNoodleStorageScope(state.overview);
+        const expectedTargetUrl = state.overview?.targetUrl || "";
         const currentlyStarred = getStarredDocumentIds(state.overview).includes(docId);
         const interruptedRefresh = interruptInFlightOverviewRefresh();
         state.togglingStar = true;
-        els.starPageBtn.disabled = true;
+        if (els.starPageBtn) els.starPageBtn.disabled = true;
         let starSucceeded = false;
         let scopeChanged = false;
         try {
-            const response = await apiFetch(`/api/starred-docs/${encodeURIComponent(docId)}`, {
+            const query = expectedTargetUrl ? `?expectedTargetUrl=${encodeURIComponent(expectedTargetUrl)}` : "";
+            const response = await apiFetch(`/api/starred-docs/${encodeURIComponent(docId)}${query}`, {
                 method: currentlyStarred ? "DELETE" : "PUT",
             });
             if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
@@ -3808,7 +4427,7 @@ function initViewerApp() {
             if (currentlyStarred && state.selected?.source === "starred" && state.selected?.id === docId) {
                 state.selected.source = "pages";
             }
-            buildSidebar();
+            buildSidebar({ force: true });
             if (interruptedRefresh && !state.pendingRefreshAfterSave) {
                 setSyncState("", "Live");
             }
@@ -3818,15 +4437,7 @@ function initViewerApp() {
                 scopeChanged = true;
                 return;
             }
-            setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
-            const bannerEl = document.getElementById("doc-inline-banner");
-            if (bannerEl) {
-                bannerEl.innerHTML = `
-                    <div class="error-banner" role="alert">
-                        <strong>Could not update star:</strong> ${esc(error.message || "Unknown error")}
-                    </div>
-                `;
-            }
+            surfaceActionError("Could not update star", error);
         } finally {
             state.togglingStar = false;
             const currentKind = state.selected?.kind || "overview";
@@ -3839,6 +4450,507 @@ function initViewerApp() {
                 if (starSucceeded) {
                     refreshAll({ preserveScroll: true });
                 }
+            }
+        }
+    }
+
+    const sectionStatusMenuOptions = [
+        { value: "planned", label: "Planned" },
+        { value: "in_progress", label: "In progress" },
+        { value: "at_risk", label: "At risk" },
+        { value: "complete", label: "Complete" },
+        { value: "", label: "No status" },
+    ];
+
+    const sectionColorMenuOptions = [
+        { value: "blue", label: "Blue", swatchClass: "swatch-blue" },
+        { value: "green", label: "Green", swatchClass: "swatch-green" },
+        { value: "yellow", label: "Yellow", swatchClass: "swatch-yellow" },
+        { value: "orange", label: "Orange", swatchClass: "swatch-orange" },
+        { value: "red", label: "Red", swatchClass: "swatch-red" },
+        { value: "purple", label: "Purple", swatchClass: "swatch-purple" },
+        { value: "gray", label: "Gray", swatchClass: "swatch-gray" },
+        { value: "", label: "No color", swatchClass: "swatch-none" },
+    ];
+
+    function resolveSidebarItemWebUrl(kind, id) {
+        const overview = state.overview || {};
+        const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
+        if (kind === "overview" || (overview.noodle?.overview_document_id && id === overview.noodle.overview_document_id)) {
+            return baseNoodleWeb;
+        }
+        const matched = Array.isArray(overview.docs) ? overview.docs.find((d) => d?.id === id) : null;
+        if (typeof matched?.html_url === "string" && /^https:\/\//i.test(matched.html_url)) {
+            return matched.html_url;
+        }
+        return id ? `${baseNoodleWeb}/documents/${encodeURIComponent(id)}` : baseNoodleWeb;
+    }
+
+    function closeSidebarSubmenu() {
+        if (!els.sidebarSubmenu) return;
+        els.sidebarSubmenu.hidden = true;
+        els.sidebarSubmenu.innerHTML = "";
+        els.sidebarSubmenu.removeAttribute("data-submenu-kind");
+        if (els.sidebarContextMenu) {
+            for (const btn of els.sidebarContextMenu.querySelectorAll("[data-menu-submenu]")) {
+                btn.setAttribute("aria-expanded", "false");
+            }
+        }
+    }
+
+    function clearSidebarOpenRowHighlights() {
+        if (!els.sidebarNav) return;
+        for (const row of els.sidebarNav.querySelectorAll(".has-open-menu")) {
+            row.classList.remove("has-open-menu");
+        }
+        for (const btn of els.sidebarNav.querySelectorAll('.nav-row-more-btn[aria-expanded="true"]')) {
+            btn.setAttribute("aria-expanded", "false");
+        }
+    }
+
+    function closeSidebarContextMenu({ restoreFocus = false } = {}) {
+        closeSidebarSubmenu();
+        clearSidebarOpenRowHighlights();
+        const prevMenu = state.contextMenu;
+        state.contextMenu = null;
+        if (els.sidebarContextMenu) {
+            els.sidebarContextMenu.hidden = true;
+            els.sidebarContextMenu.innerHTML = "";
+        }
+        if (restoreFocus && prevMenu?.triggerEl?.isConnected && typeof prevMenu.triggerEl.focus === "function") {
+            prevMenu.triggerEl.focus({ preventScroll: true });
+        }
+    }
+
+    function positionFloatingMenu(menuEl, { x, y }) {
+        if (!menuEl) return;
+        menuEl.style.left = "0px";
+        menuEl.style.top = "0px";
+        const rect = menuEl.getBoundingClientRect();
+        const vw = window.innerWidth || 800;
+        const vh = window.innerHeight || 600;
+        const menuW = rect.width || 200;
+        const menuH = rect.height || 180;
+        const clampedX = Math.max(8, Math.min(vw - menuW - 8, Math.round(x)));
+        const clampedY = Math.max(8, Math.min(vh - menuH - 8, Math.round(y)));
+        menuEl.style.left = `${clampedX}px`;
+        menuEl.style.top = `${clampedY}px`;
+    }
+
+    function openSidebarSubmenu(submenuKind, triggerBtn, { focusFirst = false } = {}) {
+        if (!els.sidebarSubmenu || !state.contextMenu || !state.overview) return;
+        const sectionId = state.contextMenu.id;
+        const sectionRecord = (state.overview.docs || []).find((d) => d?.id === sectionId && d.type === "section") || {};
+        closeSidebarSubmenu();
+        triggerBtn.setAttribute("aria-expanded", "true");
+        els.sidebarSubmenu.setAttribute("data-submenu-kind", submenuKind);
+
+        if (submenuKind === "status") {
+            const currentStatus = sectionRecord.status ? String(sectionRecord.status) : "";
+            els.sidebarSubmenu.setAttribute("aria-label", "Section status");
+            els.sidebarSubmenu.innerHTML = sectionStatusMenuOptions.map((opt) => {
+                const checked = opt.value === currentStatus;
+                return `
+                    <button type="button" class="context-menu-item" role="menuitemradio" aria-checked="${String(checked)}" data-section-status="${esc(opt.value)}">
+                        <span class="context-menu-check" aria-hidden="true">${svgIcons.check}</span>
+                        <span class="context-menu-label">${esc(opt.label)}</span>
+                    </button>
+                `;
+            }).join("");
+        } else if (submenuKind === "color") {
+            const currentColor = sectionRecord.color ? String(sectionRecord.color) : "";
+            els.sidebarSubmenu.setAttribute("aria-label", "Section color");
+            els.sidebarSubmenu.innerHTML = sectionColorMenuOptions.map((opt) => {
+                const checked = opt.value === currentColor;
+                return `
+                    <button type="button" class="context-menu-item" role="menuitemradio" aria-checked="${String(checked)}" data-section-color="${esc(opt.value)}">
+                        <span class="context-menu-check" aria-hidden="true">${svgIcons.check}</span>
+                        <span class="color-swatch-dot ${opt.swatchClass}" aria-hidden="true"></span>
+                        <span class="context-menu-label">${esc(opt.label)}</span>
+                    </button>
+                `;
+            }).join("");
+        } else {
+            return;
+        }
+
+        els.sidebarSubmenu.hidden = false;
+        const parentRect = triggerBtn.getBoundingClientRect();
+        const subRect = els.sidebarSubmenu.getBoundingClientRect();
+        const subW = subRect.width || 176;
+        const vw = window.innerWidth || 800;
+        const nextX = parentRect.right + 4 + subW <= vw - 8
+            ? parentRect.right + 4
+            : Math.max(8, parentRect.left - subW - 4);
+        positionFloatingMenu(els.sidebarSubmenu, { x: nextX, y: parentRect.top - 6 });
+
+        if (focusFirst) {
+            const checkedItem = els.sidebarSubmenu.querySelector('[aria-checked="true"]:not(:disabled)');
+            const firstItem = els.sidebarSubmenu.querySelector(".context-menu-item:not(:disabled)");
+            (checkedItem || firstItem)?.focus({ preventScroll: true });
+        }
+    }
+
+    function openSidebarContextMenu({
+        kind,
+        id,
+        pageType = "document",
+        title = "",
+        source = "pages",
+        anchorPoint = null,
+        anchorEl = null,
+        triggerEl = null,
+        focusFirst = false,
+    }) {
+        if (!els.sidebarContextMenu || !state.overview || !id) return;
+        closeSidebarContextMenu();
+        cancelInlineRename({ restoreFocus: false });
+
+        state.contextMenu = { kind, id, pageType, title, source, triggerEl };
+        if (anchorEl && anchorEl.classList.contains("nav-row-more-btn")) {
+            anchorEl.setAttribute("aria-expanded", "true");
+        }
+        const rowEl = triggerEl?.closest?.(".nav-tree-row, .nav-section-row");
+        if (rowEl) {
+            rowEl.classList.add("has-open-menu");
+        }
+
+        if (kind === "section") {
+            els.sidebarContextMenu.innerHTML = [
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="rename"><span class="context-menu-icon" aria-hidden="true">${svgIcons.pencil}</span><span class="context-menu-label">Rename</span></button>`,
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="add-page"><span class="context-menu-icon" aria-hidden="true">${svgIcons.plus}</span><span class="context-menu-label">Add page</span></button>`,
+                `<button type="button" class="context-menu-item" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-menu-submenu="status"><span class="context-menu-icon" aria-hidden="true">${svgIcons.circleDashed}</span><span class="context-menu-label">Status</span><span class="context-menu-chevron" aria-hidden="true">${svgIcons.chevronRight}</span></button>`,
+                `<button type="button" class="context-menu-item" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-menu-submenu="color"><span class="context-menu-icon" aria-hidden="true">${svgIcons.palette}</span><span class="context-menu-label">Color</span><span class="context-menu-chevron" aria-hidden="true">${svgIcons.chevronRight}</span></button>`,
+                '<div class="context-menu-separator" role="separator"></div>',
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="copy-link"><span class="context-menu-icon" aria-hidden="true">${svgIcons.link}</span><span class="context-menu-label">Copy link</span></button>`,
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="open-browser"><span class="context-menu-icon" aria-hidden="true">${svgIcons.external}</span><span class="context-menu-label">Open in browser</span></button>`,
+                '<div class="context-menu-separator" role="separator"></div>',
+                `<button type="button" class="context-menu-item is-danger" role="menuitem" aria-haspopup="dialog" data-menu-action="delete-section"><span class="context-menu-icon" aria-hidden="true">${svgIcons.trash}</span><span class="context-menu-label">Delete section…</span></button>`,
+            ].join("");
+        } else {
+            const starsUnavailable = state.overview.starred_document_ids === null;
+            const isStarred = !starsUnavailable && getStarredDocumentIds(state.overview).includes(id);
+            const starLabel = isStarred ? "Remove from Starred" : "Star";
+            const starIcon = isStarred ? svgIcons.starFill : svgIcons.starOutline;
+            const isOverviewDoc = kind === "overview" || (state.overview.noodle?.overview_document_id && id === state.overview.noodle.overview_document_id);
+            els.sidebarContextMenu.innerHTML = [
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="toggle-star"${starsUnavailable ? " disabled" : ""}><span class="context-menu-icon" aria-hidden="true">${starIcon}</span><span class="context-menu-label">${esc(starLabel)}</span></button>`,
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="rename"><span class="context-menu-icon" aria-hidden="true">${svgIcons.pencil}</span><span class="context-menu-label">Rename</span></button>`,
+                !isOverviewDoc
+                    ? `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="add-subpage"><span class="context-menu-icon" aria-hidden="true">${svgIcons.plus}</span><span class="context-menu-label">Add subpage</span></button>`
+                    : "",
+                '<div class="context-menu-separator" role="separator"></div>',
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="copy-link"><span class="context-menu-icon" aria-hidden="true">${svgIcons.link}</span><span class="context-menu-label">Copy link</span></button>`,
+                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="open-browser"><span class="context-menu-icon" aria-hidden="true">${svgIcons.external}</span><span class="context-menu-label">Open in browser</span></button>`,
+            ].join("");
+        }
+
+        els.sidebarContextMenu.hidden = false;
+        if (anchorPoint) {
+            positionFloatingMenu(els.sidebarContextMenu, anchorPoint);
+        } else if (anchorEl) {
+            const rect = anchorEl.getBoundingClientRect();
+            positionFloatingMenu(els.sidebarContextMenu, { x: rect.left, y: rect.bottom + 4 });
+        } else {
+            positionFloatingMenu(els.sidebarContextMenu, { x: 24, y: 80 });
+        }
+
+        if (focusFirst) {
+            els.sidebarContextMenu.querySelector(".context-menu-item:not(:disabled)")?.focus({ preventScroll: true });
+        }
+    }
+
+    function startInlineRename({ kind, id, title, source = "pages" }) {
+        if (!state.overview || !id) return;
+        closeSidebarContextMenu();
+        state.renamingRow = {
+            kind,
+            id,
+            initialTitle: title || "",
+            draftTitle: title || "",
+            source,
+            saving: false,
+            cancelled: false,
+        };
+        buildSidebar({ force: true });
+        const inputEl = document.getElementById("sidebar-inline-rename-input");
+        if (inputEl) {
+            inputEl.focus({ preventScroll: true });
+            inputEl.select?.();
+        }
+    }
+
+    function escapeAttrSelectorValue(raw) {
+        const str = String(raw ?? "");
+        return typeof globalThis.CSS?.escape === "function"
+            ? globalThis.CSS.escape(str)
+            : str.replace(/["\\]/g, "\\$&");
+    }
+
+    function cancelInlineRename({ restoreFocus = true } = {}) {
+        if (!state.renamingRow || state.renamingRow.saving) return;
+        const prev = state.renamingRow;
+        prev.cancelled = true;
+        state.renamingRow = null;
+        buildSidebar({ force: true });
+        if (restoreFocus && els.sidebarNav) {
+            const safeId = escapeAttrSelectorValue(prev.id);
+            const selector = prev.source === "starred"
+                ? `[data-starred-item][data-select-id="${safeId}"]`
+                : `[data-select-id="${safeId}"]:not([data-starred-item])`;
+            els.sidebarNav.querySelector(selector)?.focus({ preventScroll: true });
+        }
+    }
+
+    async function commitInlineRename() {
+        const renameSession = state.renamingRow;
+        if (!renameSession || renameSession.saving || renameSession.cancelled || !state.overview) return;
+        const inputEl = document.getElementById("sidebar-inline-rename-input");
+        const nextTitle = String(inputEl?.value ?? renameSession.draftTitle ?? "").replace(/[\r\n]+/g, " ").trim();
+        if (!nextTitle || nextTitle === renameSession.initialTitle.trim()) {
+            cancelInlineRename({ restoreFocus: true });
+            return;
+        }
+        const originScope = getNoodleStorageScope(state.overview);
+        const expectedTargetUrl = state.overview?.targetUrl || null;
+        renameSession.saving = true;
+        state.mutatingSidebar = true;
+        interruptInFlightOverviewRefresh();
+        if (inputEl) inputEl.disabled = true;
+        setSyncState("syncing", "Saving");
+        let succeeded = false;
+        try {
+            const res = await apiFetch("/api/doc-metadata", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    id: renameSession.id,
+                    title: nextTitle,
+                    ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
+                }),
+            });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
+            const updatedTitle = res?.document?.title || res?.doc?.title || nextTitle;
+            state.renamingRow = null;
+            applyUpdatedTitleInSidebar(renameSession.id, updatedTitle);
+            if (state.doc && state.doc.id === renameSession.id) {
+                state.doc.title = updatedTitle;
+                if (state.doc.raw) state.doc.raw.title = updatedTitle;
+                if (!state.isEditing) {
+                    if (els.pageHeaderTitle) els.pageHeaderTitle.textContent = updatedTitle;
+                    const docTitleEl = els.contentContainer?.querySelector(".doc-title");
+                    if (docTitleEl) docTitleEl.textContent = updatedTitle;
+                }
+            } else if (state.htmlDoc && state.htmlDoc.id === renameSession.id) {
+                state.htmlDoc.title = updatedTitle;
+                if (els.pageHeaderTitle) els.pageHeaderTitle.textContent = updatedTitle;
+            } else if (state.selected?.id === renameSession.id && els.pageHeaderTitle) {
+                els.pageHeaderTitle.textContent = updatedTitle;
+            }
+            buildSidebar({ force: true });
+            const safeRenameId = escapeAttrSelectorValue(renameSession.id);
+            const focusSelector = renameSession.source === "starred"
+                ? `[data-starred-item][data-select-id="${safeRenameId}"]`
+                : `[data-select-id="${safeRenameId}"]:not([data-starred-item])`;
+            els.sidebarNav?.querySelector(focusSelector)?.focus({ preventScroll: true });
+            setSyncState("", "Live");
+            succeeded = true;
+        } catch (error) {
+            state.renamingRow = null;
+            if (state.overview && getNoodleStorageScope(state.overview) === originScope) {
+                buildSidebar({ force: true });
+                surfaceActionError("Could not rename item", error);
+            }
+        } finally {
+            state.mutatingSidebar = false;
+            if (state.pendingRefreshAfterSave && succeeded) {
+                state.pendingRefreshAfterSave = false;
+                refreshAll({ preserveScroll: true });
+            }
+        }
+    }
+
+    async function handleUpdateSectionField(sectionId, patch) {
+        if (!state.overview || !sectionId || state.mutatingSidebar) return;
+        const originScope = getNoodleStorageScope(state.overview);
+        const expectedTargetUrl = state.overview?.targetUrl || null;
+        state.mutatingSidebar = true;
+        interruptInFlightOverviewRefresh();
+        setSyncState("syncing", "Saving");
+        let succeeded = false;
+        try {
+            const response = await apiFetch(`/api/sections/${encodeURIComponent(sectionId)}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    ...patch,
+                    ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
+                }),
+            });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
+            const updatedSection = response?.section || response?.document || {};
+            const targetRow = (state.overview.docs || []).find((d) => d?.id === sectionId);
+            if (targetRow) {
+                if (Object.hasOwn(patch, "status")) {
+                    targetRow.status = Object.hasOwn(updatedSection, "status") ? updatedSection.status : patch.status;
+                }
+                if (Object.hasOwn(patch, "color")) {
+                    targetRow.color = Object.hasOwn(updatedSection, "color") ? updatedSection.color : patch.color;
+                }
+            }
+            buildSidebar({ force: true });
+            if (state.selected?.kind === "section" && state.selected?.id === sectionId && !state.isEditing) {
+                state.loadedContentKey = null;
+                await loadSelectedContent({ preserveScroll: true, gen: state.contentGen });
+            }
+            setSyncState("", "Live");
+            succeeded = true;
+        } catch (error) {
+            if (state.overview && getNoodleStorageScope(state.overview) === originScope) {
+                surfaceActionError("Could not update section", error);
+            }
+        } finally {
+            state.mutatingSidebar = false;
+            if (state.pendingRefreshAfterSave && succeeded) {
+                state.pendingRefreshAfterSave = false;
+                refreshAll({ preserveScroll: true });
+            }
+        }
+    }
+
+    function closeSectionDeleteDialog({ restoreFocus = false } = {}) {
+        const prev = state.deleteSectionDialog;
+        state.deleteSectionDialog = null;
+        if (els.sectionDeleteBackdrop) {
+            els.sectionDeleteBackdrop.hidden = true;
+            els.sectionDeleteBackdrop.innerHTML = "";
+        }
+        if (restoreFocus && prev?.triggerEl?.isConnected && typeof prev.triggerEl.focus === "function") {
+            prev.triggerEl.focus({ preventScroll: true });
+        }
+    }
+
+    function openSectionDeleteDialog(sectionId, sectionTitle, triggerEl = null) {
+        if (!els.sectionDeleteBackdrop || !state.overview || !sectionId) return;
+        const docs = Array.isArray(state.overview.docs) ? state.overview.docs : [];
+        const descendantIds = collectSectionDescendantPageIds(docs, sectionId);
+        const hasChildren = descendantIds.length > 0;
+        state.deleteSectionDialog = {
+            sectionId,
+            sectionTitle: sectionTitle || "Untitled section",
+            descendantIds,
+            triggerEl,
+            deleting: false,
+            error: null,
+        };
+        const countPhrase = descendantIds.length === 1 ? "1 page" : `${descendantIds.length} pages`;
+        const descText = hasChildren
+            ? `This section contains ${countPhrase}. Choose whether to keep its pages at the top level of this Noodle or permanently delete them.`
+            : "This empty section will be permanently deleted.";
+        const actionsHtml = hasChildren
+            ? `
+                <button type="button" class="btn" id="section-delete-cancel-btn">Cancel</button>
+                <button type="button" class="btn" data-delete-section-confirm="promote">Keep pages</button>
+                <button type="button" class="btn btn-danger" data-delete-section-confirm="delete">Delete section and pages</button>
+            `
+            : `
+                <button type="button" class="btn" id="section-delete-cancel-btn">Cancel</button>
+                <button type="button" class="btn btn-danger" data-delete-section-confirm="promote">Delete section</button>
+            `;
+
+        els.sectionDeleteBackdrop.innerHTML = `
+            <div class="modal-dialog" id="section-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="section-delete-title" aria-describedby="section-delete-desc">
+                <h2 class="modal-title" id="section-delete-title">Delete "${esc(state.deleteSectionDialog.sectionTitle)}"?</h2>
+                <p class="modal-description" id="section-delete-desc">${esc(descText)}</p>
+                <div id="section-delete-error-slot"></div>
+                <div class="modal-actions">
+                    ${actionsHtml}
+                </div>
+            </div>
+        `;
+        els.sectionDeleteBackdrop.hidden = false;
+        els.sectionDeleteBackdrop.querySelector("#section-delete-cancel-btn")?.focus({ preventScroll: true });
+    }
+
+    async function confirmDeleteSection(strategy) {
+        const dialogState = state.deleteSectionDialog;
+        if (!dialogState || dialogState.deleting || !state.overview) return;
+        if (strategy !== "promote" && strategy !== "delete") return;
+        const originScope = getNoodleStorageScope(state.overview);
+        const expectedTargetUrl = state.overview?.targetUrl || "";
+        dialogState.deleting = true;
+        state.mutatingSidebar = true;
+        interruptInFlightOverviewRefresh();
+        for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
+            btn.disabled = true;
+        }
+        setSyncState("syncing", "Saving");
+        try {
+            const params = new URLSearchParams({
+                descendants: strategy,
+                ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
+            });
+            await apiFetch(`/api/sections/${encodeURIComponent(dialogState.sectionId)}?${params.toString()}`, {
+                method: "DELETE",
+            });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                closeSectionDeleteDialog();
+                return;
+            }
+            const deletedDescendantSet = new Set(dialogState.descendantIds);
+            state.collapsedSectionIds.delete(dialogState.sectionId);
+            persistCollapsedSections();
+            state.unsavedDrafts.delete(dialogState.sectionId);
+            if (strategy === "delete") {
+                for (const childId of deletedDescendantSet) {
+                    state.expandedDocIds.delete(childId);
+                    state.collapsedDocIds.delete(childId);
+                    state.unsavedDrafts.delete(childId);
+                }
+                persistDocExpansion();
+            }
+            const wasSelectedSection = state.selected?.kind === "section" && state.selected?.id === dialogState.sectionId;
+            const wasDeletedDescendant = strategy === "delete" &&
+                state.selected?.kind === "doc" &&
+                deletedDescendantSet.has(state.selected.id);
+            closeSectionDeleteDialog();
+
+            if (wasSelectedSection || wasDeletedDescendant) {
+                hideSelectionPill();
+                state.isEditing = false;
+                state.editSession = null;
+                state.savedLinkRange = null;
+                state.doc = null;
+                state.htmlDoc = null;
+                state.contentCommitted = false;
+                state.loadedContentKey = null;
+                state.selected = {
+                    kind: "overview",
+                    id: state.overview?.noodle?.overview_document_id || null,
+                    pageType: "document",
+                    title: state.overview?.noodle?.title || "",
+                };
+                state.pendingSelectionSync = true;
+                state.mutatingSidebar = false;
+                await refreshAll({ preserveScroll: false, announceSelection: true });
+                return;
+            }
+            state.mutatingSidebar = false;
+            await refreshAll({ preserveScroll: true });
+        } catch (error) {
+            dialogState.deleting = false;
+            state.mutatingSidebar = false;
+            for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
+                btn.disabled = false;
+            }
+            setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
+            const errSlot = document.getElementById("section-delete-error-slot");
+            if (errSlot) {
+                errSlot.innerHTML = `<div class="error-banner" role="alert">${esc(error?.message || "Could not delete section.")}</div>`;
             }
         }
     }
@@ -3917,9 +5029,41 @@ function initViewerApp() {
     }
 
     els.sidebarNav.addEventListener("click", (event) => {
+        if (event.target.closest("#sidebar-inline-rename-input")) {
+            return;
+        }
+
+        const moreBtn = event.target.closest("[data-row-menu-kind]");
+        if (moreBtn) {
+            event.preventDefault();
+            event.stopPropagation();
+            const rowKind = moreBtn.getAttribute("data-row-menu-kind");
+            const rowId = moreBtn.getAttribute("data-row-menu-id");
+            if (
+                state.contextMenu &&
+                !els.sidebarContextMenu?.hidden &&
+                state.contextMenu.triggerEl === moreBtn
+            ) {
+                closeSidebarContextMenu({ restoreFocus: true });
+                return;
+            }
+            openSidebarContextMenu({
+                kind: rowKind,
+                id: rowId,
+                pageType: moreBtn.getAttribute("data-row-menu-type") || (rowKind === "section" ? "section" : "document"),
+                title: moreBtn.getAttribute("data-row-menu-title") || "",
+                source: "pages",
+                anchorEl: moreBtn,
+                triggerEl: moreBtn,
+                focusFirst: true,
+            });
+            return;
+        }
+
         const createRootBtn = event.target.closest("[data-create-doc-root]");
         if (createRootBtn) {
             event.preventDefault();
+            closeSidebarContextMenu();
             handleCreateDoc(null);
             return;
         }
@@ -3927,6 +5071,7 @@ function initViewerApp() {
         const createChildBtn = event.target.closest("[data-create-doc-parent]");
         if (createChildBtn) {
             event.preventDefault();
+            closeSidebarContextMenu();
             const parentId = createChildBtn.getAttribute("data-create-doc-parent") || null;
             handleCreateDoc(parentId);
             return;
@@ -3934,6 +5079,7 @@ function initViewerApp() {
 
         const sectionToggle = event.target.closest("[data-toggle-section-id]");
         if (sectionToggle) {
+            closeSidebarContextMenu();
             const sectionId = sectionToggle.getAttribute("data-toggle-section-id");
             if (sectionId) {
                 if (state.collapsedSectionIds.has(sectionId)) {
@@ -3949,6 +5095,7 @@ function initViewerApp() {
 
         const docToggle = event.target.closest("[data-toggle-doc-children]");
         if (docToggle) {
+            closeSidebarContextMenu();
             const docId = docToggle.getAttribute("data-toggle-doc-children");
             if (docId) {
                 const currentlyExpanded = docToggle.getAttribute("aria-expanded") === "true";
@@ -3967,6 +5114,7 @@ function initViewerApp() {
 
         const button = event.target.closest("[data-select-kind]");
         if (!button) return;
+        closeSidebarContextMenu();
         const kind = button.getAttribute("data-select-kind");
         const id = button.getAttribute("data-select-id") || null;
         const pageType = button.getAttribute("data-select-type") || (kind === "section" ? "section" : "document");
@@ -3978,6 +5126,242 @@ function initViewerApp() {
                 : undefined;
         handleSelectItem({ kind, id, pageType, title, source });
     });
+
+    els.sidebarNav.addEventListener("contextmenu", (event) => {
+        if (els.sidebar.classList.contains("compact-rail")) return;
+        const starredBtn = event.target.closest("[data-starred-item]");
+        if (starredBtn) {
+            const id = starredBtn.getAttribute("data-select-id") || "";
+            if (!id) return;
+            event.preventDefault();
+            openSidebarContextMenu({
+                kind: starredBtn.getAttribute("data-select-kind") || "doc",
+                id,
+                pageType: starredBtn.getAttribute("data-select-type") || "document",
+                title: starredBtn.getAttribute("data-select-title") || "",
+                source: "starred",
+                anchorPoint: { x: event.clientX, y: event.clientY },
+                triggerEl: starredBtn,
+                focusFirst: true,
+            });
+            return;
+        }
+        const pageRow = event.target.closest(".nav-tree-row[data-page-row-id]");
+        if (pageRow && !pageRow.classList.contains("is-renaming")) {
+            const id = pageRow.getAttribute("data-page-row-id") || "";
+            const itemBtn = pageRow.querySelector("[data-select-kind]");
+            if (!id) return;
+            event.preventDefault();
+            openSidebarContextMenu({
+                kind: "doc",
+                id,
+                pageType: itemBtn?.getAttribute("data-select-type") || "document",
+                title: itemBtn?.getAttribute("data-select-title") || "",
+                source: "pages",
+                anchorPoint: { x: event.clientX, y: event.clientY },
+                triggerEl: itemBtn || pageRow,
+                focusFirst: true,
+            });
+            return;
+        }
+        const sectionRow = event.target.closest(".nav-section-row[data-section-row-id]");
+        if (sectionRow && !sectionRow.classList.contains("is-renaming")) {
+            const id = sectionRow.getAttribute("data-section-row-id") || "";
+            const headerBtn = sectionRow.querySelector("[data-select-kind]");
+            if (!id) return;
+            event.preventDefault();
+            openSidebarContextMenu({
+                kind: "section",
+                id,
+                pageType: "section",
+                title: headerBtn?.getAttribute("data-select-title") || "",
+                source: "pages",
+                anchorPoint: { x: event.clientX, y: event.clientY },
+                triggerEl: headerBtn || sectionRow,
+                focusFirst: true,
+            });
+        }
+    });
+
+    els.sidebarNav.addEventListener("input", (event) => {
+        if (event.target?.id === "sidebar-inline-rename-input" && state.renamingRow) {
+            state.renamingRow.draftTitle = event.target.value;
+        }
+    });
+
+    els.sidebarNav.addEventListener("keydown", (event) => {
+        if (event.target?.id === "sidebar-inline-rename-input" && state.renamingRow) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                commitInlineRename();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelInlineRename({ restoreFocus: true });
+            }
+        }
+    });
+
+    els.sidebarNav.addEventListener("focusout", (event) => {
+        if (event.target?.id === "sidebar-inline-rename-input" && state.renamingRow && !state.renamingRow.saving && !state.renamingRow.cancelled) {
+            cancelInlineRename({ restoreFocus: false });
+        }
+    });
+
+    els.sidebarNav.addEventListener("scroll", () => {
+        if (state.contextMenu) {
+            closeSidebarContextMenu();
+        }
+    }, { passive: true });
+
+    if (els.sidebarContextMenu) {
+        els.sidebarContextMenu.addEventListener("pointerover", (event) => {
+            const submenuTrigger = event.target.closest("[data-menu-submenu]");
+            if (submenuTrigger) {
+                const subKind = submenuTrigger.getAttribute("data-menu-submenu");
+                if (els.sidebarSubmenu?.hidden || els.sidebarSubmenu?.getAttribute("data-submenu-kind") !== subKind) {
+                    openSidebarSubmenu(subKind, submenuTrigger, { focusFirst: false });
+                }
+                return;
+            }
+            const regularItem = event.target.closest("[data-menu-action]");
+            if (regularItem) {
+                closeSidebarSubmenu();
+            }
+        });
+
+        els.sidebarContextMenu.addEventListener("click", async (event) => {
+            const submenuTrigger = event.target.closest("[data-menu-submenu]");
+            if (submenuTrigger) {
+                event.preventDefault();
+                event.stopPropagation();
+                openSidebarSubmenu(submenuTrigger.getAttribute("data-menu-submenu"), submenuTrigger, { focusFirst: true });
+                return;
+            }
+            const actionBtn = event.target.closest("[data-menu-action]");
+            if (!actionBtn || actionBtn.disabled || !state.contextMenu) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const ctx = { ...state.contextMenu };
+            const action = actionBtn.getAttribute("data-menu-action");
+            closeSidebarContextMenu();
+
+            if (action === "toggle-star") {
+                await handleToggleStar(ctx.id);
+            } else if (action === "rename") {
+                startInlineRename(ctx);
+            } else if (action === "add-subpage" || action === "add-page") {
+                await handleCreateDoc(ctx.id);
+            } else if (action === "copy-link") {
+                const linkUrl = resolveSidebarItemWebUrl(ctx.kind, ctx.id);
+                await writeTextToClipboard(linkUrl);
+            } else if (action === "open-browser") {
+                const linkUrl = resolveSidebarItemWebUrl(ctx.kind, ctx.id);
+                window.open(linkUrl, "_blank", "noopener,noreferrer");
+            } else if (action === "delete-section") {
+                openSectionDeleteDialog(ctx.id, ctx.title, ctx.triggerEl);
+            }
+        });
+
+        els.sidebarContextMenu.addEventListener("keydown", (event) => {
+            const items = Array.from(els.sidebarContextMenu.querySelectorAll(".context-menu-item:not(:disabled)"));
+            if (items.length === 0) return;
+            const activeItem = event.target.closest(".context-menu-item");
+            const currIdx = items.indexOf(activeItem);
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeSidebarContextMenu({ restoreFocus: true });
+                return;
+            }
+            if (event.key === "ArrowRight" && activeItem?.hasAttribute("data-menu-submenu")) {
+                event.preventDefault();
+                event.stopPropagation();
+                openSidebarSubmenu(activeItem.getAttribute("data-menu-submenu"), activeItem, { focusFirst: true });
+                return;
+            }
+            if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                event.preventDefault();
+                event.stopPropagation();
+                let nextIdx = 0;
+                if (event.key === "Home") nextIdx = 0;
+                else if (event.key === "End") nextIdx = items.length - 1;
+                else if (event.key === "ArrowDown") nextIdx = currIdx === -1 ? 0 : (currIdx + 1) % items.length;
+                else nextIdx = currIdx <= 0 ? items.length - 1 : currIdx - 1;
+                items[nextIdx]?.focus({ preventScroll: true });
+            }
+        });
+    }
+
+    if (els.sidebarSubmenu) {
+        els.sidebarSubmenu.addEventListener("click", async (event) => {
+            const statusBtn = event.target.closest("[data-section-status]");
+            if (statusBtn && state.contextMenu) {
+                event.preventDefault();
+                event.stopPropagation();
+                const sectionId = state.contextMenu.id;
+                const rawVal = statusBtn.getAttribute("data-section-status") || "";
+                const nextStatus = rawVal || null;
+                closeSidebarContextMenu({ restoreFocus: true });
+                await handleUpdateSectionField(sectionId, { status: nextStatus });
+                return;
+            }
+            const colorBtn = event.target.closest("[data-section-color]");
+            if (colorBtn && state.contextMenu) {
+                event.preventDefault();
+                event.stopPropagation();
+                const sectionId = state.contextMenu.id;
+                const rawVal = colorBtn.getAttribute("data-section-color") || "";
+                const nextColor = rawVal || null;
+                closeSidebarContextMenu({ restoreFocus: true });
+                await handleUpdateSectionField(sectionId, { color: nextColor });
+            }
+        });
+
+        els.sidebarSubmenu.addEventListener("keydown", (event) => {
+            const items = Array.from(els.sidebarSubmenu.querySelectorAll(".context-menu-item:not(:disabled)"));
+            const activeItem = event.target.closest(".context-menu-item");
+            const currIdx = items.indexOf(activeItem);
+            if (event.key === "Escape" || event.key === "ArrowLeft") {
+                event.preventDefault();
+                event.stopPropagation();
+                const subKind = els.sidebarSubmenu.getAttribute("data-submenu-kind");
+                closeSidebarSubmenu();
+                els.sidebarContextMenu?.querySelector(`[data-menu-submenu="${subKind}"]`)?.focus({ preventScroll: true });
+                return;
+            }
+            if (items.length > 0 && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                event.preventDefault();
+                event.stopPropagation();
+                let nextIdx = 0;
+                if (event.key === "Home") nextIdx = 0;
+                else if (event.key === "End") nextIdx = items.length - 1;
+                else if (event.key === "ArrowDown") nextIdx = currIdx === -1 ? 0 : (currIdx + 1) % items.length;
+                else nextIdx = currIdx <= 0 ? items.length - 1 : currIdx - 1;
+                items[nextIdx]?.focus({ preventScroll: true });
+            }
+        });
+    }
+
+    if (els.sectionDeleteBackdrop) {
+        els.sectionDeleteBackdrop.addEventListener("click", (event) => {
+            if (event.target === els.sectionDeleteBackdrop && !state.deleteSectionDialog?.deleting) {
+                closeSectionDeleteDialog({ restoreFocus: true });
+                return;
+            }
+            if (event.target.closest("#section-delete-cancel-btn") && !state.deleteSectionDialog?.deleting) {
+                event.preventDefault();
+                closeSectionDeleteDialog({ restoreFocus: true });
+                return;
+            }
+            const confirmBtn = event.target.closest("[data-delete-section-confirm]");
+            if (confirmBtn) {
+                event.preventDefault();
+                confirmDeleteSection(confirmBtn.getAttribute("data-delete-section-confirm"));
+            }
+        });
+    }
 
     if (els.starPageBtn) {
         els.starPageBtn.addEventListener("click", () => {
@@ -4157,11 +5541,17 @@ function initViewerApp() {
     });
 
     els.mainPane.addEventListener("scroll", () => {
+        if (state.contextMenu) {
+            closeSidebarContextMenu();
+        }
         if (!state.pendingSelectionRange) return;
         positionSelectionPill(state.pendingSelectionRange);
     }, { passive: true });
 
     window.addEventListener("resize", () => {
+        if (state.contextMenu) {
+            closeSidebarContextMenu();
+        }
         if (!state.pendingSelectionRange) return;
         positionSelectionPill(state.pendingSelectionRange);
     });
@@ -4663,8 +6053,14 @@ function initViewerApp() {
     });
 
     document.addEventListener("pointerdown", (event) => {
-        if (!state.isEditing) return;
         const target = event.target;
+        if (
+            state.contextMenu &&
+            !target?.closest?.("#sidebar-context-menu, #sidebar-context-submenu, [data-row-menu-kind]")
+        ) {
+            closeSidebarContextMenu();
+        }
+        if (!state.isEditing) return;
         if (!target?.closest?.(".toolbar-menu-anchor")) {
             closeHeadingMenu();
         }
@@ -4674,6 +6070,18 @@ function initViewerApp() {
     });
 
     document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            if (state.deleteSectionDialog && !state.deleteSectionDialog.deleting && els.sectionDeleteBackdrop && !els.sectionDeleteBackdrop.hidden) {
+                event.preventDefault();
+                closeSectionDeleteDialog({ restoreFocus: true });
+                return;
+            }
+            if (state.contextMenu && els.sidebarContextMenu && !els.sidebarContextMenu.hidden) {
+                event.preventDefault();
+                closeSidebarContextMenu({ restoreFocus: true });
+                return;
+            }
+        }
         if (!state.isEditing && event.key === "Escape" && els.selectionHandoffPill && !els.selectionHandoffPill.hidden) {
             event.preventDefault();
             hideSelectionPill();
@@ -4705,14 +6113,34 @@ function initViewerApp() {
     presencePoller = createPresencePoller({
         fetchPresence: () => apiFetch("/api/presence"),
         getTargetState: () => state.overview,
-        isBusy: () => state.loading || state.savingTask || state.togglingStar || Boolean(state.editSession?.saving),
+        isBusy: () => state.loading || state.savingTask || state.togglingStar || state.mutatingSidebar || Boolean(state.editSession?.saving),
         isDocumentHidden: () => Boolean(document.hidden),
         isSidebarVisible,
         onPresenceUpdated: () => buildSidebar(),
     });
 
+    focusRefreshController = createFocusRefreshController({
+        isIdle: () => Boolean(
+            state.overview &&
+            !state.loading &&
+            !state.savingTask &&
+            !state.isEditing &&
+            !state.creatingDoc &&
+            !state.togglingStar &&
+            !state.mutatingSidebar &&
+            !isRenamingOrMenuOpen(),
+        ),
+        isDocumentHidden: () => Boolean(document.hidden),
+        onRefresh: () => refreshAll({ preserveScroll: true, quiet: true }),
+    });
+
+    window.addEventListener("focus", () => {
+        focusRefreshController.onWindowFocus();
+    });
+
     document.addEventListener("visibilitychange", () => {
         presencePoller.onVisibilityChange();
+        focusRefreshController.onVisibilityChange();
     });
 
     if (typeof EventSource === "function" && token) {
@@ -4731,6 +6159,10 @@ function initViewerApp() {
                         refreshAll({ preserveScroll: true, announceSelection: Boolean(state.selected) });
                     }
                 } else if (payload.type === "target_updated") {
+                    closeSidebarContextMenu();
+                    closeSectionDeleteDialog();
+                    state.renamingRow = null;
+                    focusRefreshController?.reset();
                     persistActiveDraftIfDirty();
                     resetSelectionSyncForTargetChange();
                     hideSelectionPill();

@@ -99,6 +99,9 @@ export function renderViewerHtml({
             </button>
         </div>
     </main>
+    <div class="sidebar-context-menu" id="sidebar-context-menu" role="menu" aria-label="Sidebar item actions" hidden></div>
+    <div class="sidebar-submenu" id="sidebar-context-submenu" role="menu" aria-label="Section options" hidden></div>
+    <div class="modal-backdrop" id="section-delete-backdrop" hidden></div>
 </div>
 <script type="module" src="/assets/viewer-app.mjs"></script>
 </body>

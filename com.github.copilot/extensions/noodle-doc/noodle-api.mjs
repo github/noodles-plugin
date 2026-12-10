@@ -7,6 +7,11 @@ const uuidPattern = /^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/;
 const supportedPageTypes = new Set(["document", "html", "corkboard", "doodle"]);
 const supportedFetchDocTypes = new Set(["document", "section", "html", "corkboard", "doodle"]);
 const supportedCreateDocTypes = new Set(["document", "section", "corkboard", "html"]);
+export const supportedSectionStatuses = ["planned", "in_progress", "at_risk", "complete"];
+export const supportedSectionColors = ["blue", "green", "yellow", "orange", "red", "purple", "gray"];
+const supportedSectionStatusSet = new Set(supportedSectionStatuses);
+const supportedSectionColorSet = new Set(supportedSectionColors);
+const supportedDescendantStrategies = new Set(["promote", "delete"]);
 export const maxSelectedPassageQuoteChars = 4000;
 export const maxSelectedPassageAffixChars = 120;
 
@@ -369,6 +374,8 @@ export function createNoodleApiClient({
             if (envelopeKey && Array.isArray(data?.[envelopeKey])) return data[envelopeKey];
             if (Array.isArray(data?.participations)) return data.participations;
             if (Array.isArray(data?.status_updates)) return data.status_updates;
+            if (Array.isArray(data?.sub_decisions)) return data.sub_decisions;
+            if (Array.isArray(data?.entries)) return data.entries;
             return [];
         } catch (error) {
             if (error instanceof NoodleApiError && error.status === 401) {
@@ -523,8 +530,23 @@ export function createNoodleApiClient({
         async fetchDecision(target, decisionId) {
             const safeDecisionId = validateIdSegment(decisionId, "decision ID");
             const encodedId = encodeURIComponent(safeDecisionId);
-            const { data: decision } = await requestWorkstreamJson(target, `/decisions/${encodedId}`, "read Noodle decision");
-            return { kind: "decision", decision };
+            const { basePath, data: decision } = await requestWorkstreamJson(
+                target,
+                `/decisions/${encodedId}`,
+                "read Noodle decision",
+            );
+            const rawEntries = await requestOptionalCollection(
+                `${basePath}/decisions/${encodedId}/sub-decisions?has_markdown=true`,
+                "list Noodle decision entries",
+                { allowForbidden: true, allowTransientFailure: true, envelopeKey: "sub_decisions" },
+            );
+            const entries = Array.isArray(rawEntries) ? rawEntries : [];
+            return {
+                kind: "decision",
+                decision,
+                entries,
+                sub_decisions: entries,
+            };
         },
 
         async fetchStatusUpdate(target, statusUpdateId) {
@@ -577,11 +599,14 @@ export function createNoodleApiClient({
         },
 
         async updateNoodleDocTitle(target, documentId, titleOrOptions = {}) {
-            const safeDocId = validateDocumentUuid(documentId);
+            const safeDocId = validateIdSegment(documentId, "document ID");
             const rawTitle = typeof titleOrOptions === "string" ? titleOrOptions : titleOrOptions?.title;
             const trimmedTitle = typeof rawTitle === "string" ? rawTitle.trim() : "";
             if (!trimmedTitle) {
                 throw new NoodleApiError("Document title must be a non-empty string.", 400);
+            }
+            if (trimmedTitle.length > 255) {
+                throw new NoodleApiError("Document title must be between 1 and 255 characters.", 400);
             }
             const encodedDocId = encodeURIComponent(safeDocId);
             const { data } = await requestWorkstreamJson(
@@ -595,6 +620,67 @@ export function createNoodleApiClient({
 
         async updateDocTitle(target, documentId, titleOrOptions = {}) {
             return this.updateNoodleDocTitle(target, documentId, titleOrOptions);
+        },
+
+        async updateSection(target, sectionId, options = {}) {
+            const safeSectionId = validateIdSegment(sectionId, "section ID");
+            if (!options || typeof options !== "object" || Array.isArray(options)) {
+                throw new NoodleApiError("Provide status or color to update.", 400);
+            }
+            const hasStatus = Object.hasOwn(options, "status") && options.status !== undefined;
+            const hasColor = Object.hasOwn(options, "color") && options.color !== undefined;
+            const hasTargetDate = Object.hasOwn(options, "target_date") && options.target_date !== undefined;
+            if (!hasStatus && !hasColor && !hasTargetDate) {
+                throw new NoodleApiError("Provide status or color to update.", 400);
+            }
+            const body = {};
+            if (hasStatus) {
+                if (options.status !== null && (typeof options.status !== "string" || !supportedSectionStatusSet.has(options.status))) {
+                    throw new NoodleApiError("Invalid section status.", 400);
+                }
+                body.status = options.status;
+            }
+            if (hasColor) {
+                if (options.color !== null && (typeof options.color !== "string" || !supportedSectionColorSet.has(options.color))) {
+                    throw new NoodleApiError("Invalid section color.", 400);
+                }
+                body.color = options.color;
+            }
+            if (hasTargetDate) {
+                if (
+                    options.target_date !== null &&
+                    (typeof options.target_date !== "string" ||
+                        !/^\d{4}-\d{2}-\d{2}$/.test(options.target_date) ||
+                        Number.isNaN(Date.parse(`${options.target_date}T00:00:00Z`)))
+                ) {
+                    throw new NoodleApiError("Invalid section target_date.", 400);
+                }
+                body.target_date = options.target_date;
+            }
+            const encodedSectionId = encodeURIComponent(safeSectionId);
+            const { data } = await requestWorkstreamJson(
+                target,
+                `/sections/${encodedSectionId}`,
+                "update Noodle section",
+                { method: "PATCH", body },
+            );
+            return data;
+        },
+
+        async deleteSection(target, sectionId, options = {}) {
+            const safeSectionId = validateIdSegment(sectionId, "section ID");
+            const descendants = typeof options === "string" ? options : options?.descendants;
+            if (typeof descendants !== "string" || !supportedDescendantStrategies.has(descendants)) {
+                throw new NoodleApiError("descendants must be promote or delete.", 400);
+            }
+            const encodedSectionId = encodeURIComponent(safeSectionId);
+            const { data } = await requestWorkstreamJson(
+                target,
+                `/sections/${encodedSectionId}?descendants=${encodeURIComponent(descendants)}`,
+                "delete Noodle section",
+                { method: "DELETE" },
+            );
+            return data;
         },
 
         async patchNoodleDoc(target, documentId, options = {}) {
