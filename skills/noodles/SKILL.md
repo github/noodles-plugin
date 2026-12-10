@@ -77,8 +77,29 @@ Markdown. If the outcome is uncertain, list the updates before trying again.
 If an error says the update was created, don't publish again; read it with
 the `status_update_id` given in the error. If the tool is unavailable, report
 that the update was not posted. Do not edit the home Doc or create a Page
-instead. To change a published update, don't post a second one unless the
-user asks for that.
+instead.
+
+### Editing an existing Update
+
+Pass the entry's `id` from `noodle_list_status_updates` as
+`status_update_id`. Edit the update in place. Don't post a second update or
+use Doc or Page tools to change it.
+
+- To change the title, status badge, or both, use `noodle_update_status_update`
+  and send only the requested fields. If a combined change fails, the title
+  may already be saved. Reread with `noodle_get_status_update` and retry only
+  what still needs to change.
+- To edit the body, read it with `noodle_get_status_update`, then use
+  `noodle_edit_status_update_markdown`. Prefer `operation.type: replace_passage`
+  with `old_markdown` that matches exactly once and the approved `new_markdown`.
+  Use `operation.type: replace_document` with the new `markdown` to fill an
+  empty body, or to replace the whole body on explicit request. Before
+  replacing a non-empty body, explain that replacement removes inline comment
+  highlights and confirm. Pass the read's `base_sequence` as
+  `expected_base_sequence`. An empty replacement clears the body but keeps
+  the update. If GitHub refuses whole-body replacement, don't resend it;
+  report the refusal and offer a passage edit instead. The result contains
+  only `base_sequence` and `changed`; reread to see the Markdown.
 
 ### Editing Markdown
 
@@ -86,11 +107,13 @@ Read the Doc with `noodle_get_doc`, then pass its `base_sequence` to
 `noodle_edit_doc_markdown` (including `0` for a blank Doc). Use
 `replace_passage` with text that matches exactly once, including Markdown
 syntax and escaping. Reserve `replace_document` for filling a blank Doc or
-iterating on a brand-new draft: it removes inline comment highlights.
+iterating on a brand-new draft: it removes inline comment highlights. Use
+the same rules for decision Markdown.
 
-On `409` or a passage-not-found refusal, reread once, revise the edit, and
-get approval before writing again. If the same refusal returns or the error
-says not to retry, stop and report it. Use the same rules for decision Markdown.
+For Docs, decisions, and status updates, on `409` or a passage-not-found
+refusal, reread the affected entry once, revise the edit, and get approval
+before writing again. If the same refusal returns or the error says not to
+retry, stop and report it.
 
 If a tool is unavailable or fails, report the operation and specific error.
 Continue unrelated work without bypassing the configured connection.
