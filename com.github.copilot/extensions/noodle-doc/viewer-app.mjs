@@ -1190,7 +1190,7 @@ const passageInterBlockContainers = new Set([
     "DIV", "ARTICLE", "SECTION", "UL", "OL", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR",
 ]);
 
-function buildContainerPassageMap(containerEl, range = null) {
+function buildContainerPassageMap(containerEl, range = null, { trackSegments = false } = {}) {
     const startContainer = range?.startContainer ?? null;
     const startOffset = range?.startOffset ?? 0;
     const endContainer = range?.endContainer ?? null;
@@ -1228,19 +1228,6 @@ function buildContainerPassageMap(containerEl, range = null) {
                 if (node === endContainer) selEnd = buf.length;
                 return;
             }
-            const rawOffsets = [];
-            let norm = "";
-            for (let r = 0; r < rawVal.length; r++) {
-                if (rawVal[r] === "\r" && rawVal[r + 1] === "\n") {
-                    rawOffsets.push(r);
-                    norm += "\n";
-                    r++;
-                } else {
-                    rawOffsets.push(r);
-                    norm += rawVal[r];
-                }
-            }
-            rawOffsets.push(rawVal.length);
             const bufStart = buf.length;
             if (node === startContainer) {
                 const clamped = Math.max(0, Math.min(rawVal.length, Number(startOffset) || 0));
@@ -1250,14 +1237,31 @@ function buildContainerPassageMap(containerEl, range = null) {
                 const clamped = Math.max(0, Math.min(rawVal.length, Number(endOffset) || 0));
                 selEnd = bufStart + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
             }
-            buf += norm;
-            if (norm.length > 0) {
-                segments.push({
-                    node,
-                    bufStart,
-                    bufEnd: buf.length,
-                    rawOffsets,
-                });
+            if (trackSegments) {
+                const rawOffsets = [];
+                let norm = "";
+                for (let r = 0; r < rawVal.length; r++) {
+                    if (rawVal[r] === "\r" && rawVal[r + 1] === "\n") {
+                        rawOffsets.push(r);
+                        norm += "\n";
+                        r++;
+                    } else {
+                        rawOffsets.push(r);
+                        norm += rawVal[r];
+                    }
+                }
+                rawOffsets.push(rawVal.length);
+                buf += norm;
+                if (norm.length > 0) {
+                    segments.push({
+                        node,
+                        bufStart,
+                        bufEnd: buf.length,
+                        rawOffsets,
+                    });
+                }
+            } else {
+                buf += rawVal.replace(/\r\n/g, "\n");
             }
             return;
         }
@@ -1349,7 +1353,7 @@ export function resolvePassageRangeInContainer(containerEl, passage, doc = globa
     const prefix = String(passage.prefix ?? "").replace(/\r\n/g, "\n");
     const suffix = String(passage.suffix ?? "").replace(/\r\n/g, "\n");
 
-    const { buf, segments } = buildContainerPassageMap(containerEl);
+    const { buf, segments } = buildContainerPassageMap(containerEl, null, { trackSegments: true });
     if (!buf || segments.length === 0) return null;
 
     let bestIdx = -1;
@@ -2125,9 +2129,10 @@ function initViewerApp() {
         })();
     }
 
-    function notifySelection(selection) {
+    function notifySelection(selection, { pushAttachment = false } = {}) {
         if (!selection || !state.activeTargetUrl) return Promise.resolve();
         const noodleUrlValue = state.overview?.noodleUrl || "";
+        const carryPush = Boolean(pushAttachment || queuedSelectionEntry?.payload?.pushAttachment);
         queuedSelectionEntry = {
             epoch: targetEpoch,
             contentGen: state.contentGen,
@@ -2137,6 +2142,7 @@ function initViewerApp() {
                 ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
                 ...(selection.title ? { title: selection.title } : {}),
                 ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
+                ...(selection.selectedPassage ? { pushAttachment: carryPush } : {}),
                 targetUrl: state.activeTargetUrl,
                 ...(noodleUrlValue ? { noodleUrl: noodleUrlValue } : {}),
             },
@@ -2705,9 +2711,12 @@ function initViewerApp() {
                 const serialized = serializeEditableDomToMarkdown(surfaceEl, { sourceMarkdown: baselineMd });
                 const eol = state.editSession.initialMarkdown.includes("\r\n") ? "\r\n" : "\n";
                 const normalizedSerialized = eol === "\r\n" ? serialized.replace(/\r?\n/g, "\r\n") : serialized;
-                const endsWithNewline = baselineMd.endsWith("\r\n") || baselineMd.endsWith("\n");
-                const trailingNewline = endsWithNewline && !normalizedSerialized.endsWith("\n") ? eol : "";
-                state.editSession.markdown = normalizedSerialized ? normalizedSerialized + trailingNewline : "";
+                const trailingMatch = /(?:\r?\n)+$/.exec(baselineMd);
+                const baselineSuffix = trailingMatch
+                    ? (eol === "\r\n" ? trailingMatch[0].replace(/\r?\n/g, "\r\n") : trailingMatch[0].replace(/\r\n/g, "\n"))
+                    : "";
+                const strippedBody = normalizedSerialized.replace(/(?:\r?\n)+$/, "");
+                state.editSession.markdown = strippedBody ? strippedBody + baselineSuffix : "";
                 state.editSession.bodyDirty = true;
                 state.editSession.liveDomDirty = false;
             }
@@ -3989,7 +3998,7 @@ function initViewerApp() {
         }
         setSyncState("syncing", "Saving");
         try {
-            await notifySelection(state.selected);
+            await notifySelection(state.selected, { pushAttachment: true });
             if (originEpoch !== targetEpoch) return;
             setSyncState("", "Live");
         } catch {

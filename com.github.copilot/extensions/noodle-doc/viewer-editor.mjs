@@ -1229,22 +1229,20 @@ export function queryActiveToolbarState(surfaceEl, doc = globalThis.document, wi
         blockTag = "P";
     }
 
-    let cmdBold = false;
-    let cmdItalic = false;
-    let cmdStrike = false;
-    try {
-        cmdBold = Boolean(doc?.queryCommandState?.("bold"));
-        cmdItalic = Boolean(doc?.queryCommandState?.("italic"));
-        cmdStrike = Boolean(doc?.queryCommandState?.("strikeThrough"));
-    } catch {
-        // ignore queryCommandState failures
+    let cmdBold = null;
+    let cmdItalic = null;
+    let cmdStrike = null;
+    if (typeof doc?.queryCommandState === "function") {
+        try { cmdBold = Boolean(doc.queryCommandState("bold")); } catch { cmdBold = null; }
+        try { cmdItalic = Boolean(doc.queryCommandState("italic")); } catch { cmdItalic = null; }
+        try { cmdStrike = Boolean(doc.queryCommandState("strikeThrough")); } catch { cmdStrike = null; }
     }
 
     return {
         blockTag,
-        bold: hasStrong || cmdBold,
-        italic: hasEm || cmdItalic,
-        strikeThrough: hasStrike || cmdStrike,
+        bold: cmdBold !== null ? cmdBold : hasStrong,
+        italic: cmdItalic !== null ? cmdItalic : hasEm,
+        strikeThrough: cmdStrike !== null ? cmdStrike : hasStrike,
         "inline-code": hasInlineCode,
         blockquote: hasBlockquote,
         "code-block": hasPre,
@@ -1320,8 +1318,18 @@ export function executeWysiwygCommand(cmd, {
         const sel = win?.getSelection?.();
         const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
         if (range && !range.collapsed && typeof surfaceEl.querySelectorAll === "function" && typeof range.intersectsNode === "function") {
+            const isBoundaryEndOnly = (blockEl) => {
+                if (range.endOffset !== 0) return false;
+                if (range.endContainer === blockEl) return true;
+                let n = range.endContainer;
+                while (n && n !== blockEl) {
+                    if (n.previousSibling) return false;
+                    n = n.parentNode;
+                }
+                return n === blockEl;
+            };
             for (const candidate of surfaceEl.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, pre, blockquote")) {
-                if (range.intersectsNode(candidate)) {
+                if (range.intersectsNode(candidate) && !isBoundaryEndOnly(candidate)) {
                     selectedBlocks.push(candidate);
                 }
             }

@@ -4705,7 +4705,7 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
         selectedPassage: passagePayload,
     });
 
-    // Re-reporting the identical passage on background refresh does not push a duplicate pill
+    // Re-reporting the identical passage on background refresh (pushAttachment: false) does not push a duplicate pill
     const repeatRes = await fetch(`${origin}/api/select`, {
         method: "POST",
         headers: {
@@ -4718,10 +4718,50 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
             pageType: "document",
             title: "Spec Doc",
             selectedPassage: passagePayload,
+            pushAttachment: false,
         }),
     });
     assert.equal(repeatRes.status, 200);
     assert.equal(pushedAttachments.length, 1);
+
+    // Explicit "Add to chat" click (pushAttachment: true) re-pushes the composer pill even for the same passage
+    const explicitReattachRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+            pushAttachment: true,
+        }),
+    });
+    assert.equal(explicitReattachRes.status, 200);
+    assert.equal(pushedAttachments.length, 2);
+
+    // Attaching a passage on a Decision labels its payload with decision_id rather than document_id
+    const decisionPassageRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "decision",
+            id: "dec-99",
+            title: "Auth Policy",
+            selectedPassage: passagePayload,
+            pushAttachment: true,
+        }),
+    });
+    assert.equal(decisionPassageRes.status, 200);
+    assert.equal(pushedAttachments.length, 3);
+    assert.equal(pushedAttachments[2].attachments[0].payload.decision_id, "dec-99");
+    assert.equal(pushedAttachments[2].attachments[0].payload.document_id, undefined);
 
     // Throwing sendAttachmentsToMessage never fails POST /api/select
     throwOnPush = true;

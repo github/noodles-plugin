@@ -166,11 +166,17 @@ export function createDocCanvas({
             nextPassage.quote,
             60,
         );
+        const selectionKind = nextSelection?.kind || updatedTarget?.activeSelection?.kind || "doc";
         const selectionId = nextSelection?.id || updatedTarget?.locator?.document_id || undefined;
+        const idField = selectionKind === "decision"
+            ? "decision_id"
+            : selectionKind === "status_update"
+                ? "status_update_id"
+                : "document_id";
         const payload = {
             url: updatedTarget.url,
             noodleUrl: updatedTarget.noodleUrl,
-            ...(selectionId ? { document_id: selectionId } : {}),
+            ...(selectionId ? { [idField]: selectionId } : {}),
             ...(docTitle ? { title: docTitle } : {}),
             selectedPassage: nextPassage,
         };
@@ -199,6 +205,7 @@ export function createDocCanvas({
         updatedTarget,
         hasExplicit,
         nextSelection,
+        options,
     }) {
         if (panelServers.get(instanceId) !== serverEntry || !openTargets.has(instanceId)) {
             return undefined;
@@ -214,12 +221,16 @@ export function createDocCanvas({
         );
         const nextPassage = nextSelection?.selectedPassage ?? updatedTarget?.selectedPassage ?? null;
         const prevPassage = prevTarget?.selectedPassage ?? null;
-        const shouldPushAttachment = Boolean(
+        const hasValidPassage = Boolean(
             hasExplicit &&
             nextPassage &&
             typeof nextPassage.quote === "string" &&
-            nextPassage.quote.trim() &&
-            !isSameSelectedPassage(prevPassage, nextPassage),
+            nextPassage.quote.trim(),
+        );
+        const shouldPushAttachment = hasValidPassage && (
+            options && typeof options.pushAttachment === "boolean"
+                ? options.pushAttachment
+                : !isSameSelectedPassage(prevPassage, nextPassage)
         );
         if (!shouldPushAttachment) {
             return persistPromise;
@@ -313,7 +324,7 @@ export function createDocCanvas({
                         onNoodleMutated: (mutatedTarget) => {
                             broadcastPeerPanelsForNoodle(instanceId, mutatedTarget);
                         },
-                        onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) =>
+                        onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection, options) =>
                             handleActiveTargetChanged({
                                 ts,
                                 instanceId,
@@ -322,6 +333,7 @@ export function createDocCanvas({
                                 updatedTarget,
                                 hasExplicit,
                                 nextSelection,
+                                options,
                             }),
                     });
 
@@ -472,7 +484,7 @@ export function createDocCanvas({
                             onNoodleMutated: (mutatedTarget) => {
                                 broadcastPeerPanelsForNoodle(ctx.instanceId, mutatedTarget);
                             },
-                            onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) =>
+                            onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection, options) =>
                                 handleActiveTargetChanged({
                                     ts,
                                     instanceId: ctx.instanceId,
@@ -481,6 +493,7 @@ export function createDocCanvas({
                                     updatedTarget,
                                     hasExplicit,
                                     nextSelection,
+                                    options,
                                 }),
                         });
                         if (pendingOpens.get(ctx.instanceId) !== token) {

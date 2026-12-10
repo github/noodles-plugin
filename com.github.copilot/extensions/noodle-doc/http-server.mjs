@@ -600,10 +600,20 @@ export async function startNoodleCanvasServer({
                         writeJson(res, 409, { error: "Target changed before selection was applied." });
                         return;
                     }
+                    const pushAttachment = body.pushAttachment === true
+                        ? true
+                        : body.pushAttachment === false
+                            ? false
+                            : undefined;
                     activeSelection = validateSelectionInput(body);
                     hasExplicitSelection = true;
                     const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
-                    await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
+                    await onActiveTargetChanged?.(
+                        updatedTarget,
+                        true,
+                        activeSelection,
+                        pushAttachment !== undefined ? { pushAttachment } : undefined,
+                    );
                     writeJson(res, 200, {
                         ok: true,
                         target: updatedTarget,

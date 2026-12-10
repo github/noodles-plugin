@@ -462,6 +462,10 @@ body {
     .nav-row-add-btn {
         opacity: 1;
     }
+
+    .nav-tree-row > .nav-item {
+        padding-right: 28px;
+    }
 }
 
 .nav-row-add-btn:hover {
