@@ -378,6 +378,17 @@ export async function startNoodleCanvasServer({
                         return;
                     }
                     const body = await readJsonBody(req);
+                    const expectedTargetUrl = body.expectedTargetUrl ?? body.expected_target_url;
+                    if (expectedTargetUrl !== undefined && expectedTargetUrl !== null && expectedTargetUrl !== "") {
+                        if (typeof expectedTargetUrl !== "string") {
+                            writeJson(res, 400, { error: "Invalid expectedTargetUrl." });
+                            return;
+                        }
+                        if (expectedTargetUrl !== currentTarget?.url || requestTarget?.url !== currentTarget?.url) {
+                            writeJson(res, 409, { error: "The Noodle Canvas target changed. Refresh before creating a page." });
+                            return;
+                        }
+                    }
                     const created = await apiClient.createDoc(requestTarget, {
                         title: body.title ?? "Untitled",
                         type: body.type ?? "document",

@@ -832,6 +832,16 @@ function initViewerApp() {
         els.syncLabel.textContent = label;
     }
 
+    function interruptInFlightOverviewRefresh() {
+        state.overviewGen++;
+        if (state.loading) {
+            state.loading = false;
+            state.pendingRefreshAfterSave = true;
+            return true;
+        }
+        return false;
+    }
+
     function syncStarPageButton(docId, kind) {
         if (!els.starPageBtn) return;
         const canStar = Boolean(docId) && (kind === "doc" || kind === "overview");
@@ -1376,7 +1386,7 @@ function initViewerApp() {
 
         submittedSession.saving = true;
         submittedSession.error = null;
-        state.overviewGen++;
+        interruptInFlightOverviewRefresh();
         const saveContentGen = ++state.contentGen;
         updateEditModeBanners();
         setEditorBusy(true);
@@ -1843,7 +1853,7 @@ function initViewerApp() {
     }
 
     async function refreshAll({ preserveScroll = true, announceSelection = false, forceRehydrateSelection = false } = {}) {
-        if ((state.savingTask || state.editSession?.saving) && !forceRehydrateSelection) {
+        if ((state.savingTask || state.editSession?.saving || state.togglingStar) && !forceRehydrateSelection) {
             state.pendingRefreshAfterSave = true;
             return;
         }
@@ -1984,6 +1994,7 @@ function initViewerApp() {
     async function handleCreateDoc(parentDocumentId = null) {
         if (!state.overview || state.creatingDoc) return;
         const originScope = getNoodleStorageScope(state.overview);
+        const expectedTargetUrl = state.overview?.targetUrl || null;
         state.creatingDoc = true;
         persistActiveDraftIfDirty();
         setSyncState("syncing", "Creating");
@@ -1995,6 +2006,7 @@ function initViewerApp() {
                     title: "Untitled",
                     type: "document",
                     parent_document_id: parentDocumentId || null,
+                    ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
                 }),
             });
             if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
@@ -2076,14 +2088,17 @@ function initViewerApp() {
         if (!docId) return;
         const originScope = getNoodleStorageScope(state.overview);
         const currentlyStarred = getStarredDocumentIds(state.overview).includes(docId);
-        state.overviewGen++;
+        const interruptedRefresh = interruptInFlightOverviewRefresh();
         state.togglingStar = true;
         els.starPageBtn.disabled = true;
+        let starSucceeded = false;
+        let scopeChanged = false;
         try {
             const response = await apiFetch(`/api/starred-docs/${encodeURIComponent(docId)}`, {
                 method: currentlyStarred ? "DELETE" : "PUT",
             });
             if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                scopeChanged = true;
                 return;
             }
             const nextStarredIds = Array.isArray(response?.starred_document_ids)
@@ -2101,11 +2116,16 @@ function initViewerApp() {
                 state.selected.source = "pages";
             }
             buildSidebar();
+            if (interruptedRefresh && !state.pendingRefreshAfterSave) {
+                setSyncState("", "Live");
+            }
+            starSucceeded = true;
         } catch (error) {
             if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                scopeChanged = true;
                 return;
             }
-            setSyncState("error", "Error");
+            setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
             const bannerEl = document.getElementById("doc-inline-banner");
             if (bannerEl) {
                 bannerEl.innerHTML = `
@@ -2121,6 +2141,12 @@ function initViewerApp() {
                 ? (state.selected?.id || null)
                 : null;
             syncStarPageButton(currentDocId, currentKind);
+            if (!scopeChanged && state.pendingRefreshAfterSave && !state.savingTask && !state.editSession?.saving) {
+                state.pendingRefreshAfterSave = false;
+                if (starSucceeded) {
+                    refreshAll({ preserveScroll: true });
+                }
+            }
         }
     }
 
@@ -2474,7 +2500,7 @@ function initViewerApp() {
 
         const activeDocId = previousDoc.id;
         const taskSaveId = ++state.taskSaveId;
-        state.overviewGen++;
+        interruptInFlightOverviewRefresh();
         const startContentGen = ++state.contentGen;
         const shouldRestoreFocus = document.activeElement === checkbox;
         state.savingTask = true;
@@ -2585,7 +2611,7 @@ function initViewerApp() {
     presencePoller = createPresencePoller({
         fetchPresence: () => apiFetch("/api/presence"),
         getTargetState: () => state.overview,
-        isBusy: () => state.loading || state.savingTask || Boolean(state.editSession?.saving),
+        isBusy: () => state.loading || state.savingTask || state.togglingStar || Boolean(state.editSession?.saving),
         isDocumentHidden: () => Boolean(document.hidden),
         isSidebarVisible,
         onPresenceUpdated: () => buildSidebar(),

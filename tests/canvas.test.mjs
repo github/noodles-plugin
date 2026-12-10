@@ -3248,10 +3248,47 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
         body: JSON.stringify({ title: "Untitled", type: "document", parent_document_id: "sec-1" }),
     });
     assert.equal(createSubRes.status, 201);
-    assert.deepEqual(createdPayloads, [
-        { title: "Untitled", type: "document", parent_document_id: null },
-        { title: "Untitled", type: "document", parent_document_id: "sec-1" },
-    ]);
+    const createWithMatchingTargetRes = await fetch(`${origin}/api/docs`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            title: "Untitled",
+            type: "document",
+            parent_document_id: null,
+            expectedTargetUrl: noodleUrl,
+        }),
+    });
+    assert.equal(createWithMatchingTargetRes.status, 201);
+    assert.equal((await createWithMatchingTargetRes.json()).document.id, "created-3");
+
+    const createInvalidExpectedTargetRes = await fetch(`${origin}/api/docs`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            title: "Untitled",
+            type: "document",
+            parent_document_id: null,
+            expectedTargetUrl: 123,
+        }),
+    });
+    assert.equal(createInvalidExpectedTargetRes.status, 400);
+
+    // Switching panel to another Noodle causes stale expectedTargetUrl to fail with 409 without calling createDoc.
+    const otherNoodleUrl = "https://github.com/planning-tracking/noodles/example-org/99";
+    await app.open("panel", otherNoodleUrl);
+    const staleCreateRes = await fetch(`${origin}/api/docs`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            title: "Untitled",
+            type: "document",
+            parent_document_id: null,
+            expectedTargetUrl: noodleUrl,
+        }),
+    });
+    assert.equal(staleCreateRes.status, 409);
+    assert.equal(createdPayloads.length, 3, "Stale expectedTargetUrl must not invoke createDoc on the switched Noodle");
+    await app.open("panel", noodleUrl);
 
     const starPutRes = await fetch(`${origin}/api/starred-docs/doc-html`, {
         method: "PUT",
@@ -3315,28 +3352,41 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     ];
     let starredIds = [sectionDocId];
     let createdCounter = 0;
+    let holdNextOverview = false;
+    let notifyOverviewHeld = null;
+    let releaseHeldOverview = null;
 
     const server = await startNoodleCanvasServer({
         initialTarget: resolveDocContext(noodleUrl),
         apiClient: {
-            fetchNoodleOverview: async () => ({
-                owner: "example-org",
-                number: 42,
-                ownerType: "organization",
-                noodle: {
-                    id: "noodle-42",
+            fetchNoodleOverview: async () => {
+                const snapshotStars = [...starredIds];
+                if (holdNextOverview) {
+                    holdNextOverview = false;
+                    await new Promise((resolve) => {
+                        releaseHeldOverview = resolve;
+                        notifyOverviewHeld?.();
+                    });
+                }
+                return {
+                    owner: "example-org",
                     number: 42,
-                    title: "Platform Home",
-                    overview_document_id: homeDocId,
-                    html_url: "https://noodles.github.com/example-org/42",
-                    owner: { login: "example-org" },
-                },
-                docs: [...docs],
-                decisions: [{ id: "dec-1", title: "Ship Layer 1", status: "resolved" }],
-                statusUpdates: [{ id: "upd-1", title: "Friday Check-in", status: "on_track", author: { login: "juliekang" }, markdown: "Layer 1 ready." }],
-                agentParticipations: [],
-                starred_document_ids: [...starredIds],
-            }),
+                    ownerType: "organization",
+                    noodle: {
+                        id: "noodle-42",
+                        number: 42,
+                        title: "Platform Home",
+                        overview_document_id: homeDocId,
+                        html_url: "https://noodles.github.com/example-org/42",
+                        owner: { login: "example-org" },
+                    },
+                    docs: [...docs],
+                    decisions: [{ id: "dec-1", title: "Ship Layer 1", status: "resolved" }],
+                    statusUpdates: [{ id: "upd-1", title: "Friday Check-in", status: "on_track", author: { login: "juliekang" }, markdown: "Layer 1 ready." }],
+                    agentParticipations: [],
+                    starred_document_ids: snapshotStars,
+                };
+            },
             fetchDoc: async (_target, id, pageType) => {
                 if (id === sectionId) {
                     return {
@@ -3538,6 +3588,92 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.match(res.rootCreatedSelected, /Untitled/);
     assert.equal(res.sectionAutoExpanded, true);
     assert.equal(res.newSectionChildIndent, "44px");
+
+    // 6. Verify star toggle during an in-flight overview refresh restarts the interrupted refresh cleanly,
+    // preserves the updated stars over the stale pre-toggle overview, and clears "Syncing" / loading state.
+    const overviewHeld = new Promise((resolve) => {
+        notifyOverviewHeld = resolve;
+    });
+    holdNextOverview = true;
+    await sendCdp("Runtime.evaluate", {
+        awaitPromise: false,
+        returnByValue: true,
+        expression: `document.getElementById("refresh-btn").click()`,
+    }, cdpSession);
+    await overviewHeld;
+
+    // Trigger star toggle while refreshAll is actively awaiting /api/noodle, then release the stale overview response.
+    const starDuringRefreshPromise = sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (predicate, label = "UI condition") => {
+                    const deadline = performance.now() + 5000;
+                    while (!predicate()) {
+                        if (performance.now() > deadline) {
+                            throw new Error(\`Timed out waiting for \${label}\`);
+                        }
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+                const syncStatusBeforeClick = !document.getElementById("sync-status")?.hidden;
+                const starBtn = document.getElementById("star-page-btn");
+                starBtn.click();
+                await waitFor(
+                    () => starBtn.getAttribute("aria-pressed") === "true" && !starBtn.disabled && document.getElementById("sync-status")?.hidden,
+                    "star toggle + restarted refresh completion",
+                );
+                return {
+                    syncStatusBeforeClick,
+                    syncHiddenAfter: Boolean(document.getElementById("sync-status")?.hidden),
+                    starredIdsAfterRace: [...document.querySelectorAll("[data-starred-item]")].map((el) => el.getAttribute("data-select-id")),
+                };
+            })()
+        `,
+    }, cdpSession);
+    releaseHeldOverview();
+    const raceEval = await starDuringRefreshPromise;
+    assert.equal(raceEval.exceptionDetails, undefined);
+    assert.equal(raceEval.result.value.syncStatusBeforeClick, true);
+    assert.equal(raceEval.result.value.syncHiddenAfter, true);
+    assert.deepEqual(raceEval.result.value.starredIdsAfterRace, [
+        sectionDocId,
+        "99999999-9999-9999-9999-999999999992",
+    ]);
+
+    // 7. Verify viewer sends expectedTargetUrl on + page creation so a server target switch before SSE arrives rejects with 409.
+    const countBeforeConflict = createdCounter;
+    const conflictEval = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const origFetch = window.fetch.bind(window);
+                let capturedCreateBody = null;
+                window.fetch = async (input, init) => {
+                    if (String(input) === "/api/docs" && init?.method === "POST") {
+                        capturedCreateBody = JSON.parse(init.body);
+                    }
+                    return origFetch(input, init);
+                };
+                document.getElementById("create-root-page-btn").click();
+                const deadline = performance.now() + 5000;
+                while (!capturedCreateBody) {
+                    if (performance.now() > deadline) throw new Error("Timed out waiting for /api/docs POST");
+                    await new Promise((r) => requestAnimationFrame(r));
+                }
+                while (!document.getElementById("sync-status")?.hidden) {
+                    if (performance.now() > deadline) throw new Error("Timed out waiting for create settle");
+                    await new Promise((r) => requestAnimationFrame(r));
+                }
+                return capturedCreateBody;
+            })()
+        `,
+    }, cdpSession);
+    assert.equal(conflictEval.exceptionDetails, undefined);
+    assert.equal(conflictEval.result.value.expectedTargetUrl, noodleUrl);
+    assert.equal(createdCounter, countBeforeConflict + 1);
 });
 
 
