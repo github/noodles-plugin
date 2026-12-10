@@ -324,17 +324,20 @@ export async function startNoodleCanvasServer({
                     }
                     const safeDocId = validateIdSegment(rawDocId, "document ID");
                     const requestedRev = searchParams.get("rev") ?? "";
-                    const cacheKey = `${currentTarget?.noodleUrl ?? ""}:${safeDocId}`;
+                    const requestTarget = currentTarget;
+                    const cacheKey = `${requestTarget?.noodleUrl ?? ""}:${safeDocId}`;
                     const cached = cachedHtmlDocs.get(cacheKey);
                     let rawHtml;
                     if (cached && (!requestedRev || cached.rev === requestedRev)) {
                         rawHtml = cached.html;
                     } else {
-                        const result = await apiClient.fetchDoc(currentTarget, safeDocId, "html");
+                        const result = await apiClient.fetchDoc(requestTarget, safeDocId, "html");
                         const doc = result?.document ?? {};
                         rawHtml = String(doc.html ?? "");
                         const fetchedRev = String(doc.base_sequence ?? doc.baseSequence ?? doc.updated_at ?? doc.updatedAt ?? "");
-                        cachedHtmlDocs.set(cacheKey, { html: rawHtml, rev: fetchedRev });
+                        if (currentTarget === requestTarget) {
+                            cachedHtmlDocs.set(cacheKey, { html: rawHtml, rev: fetchedRev });
+                        }
                     }
                     const body = formatHtmlPreviewDocument(rawHtml);
                     res.writeHead(200, {
@@ -417,14 +420,17 @@ export async function startNoodleCanvasServer({
                             return;
                         }
                         const safeDocId = validateIdSegment(docId, "document ID");
-                        const result = await apiClient.fetchDoc(currentTarget, safeDocId, pageType);
+                        const requestTarget = currentTarget;
+                        const result = await apiClient.fetchDoc(requestTarget, safeDocId, pageType);
                         if (result?.kind === "html") {
                             const doc = result.document ?? {};
                             const rev = String(doc.base_sequence ?? doc.baseSequence ?? doc.updated_at ?? doc.updatedAt ?? "");
-                            cachedHtmlDocs.set(`${currentTarget?.noodleUrl ?? ""}:${safeDocId}`, {
-                                html: String(doc.html ?? ""),
-                                rev,
-                            });
+                            if (currentTarget === requestTarget) {
+                                cachedHtmlDocs.set(`${requestTarget?.noodleUrl ?? ""}:${safeDocId}`, {
+                                    html: String(doc.html ?? ""),
+                                    rev,
+                                });
+                            }
                             writeJson(res, 200, {
                                 ...result,
                                 previewUrl: buildHtmlPreviewPath(safeDocId, doc),

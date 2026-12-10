@@ -4632,13 +4632,32 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 document.getElementById("cancel-edit-btn").click();
                 await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "exit edit mode");
 
-                // Re-select in read mode and click "Add to chat"
+                // Re-select in read mode, test fallback Copy Markdown quote when navigator.clipboard.writeText rejects, then click "Add to chat"
                 const readStrong = document.querySelector(".markdown-body strong");
                 const readRange = document.createRange();
                 readRange.selectNodeContents(readStrong);
                 sel.removeAllRanges();
+                sel.addRange(range);
+                sel.removeAllRanges();
                 sel.addRange(readRange);
                 await waitFor(() => !pill.hidden, "pill visible again in read mode");
+
+                const origClipboardWrite = navigator.clipboard?.writeText;
+                if (navigator.clipboard) {
+                    navigator.clipboard.writeText = async () => { throw new Error("Denied in webview"); };
+                }
+                const origExecCommand = document.execCommand;
+                document.execCommand = (cmd) => cmd === "copy" ? true : origExecCommand.call(document, cmd);
+                try {
+                    document.getElementById("selection-copy-quote-btn").click();
+                    await waitFor(() => document.getElementById("selection-copy-quote-btn")?.classList.contains("is-copied"), "copy fallback confirmation");
+                } finally {
+                    document.execCommand = origExecCommand;
+                    if (navigator.clipboard && origClipboardWrite) {
+                        navigator.clipboard.writeText = origClipboardWrite;
+                    }
+                }
+                const fallbackCopyPreservedPillAndRange = !pill.hidden && sel.toString() === "auto-populate the chat context";
 
                 document.getElementById("selection-add-to-chat-btn").click();
                 const chip = document.getElementById("header-selection-chip");
@@ -4648,6 +4667,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     restoredMaxWidth: containerCs.maxWidth,
                     pillVisibleAboveOrNearSelection,
                     hiddenDuringEdit,
+                    fallbackCopyPreservedPillAndRange,
                     pillHiddenAfterAttach: pill.hidden,
                     chipLabel: document.getElementById("header-selection-chip-label")?.textContent,
                 };
@@ -4660,6 +4680,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     assert.equal(s1.restoredMaxWidth, "700px");
     assert.equal(s1.pillVisibleAboveOrNearSelection, true);
     assert.equal(s1.hiddenDuringEdit, true);
+    assert.equal(s1.fallbackCopyPreservedPillAndRange, true);
     assert.equal(s1.pillHiddenAfterAttach, true);
     assert.equal(s1.chipLabel, 'Selected: "auto-populate the chat context"');
 

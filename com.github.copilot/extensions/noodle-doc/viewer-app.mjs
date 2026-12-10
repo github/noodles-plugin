@@ -2968,6 +2968,8 @@ function initViewerApp() {
             if (targetUrlChanged) {
                 persistActiveDraftIfDirty();
                 resetSelectionSyncForTargetChange();
+                hideSelectionPill();
+                setMainPaneFullBleed(false);
                 state.confirmedPassage = null;
                 syncHeaderSelectionChip();
                 state.isEditing = false;
@@ -3083,9 +3085,6 @@ function initViewerApp() {
             const committed = await loadSelectedContent({ preserveScroll: false, gen });
             if (!committed || gen !== state.contentGen) return;
             state.contentCommitted = true;
-            await notifySelection(state.selected);
-            if (gen !== state.contentGen) return;
-            setSyncState("", "Live");
         } catch (error) {
             if (gen !== state.contentGen) return;
             if (prevSelected) {
@@ -3101,6 +3100,15 @@ function initViewerApp() {
                     <strong>Could not load page:</strong> ${esc(error.message || "Unknown error")}
                 </div>
             `;
+            return;
+        }
+        try {
+            await notifySelection(state.selected);
+            if (gen !== state.contentGen) return;
+            setSyncState("", "Live");
+        } catch {
+            if (gen !== state.contentGen) return;
+            setSyncState("error", "Error");
         }
     }
 
@@ -3433,7 +3441,7 @@ function initViewerApp() {
     }
 
     async function handleClearAttachedSelection() {
-        if (!state.confirmedPassage || !state.activeTargetUrl || !state.selected) return;
+        if (!state.confirmedPassage || !state.contentCommitted || !state.activeTargetUrl || !state.selected) return;
         const originEpoch = targetEpoch;
         const { selectedPassage: _removed, ...restSelected } = state.selected;
         state.selected = restSelected;
@@ -3461,6 +3469,14 @@ function initViewerApp() {
             }
         }
         if (typeof document.execCommand === "function" && document.body) {
+            const prevActive = document.activeElement;
+            const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+            const savedRanges = [];
+            if (sel) {
+                for (let i = 0; i < sel.rangeCount; i++) {
+                    savedRanges.push(sel.getRangeAt(i).cloneRange());
+                }
+            }
             const ta = document.createElement("textarea");
             ta.value = text;
             ta.setAttribute("readonly", "");
@@ -3473,6 +3489,23 @@ function initViewerApp() {
                 return Boolean(document.execCommand("copy"));
             } finally {
                 ta.remove();
+                if (sel && savedRanges.length > 0) {
+                    try {
+                        sel.removeAllRanges();
+                        for (const r of savedRanges) {
+                            sel.addRange(r);
+                        }
+                    } catch {
+                        // ignore selection restoration errors
+                    }
+                }
+                if (prevActive && typeof prevActive.focus === "function" && prevActive.isConnected) {
+                    try {
+                        prevActive.focus({ preventScroll: true });
+                    } catch {
+                        // ignore focus restoration errors
+                    }
+                }
             }
         }
         return false;
