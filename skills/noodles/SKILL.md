@@ -1,6 +1,6 @@
 ---
 name: noodles
-description: Work with GitHub Noodles, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle.
+description: Work with GitHub Noodles, status updates, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle.
 ---
 
 # Noodles
@@ -64,17 +64,56 @@ uncertain, check the current state before another attempt.
 - Before deleting a Section, confirm whether to move its descendants up or
   delete them. Read decision history before removing a transition.
 
+### Publishing to Updates
+
+The Updates feed belongs to the Noodle, not to a Page. Use
+`noodle_list_status_updates` (oldest first) to find entries and
+`noodle_get_status_update` to read one. Before publishing, show the target
+Noodle, status (`on_track`, `at_risk`, or `off_track`), title (or note that
+GitHub sets a default), and exact Markdown. Wait for approval, then call
+`noodle_create_status_update` once. If any detail changes, ask again. The
+result contains metadata only; read the update by its `id` to see the
+Markdown. If the outcome is uncertain, list the updates before trying again.
+If an error says the update was created, don't publish again; read it with
+the `status_update_id` given in the error. If the tool is unavailable, report
+that the update was not posted. Do not edit the home Doc or create a Page
+instead.
+
+### Editing an existing Update
+
+Pass the entry's `id` from `noodle_list_status_updates` as
+`status_update_id`. Edit the update in place. Don't post a second update or
+use Doc or Page tools to change it.
+
+- To change the title, status badge, or both, use `noodle_update_status_update`
+  and send only the requested fields. If a combined change fails, the title
+  may already be saved. Reread with `noodle_get_status_update` and retry only
+  what still needs to change.
+- To edit the body, read it with `noodle_get_status_update`, then use
+  `noodle_edit_status_update_markdown`. Prefer `operation.type: replace_passage`
+  with `old_markdown` that matches exactly once and the approved `new_markdown`.
+  Use `operation.type: replace_document` with the new `markdown` to fill an
+  empty body, or to replace the whole body on explicit request. Before
+  replacing a non-empty body, explain that replacement removes inline comment
+  highlights and confirm. Pass the read's `base_sequence` as
+  `expected_base_sequence`. An empty replacement clears the body but keeps
+  the update. If GitHub refuses whole-body replacement, don't resend it;
+  report the refusal and offer a passage edit instead. The result contains
+  only `base_sequence` and `changed`; reread to see the Markdown.
+
 ### Editing Markdown
 
 Read the Doc with `noodle_get_doc`, then pass its `base_sequence` to
 `noodle_edit_doc_markdown` (including `0` for a blank Doc). Use
 `replace_passage` with text that matches exactly once, including Markdown
 syntax and escaping. Reserve `replace_document` for filling a blank Doc or
-iterating on a brand-new draft: it removes inline comment highlights.
+iterating on a brand-new draft: it removes inline comment highlights. Use
+the same rules for decision Markdown.
 
-On `409` or a passage-not-found refusal, reread once, revise the edit, and
-get approval before writing again. If the same refusal returns or the error
-says not to retry, stop and report it. Use the same rules for decision Markdown.
+For Docs, decisions, and status updates, on `409` or a passage-not-found
+refusal, reread the affected entry once, revise the edit, and get approval
+before writing again. If the same refusal returns or the error says not to
+retry, stop and report it.
 
 If a tool is unavailable or fails, report the operation and specific error.
 Continue unrelated work without bypassing the configured connection.
