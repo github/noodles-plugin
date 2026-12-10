@@ -115,8 +115,6 @@ test("release packaging is architecture-neutral and complete", async (t) => {
         "skills/noodles/SKILL.md",
         ...(await readdir(join(root, "skills/noodles/reference"))).map((name) => `skills/noodles/reference/${name}`),
         "com.github.copilot/extensions/noodle-doc/manifest.json",
-        "com.github.copilot/extensions/noodle-doc/Fraunces-variable.woff2",
-        "com.github.copilot/extensions/noodle-doc/OFL.txt",
         "com.github.copilot/extensions/noodle-doc/viewer.css",
         ...["extension", "canvas", "doc-context", "target-store", "github-auth", "noodle-api", "http-server", "viewer-html", "viewer-app", "viewer-editor", "markdown-render"].map((name) =>
             `com.github.copilot/extensions/noodle-doc/${name}.mjs`),

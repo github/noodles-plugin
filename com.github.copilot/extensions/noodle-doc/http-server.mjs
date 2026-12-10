@@ -38,10 +38,6 @@ const staticAssets = new Map([
         url: new URL("./viewer.css", import.meta.url),
         contentType: "text/css; charset=utf-8",
     }],
-    ["/assets/Fraunces-variable.woff2", {
-        url: new URL("./Fraunces-variable.woff2", import.meta.url),
-        contentType: "font/woff2",
-    }],
     ["/assets/viewer-app.mjs", {
         url: new URL("./viewer-app.mjs", import.meta.url),
         contentType: "text/javascript; charset=utf-8",
@@ -604,10 +600,20 @@ export async function startNoodleCanvasServer({
                         writeJson(res, 409, { error: "Target changed before selection was applied." });
                         return;
                     }
+                    const pushAttachment = body.pushAttachment === true
+                        ? true
+                        : body.pushAttachment === false
+                            ? false
+                            : undefined;
                     activeSelection = validateSelectionInput(body);
                     hasExplicitSelection = true;
                     const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
-                    await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
+                    await onActiveTargetChanged?.(
+                        updatedTarget,
+                        true,
+                        activeSelection,
+                        pushAttachment !== undefined ? { pushAttachment } : undefined,
+                    );
                     writeJson(res, 200, {
                         ok: true,
                         target: updatedTarget,

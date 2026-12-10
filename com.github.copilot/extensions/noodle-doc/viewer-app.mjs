@@ -5,6 +5,7 @@ import {
     executeWysiwygCommand,
     getActiveBlockInSurface,
     markBlockDirty,
+    queryActiveToolbarState,
     renderWysiwygToolbarHtml,
     resolveEditorKeyShortcut,
     sanitizeLinkUrl,
@@ -38,9 +39,48 @@ function safeClassToken(value) {
     return /^[a-zA-Z0-9_-]+$/.test(token) ? token : "";
 }
 
+const sectionStatusLabels = {
+    planned: "Planned",
+    in_progress: "In progress",
+    at_risk: "At risk",
+    complete: "Complete",
+    on_track: "On track",
+    off_track: "Off track",
+    pending: "Pending",
+    resolved: "Resolved",
+};
+
+const sectionTargetDateFormatter = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+});
+
 function formatStatusLabel(status) {
     if (!status) return "";
     return String(status).replace(/_/g, " ");
+}
+
+export function formatSectionStatusLabel(status) {
+    const key = String(status ?? "").trim().toLowerCase();
+    if (!key) return "";
+    if (key in sectionStatusLabels) return sectionStatusLabels[key];
+    const words = key.replace(/_/g, " ");
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function formatSectionTargetDate(targetDate) {
+    const raw = String(targetDate ?? "").trim();
+    if (!raw) return "";
+    const isoMatch = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(raw);
+    if (isoMatch) {
+        const ms = Date.parse(`${isoMatch[1]}T00:00:00Z`);
+        if (!Number.isNaN(ms)) {
+            return sectionTargetDateFormatter.format(new Date(ms));
+        }
+    }
+    return raw;
 }
 
 export function groupAgentParticipations(overview) {
@@ -198,9 +238,10 @@ export const previewCspContent = [
 export const previewCspMeta = `<meta http-equiv="Content-Security-Policy" content="${previewCspContent}">`;
 
 const svgIcons = {
+    home: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M6.906.664a1.749 1.749 0 0 1 2.187 0l5.25 4.2c.415.332.657.835.657 1.367v7.019A1.75 1.75 0 0 1 13.25 15h-3.5a.75.75 0 0 1-.75-.75V9H7v5.25a.75.75 0 0 1-.75.75h-3.5A1.75 1.75 0 0 1 1 13.25V6.23c0-.531.242-1.034.657-1.366l5.25-4.2Zm1.25 1.171a.25.25 0 0 0-.312 0l-5.25 4.2a.25.25 0 0 0-.094.196v7.019c0 .138.112.25.25.25H5.5V8.25a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .75.75v5.25h2.75a.25.25 0 0 0 .25-.25V6.23a.25.25 0 0 0-.094-.195Z"></path></svg>',
     book: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"></path></svg>',
     scale: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.75.75V2h.985c.304 0 .603.08.867.231l1.29.736c.038.022.08.033.124.033h2.234a.75.75 0 0 1 0 1.5h-.427l2.111 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.006.005-.01.01-.045.04c-.21.176-.441.327-.686.45C14.556 10.78 13.88 11 13 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L12.178 4.5h-.162c-.305 0-.604-.079-.868-.231l-1.29-.736a.245.245 0 0 0-.124-.033H8.75V13h2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5h2.5V3.5h-.984a.245.245 0 0 0-.124.033l-1.289.737c-.265.15-.564.23-.869.23h-.162l2.112 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.016.015-.045.04c-.21.176-.441.327-.686.45C4.556 10.78 3.88 11 3 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L2.178 4.5H1.75a.75.75 0 0 1 0-1.5h2.234a.249.249 0 0 0 .125-.033l1.288-.737c.265-.15.564-.23.869-.23h.984V.75a.75.75 0 0 1 1.5 0Zm2.945 8.477c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L13 6.327Zm-10 0c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L3 6.327Z"></path></svg>',
-    activity: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 8a6.5 6.5 0 1 1 13 0 6.5 6.5 0 0 1-13 0ZM8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0Zm.75 4.75a.75.75 0 0 0-1.5 0v3.5a.75.75 0 0 0 .37.65l2.5 1.5a.75.75 0 1 0 .76-1.29L8.75 7.82V4.75Z"></path></svg>',
+    pulse: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2c.306 0 .582.187.696.471L10 10.731l1.304-3.26A.751.751 0 0 1 12 7h3.25a.75.75 0 0 1 0 1.5h-2.742l-1.812 4.528a.751.751 0 0 1-1.392 0L6 4.77 4.696 8.03A.75.75 0 0 1 4 8.5H.75a.75.75 0 0 1 0-1.5h2.742l1.812-4.529A.751.751 0 0 1 6 2Z"></path></svg>',
     doc: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"></path></svg>',
     board: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75C0 1.784.784 1 1.75 1ZM1.5 2.75v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25Z"></path></svg>',
     bookmark: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2.75C3 1.784 3.784 1 4.75 1h6.5c.966 0 1.75.784 1.75 1.75v11.5a.75.75 0 0 1-1.227.579L8 11.722l-3.773 3.107A.751.751 0 0 1 3 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.91l3.023-2.489a.75.75 0 0 1 .954 0l3.023 2.49V2.75a.25.25 0 0 0-.25-.25Z"></path></svg>',
@@ -302,7 +343,8 @@ export function renderSidebarNavHtml({
     overview,
     selected: rawSelected,
     collapsedSectionIds = new Set(),
-    collapsedDocIds = new Set(),
+    expandedDocIds = null,
+    collapsedDocIds = null,
 }) {
     if (!overview) return "";
 
@@ -335,7 +377,7 @@ export function renderSidebarNavHtml({
         <div class="workstream-top-nav">
             <button type="button" class="nav-item${isHomeActive ? " active" : ""}${homePresenceHtml ? " has-trailing" : ""}" id="noodle-home-btn" data-select-kind="overview" data-select-id="${esc(overviewId || "")}" data-select-title="${esc(noodleTitle)}" title="${esc(noodleTitle)}"${isHomeActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
-                    <span class="nav-row-icon noodle-book-icon" aria-hidden="true">${svgIcons.book}</span>
+                    <span class="nav-row-icon noodle-home-icon" aria-hidden="true">${svgIcons.home}</span>
                     <span class="nav-item-title" id="header-title">${esc(noodleTitle)}</span>
                 </span>
                 <span class="nav-item-trailing" id="home-presence-slot">${homePresenceHtml}</span>
@@ -351,7 +393,7 @@ export function renderSidebarNavHtml({
             </button>
             <button type="button" class="nav-item${statusUpdates.length > 0 ? " has-trailing" : ""}${isUpdatesActive ? " active" : ""}" id="nav-updates-btn" data-select-kind="updates" data-select-title="Updates" title="Updates"${isUpdatesActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
-                    <span class="nav-row-icon" aria-hidden="true">${svgIcons.activity}</span>
+                    <span class="nav-row-icon" aria-hidden="true">${svgIcons.pulse}</span>
                     <span class="nav-item-title">Updates</span>
                 </span>
                 <span class="nav-item-trailing">
@@ -372,7 +414,7 @@ export function renderSidebarNavHtml({
                 : renderPresencePills(participationsByDoc.get(item.id) || []);
             return `
                 <button type="button" class="nav-item${isStarredRowActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:calc(32px + 0 * 12px)" data-starred-item="true" data-select-kind="${esc(item.selectKind)}" data-select-id="${esc(item.id)}" data-select-type="${esc(item.pageType)}" data-select-title="${esc(item.title)}" title="${esc(item.title)}"${isStarredRowActive ? ' aria-current="page"' : ""}>
-                    <span class="nav-item-label">
+                    <span class="nav-item-label leaf-page-label">
                         <span class="nav-item-title">${esc(item.title)}</span>
                     </span>
                     <span class="nav-item-trailing">${presenceHtml}</span>
@@ -405,6 +447,10 @@ export function renderSidebarNavHtml({
         list.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     }
 
+    const activeAncestorDocIds = (selected.kind === "doc" && selected.id)
+        ? new Set(collectContainerChainForDoc(docs, selected.id).docIds)
+        : new Set();
+
     const pagesParts = [];
     const visited = new Set();
     function renderDocTree(parentId, depth) {
@@ -417,7 +463,12 @@ export function renderSidebarNavHtml({
             const pageType = doc.type || "document";
             const presenceHtml = renderPresencePills(participationsByDoc.get(doc.id) || []);
             const hasSubPages = (byParent.get(doc.id) || []).length > 0;
-            const isDocCollapsed = hasSubPages && collapsedDocIds.has(doc.id);
+            const isExplicitlyCollapsed = collapsedDocIds instanceof Set && collapsedDocIds.has(doc.id);
+            const isExplicitlyExpanded = expandedDocIds instanceof Set && expandedDocIds.has(doc.id);
+            const isDocExpanded = isExplicitlyCollapsed
+                ? false
+                : (isExplicitlyExpanded || activeAncestorDocIds.has(doc.id));
+            const isDocCollapsed = hasSubPages && !isDocExpanded;
             const paddingLeftStyle = `calc(32px + ${depth} * 12px)`;
             const toggleLeftStyle = `calc(6px + ${depth} * 12px)`;
             const docTitle = doc.title || "Untitled";
@@ -432,7 +483,7 @@ export function renderSidebarNavHtml({
                         </button>
                     ` : ""}
                     <button type="button" class="nav-item${isActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:${paddingLeftStyle}" data-select-kind="doc" data-select-id="${esc(doc.id)}" data-select-type="${esc(pageType)}" data-select-title="${esc(docTitle)}" title="${esc(docTitle)}"${isActive ? ' aria-current="page"' : ""}>
-                        <span class="nav-item-label">
+                        <span class="nav-item-label${hasSubPages ? "" : " leaf-page-label"}">
                             <span class="nav-item-title">${esc(docTitle)}</span>
                         </span>
                         <span class="nav-item-trailing">${presenceHtml}</span>
@@ -461,6 +512,15 @@ export function renderSidebarNavHtml({
         const isSectionActive = isSectionSelected && (selected.source ? selected.source === "pages" : true);
         const sectionTitle = section.title || "Untitled section";
         const sectionPresenceHtml = renderPresencePills(participationsByDoc.get(section.id) || []);
+        const rawTargetDate = section.target_date ?? section.targetDate ?? null;
+        const statusLabel = section.status ? formatSectionStatusLabel(section.status) : "";
+        const dateLabel = rawTargetDate ? formatSectionTargetDate(rawTargetDate) : "";
+        const subtitleParts = [
+            statusLabel ? `<span>${esc(statusLabel)}</span>` : "",
+            statusLabel && dateLabel ? '<span aria-hidden="true"> &middot; </span>' : "",
+            dateLabel ? `<time datetime="${esc(String(rawTargetDate))}">${esc(dateLabel)}</time>` : "",
+        ].join("");
+        const subtitleHtml = subtitleParts ? `<span class="nav-section-subtitle">${subtitleParts}</span>` : "";
         const toggleLabel = `${isCollapsed ? "Expand" : "Collapse"} ${sectionTitle}`;
         const addInSectionLabel = `New page in ${sectionTitle}`;
 
@@ -469,10 +529,13 @@ export function renderSidebarNavHtml({
                 <button type="button" class="nav-section-toggle" data-toggle-section-id="${esc(section.id)}" aria-expanded="${String(!isCollapsed)}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">
                     ${isCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
                 </button>
-                <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
+                <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}${sectionPresenceHtml ? " has-trailing" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
                     <span class="nav-section-left">
                         <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
-                        <span class="nav-item-title">${esc(sectionTitle)}</span>
+                        <span class="nav-section-label">
+                            <span class="nav-section-title">${esc(sectionTitle)}</span>
+                            ${subtitleHtml}
+                        </span>
                     </span>
                     <span class="nav-item-trailing">${sectionPresenceHtml}</span>
                 </button>
@@ -542,7 +605,7 @@ export function renderUpdatesListHtml(overview) {
     `;
 }
 
-export function renderSectionViewHtml({ section, overview }) {
+export function renderSectionViewHtml({ section, overview, editable = false }) {
     const docs = Array.isArray(overview?.docs) ? overview.docs : [];
     const sectionId = section?.id || "";
     const displayTitle = section?.title || "Section";
@@ -550,6 +613,9 @@ export function renderSectionViewHtml({ section, overview }) {
     const targetDate = section?.target_date || section?.targetDate || null;
     const markdown = typeof section?.markdown === "string" ? section.markdown : "";
     const hasMarkdown = Boolean(markdown.trim());
+    const hasBaseSequence = section?.base_sequence !== undefined && section?.base_sequence !== null
+        ? true
+        : (section?.baseSequence !== undefined && section?.baseSequence !== null);
 
     const directChildren = docs
         .filter((d) => d && d.type !== "section" && (d.parent_id === sectionId || (!d.parent_id && d.section_id === sectionId)))
@@ -597,13 +663,26 @@ export function renderSectionViewHtml({ section, overview }) {
         `;
     }
 
+    const titleAttrs = editable
+        ? ' class="doc-title doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+        : ' class="doc-title"';
+    const bodyAttrs = editable
+        ? ' class="markdown-body doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+        : ' class="markdown-body"';
+    const bodyHtml = hasMarkdown
+        ? `<div${bodyAttrs}>${renderMarkdownToHtml(markdown, { interactiveTasks: editable && hasBaseSequence })}</div>`
+        : editable
+            ? '<div class="markdown-body doc-editable-target section-empty-overview" tabindex="0" aria-label="Section overview" aria-describedby="doc-edit-hint"><span class="section-empty-placeholder" aria-hidden="true">Add a description</span></div>'
+            : "";
+
     return `
         <article class="section-article" data-section-id="${esc(sectionId)}">
             <header class="doc-header">
-                <h1 class="doc-title">${esc(displayTitle)}</h1>
+                <h1${titleAttrs}>${esc(displayTitle)}</h1>
                 ${metaParts.length > 0 ? `<div class="doc-meta section-meta">${metaParts.join("")}</div>` : ""}
             </header>
-            ${hasMarkdown ? `<div class="markdown-body">${renderMarkdownToHtml(markdown)}</div>` : ""}
+            <div id="doc-inline-banner"></div>
+            ${bodyHtml}
             ${pagesSectionHtml}
         </article>
     `;
@@ -626,10 +705,10 @@ export function syncSidebarCollapsedDom({ sidebar, sidebarCollapseBtn, sidebarEx
 }
 
 function renderPageHeaderIcon(kind, pageType) {
-    if (kind === "overview") return svgIcons.book;
+    if (kind === "overview") return svgIcons.home;
     if (kind === "section") return svgIcons.bookmark;
     if (kind === "decision" || kind === "decisions") return svgIcons.scale;
-    if (kind === "updates" || kind === "status_update") return svgIcons.activity;
+    if (kind === "updates" || kind === "status_update") return svgIcons.pulse;
     if (pageType === "html" || ["corkboard", "doodle"].includes(pageType)) return svgIcons.board;
     return svgIcons.doc;
 }
@@ -1111,17 +1190,16 @@ const passageInterBlockContainers = new Set([
     "DIV", "ARTICLE", "SECTION", "UL", "OL", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR",
 ]);
 
-export function extractPassageFromRange(containerEl, range, {
-    contextChars = 32,
-    maxQuoteChars = 4000,
-} = {}) {
-    if (!containerEl || !range || range.collapsed) return null;
-    const { startContainer, startOffset, endContainer, endOffset } = range;
-    if (!startContainer || !endContainer) return null;
+function buildContainerPassageMap(containerEl, range = null, { trackSegments = false } = {}) {
+    const startContainer = range?.startContainer ?? null;
+    const startOffset = range?.startOffset ?? 0;
+    const endContainer = range?.endContainer ?? null;
+    const endOffset = range?.endOffset ?? 0;
 
     let buf = "";
     let selStart = null;
     let selEnd = null;
+    const segments = [];
 
     function ensureTrailingNewlines(count) {
         if (!buf) return;
@@ -1150,16 +1228,41 @@ export function extractPassageFromRange(containerEl, range, {
                 if (node === endContainer) selEnd = buf.length;
                 return;
             }
-            const norm = rawVal.replace(/\r\n/g, "\n");
+            const bufStart = buf.length;
             if (node === startContainer) {
                 const clamped = Math.max(0, Math.min(rawVal.length, Number(startOffset) || 0));
-                selStart = buf.length + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
+                selStart = bufStart + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
             }
             if (node === endContainer) {
                 const clamped = Math.max(0, Math.min(rawVal.length, Number(endOffset) || 0));
-                selEnd = buf.length + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
+                selEnd = bufStart + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
             }
-            buf += norm;
+            if (trackSegments) {
+                const rawOffsets = [];
+                let norm = "";
+                for (let r = 0; r < rawVal.length; r++) {
+                    if (rawVal[r] === "\r" && rawVal[r + 1] === "\n") {
+                        rawOffsets.push(r);
+                        norm += "\n";
+                        r++;
+                    } else {
+                        rawOffsets.push(r);
+                        norm += rawVal[r];
+                    }
+                }
+                rawOffsets.push(rawVal.length);
+                buf += norm;
+                if (norm.length > 0) {
+                    segments.push({
+                        node,
+                        bufStart,
+                        bufEnd: buf.length,
+                        rawOffsets,
+                    });
+                }
+            } else {
+                buf += rawVal.replace(/\r\n/g, "\n");
+            }
             return;
         }
         if (node.nodeType !== 1) return;
@@ -1200,6 +1303,18 @@ export function extractPassageFromRange(containerEl, range, {
     }
 
     visit(containerEl, false);
+    return { buf, selStart, selEnd, segments };
+}
+
+export function extractPassageFromRange(containerEl, range, {
+    contextChars = 32,
+    maxQuoteChars = 4000,
+} = {}) {
+    if (!containerEl || !range || range.collapsed) return null;
+    const { startContainer, endContainer } = range;
+    if (!startContainer || !endContainer) return null;
+
+    const { buf, selStart, selEnd } = buildContainerPassageMap(containerEl, range);
     if (selStart === null || selEnd === null || selEnd <= selStart) {
         return null;
     }
@@ -1229,6 +1344,77 @@ export function extractPassageFromRange(containerEl, range, {
         suffix: contextChars > 0 ? afterFull.slice(0, contextChars) : "",
         ...(exceedsLimit ? { fullQuote: trimmedQuote, exceedsLimit: true } : {}),
     };
+}
+
+export function resolvePassageRangeInContainer(containerEl, passage, doc = globalThis.document) {
+    if (!containerEl || !passage || typeof doc?.createRange !== "function") return null;
+    const quote = String(passage.quote ?? "").replace(/\r\n/g, "\n");
+    if (!quote.trim()) return null;
+    const prefix = String(passage.prefix ?? "").replace(/\r\n/g, "\n");
+    const suffix = String(passage.suffix ?? "").replace(/\r\n/g, "\n");
+
+    const { buf, segments } = buildContainerPassageMap(containerEl, null, { trackSegments: true });
+    if (!buf || segments.length === 0) return null;
+
+    let bestIdx = -1;
+    let bestScore = -1;
+    let searchPos = 0;
+    while ((searchPos = buf.indexOf(quote, searchPos)) !== -1) {
+        let score = 0;
+        if (prefix) {
+            const actualBefore = buf.slice(Math.max(0, searchPos - prefix.length), searchPos);
+            let p = 0;
+            while (
+                p < actualBefore.length &&
+                p < prefix.length &&
+                actualBefore[actualBefore.length - 1 - p] === prefix[prefix.length - 1 - p]
+            ) {
+                p++;
+            }
+            score += p;
+            if (actualBefore === prefix) score += 1000;
+        }
+        if (suffix) {
+            const afterPos = searchPos + quote.length;
+            const actualAfter = buf.slice(afterPos, afterPos + suffix.length);
+            let s = 0;
+            while (s < actualAfter.length && s < suffix.length && actualAfter[s] === suffix[s]) {
+                s++;
+            }
+            score += s;
+            if (actualAfter === suffix) score += 1000;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestIdx = searchPos;
+        }
+        searchPos += 1;
+    }
+
+    if (bestIdx === -1) return null;
+    const matchStart = bestIdx;
+    const matchEnd = bestIdx + quote.length;
+
+    const startSeg = segments.find((seg) => seg.bufEnd > matchStart);
+    let endSeg = null;
+    for (let i = segments.length - 1; i >= 0; i--) {
+        if (segments[i].bufStart < matchEnd) {
+            endSeg = segments[i];
+            break;
+        }
+    }
+    if (!startSeg || !endSeg) return null;
+
+    const startNormIdx = Math.max(0, Math.min(startSeg.rawOffsets.length - 1, matchStart - startSeg.bufStart));
+    const endNormIdx = Math.max(0, Math.min(endSeg.rawOffsets.length - 1, matchEnd - endSeg.bufStart));
+    try {
+        const range = doc.createRange();
+        range.setStart(startSeg.node, startSeg.rawOffsets[startNormIdx]);
+        range.setEnd(endSeg.node, endSeg.rawOffsets[endNormIdx]);
+        return range.collapsed ? null : range;
+    } catch {
+        return null;
+    }
 }
 
 export function formatSelectionChipLabel(quote, maxChars = 32) {
@@ -1288,7 +1474,9 @@ function initViewerApp() {
         hydratedSelection: false,
         hydratedTreeNoodleKey: null,
         collapsedSectionIds: new Set(),
+        expandedDocIds: new Set(),
         collapsedDocIds: new Set(),
+        lastAutoExpandedSelectionKey: null,
         userToggledSidebar: false,
         pendingSelectionSync: false,
         loadedContentKey: null,
@@ -1316,6 +1504,7 @@ function initViewerApp() {
         clearSelectionChipBtn: document.getElementById("clear-selection-chip-btn"),
         pageEditActions: document.getElementById("page-edit-actions"),
         starPageBtn: document.getElementById("star-page-btn"),
+        editorToolbarHost: document.getElementById("editor-toolbar-host"),
         contentContainer: document.getElementById("content-container"),
         selectionHandoffPill: document.getElementById("selection-handoff-pill"),
         selectionAddToChatBtn: document.getElementById("selection-add-to-chat-btn"),
@@ -1470,13 +1659,60 @@ function initViewerApp() {
         els.contentContainer?.classList.toggle("is-full-bleed", fullBleed);
     }
 
+    const persistentHighlightKey = "noodle-selected-passage";
+
+    function clearPersistentPassageHighlight() {
+        try {
+            globalThis.CSS?.highlights?.delete?.(persistentHighlightKey);
+        } catch {
+            // ignore unsupported Highlight API environments
+        }
+    }
+
+    function syncPersistentPassageHighlight(explicitRange = null) {
+        const passage = state.confirmedPassage;
+        const pendingWithoutPassage = state.pendingSelectionSync && !state.selected?.selectedPassage;
+        if (
+            state.isEditing ||
+            pendingWithoutPassage ||
+            (!explicitRange && (!passage || typeof passage.quote !== "string" || !passage.quote.trim())) ||
+            !els.contentContainer
+        ) {
+            clearPersistentPassageHighlight();
+            return;
+        }
+        if (!globalThis.CSS?.highlights || typeof globalThis.Highlight !== "function") {
+            return;
+        }
+        try {
+            let range = explicitRange;
+            if (!range) {
+                const bodyEl = els.contentContainer.querySelector(
+                    ".markdown-body:not(.wysiwyg-editor-surface):not(.section-empty-overview)",
+                );
+                range = bodyEl ? resolvePassageRangeInContainer(bodyEl, passage, document) : null;
+            }
+            if (range && !range.collapsed) {
+                globalThis.CSS.highlights.set(persistentHighlightKey, new globalThis.Highlight(range));
+            } else {
+                clearPersistentPassageHighlight();
+            }
+        } catch {
+            clearPersistentPassageHighlight();
+        }
+    }
+
     function syncHeaderSelectionChip() {
-        if (!els.headerSelectionChip || !els.headerSelectionChipLabel) return;
+        if (!els.headerSelectionChip || !els.headerSelectionChipLabel) {
+            syncPersistentPassageHighlight();
+            return;
+        }
         const passage = state.confirmedPassage;
         if (!passage || typeof passage.quote !== "string" || !passage.quote.trim()) {
             els.headerSelectionChip.hidden = true;
             els.headerSelectionChipLabel.textContent = "";
             els.headerSelectionChip.removeAttribute("title");
+            clearPersistentPassageHighlight();
             return;
         }
         const label = formatSelectionChipLabel(passage.quote, 32);
@@ -1484,6 +1720,7 @@ function initViewerApp() {
         els.headerSelectionChipLabel.textContent = label;
         els.headerSelectionChip.setAttribute("title", `${tooltipPreview} — queued for your next chat message`);
         els.headerSelectionChip.hidden = false;
+        syncPersistentPassageHighlight();
     }
 
     function hideSelectionPill() {
@@ -1537,7 +1774,11 @@ function initViewerApp() {
         if (!startBody || startBody !== endBody || !els.contentContainer.contains(startBody)) {
             return null;
         }
-        if (startBody.closest(".is-editing") || startBody.classList.contains("wysiwyg-editor-surface")) {
+        if (
+            startBody.closest(".is-editing") ||
+            startBody.classList.contains("wysiwyg-editor-surface") ||
+            startBody.classList.contains("section-empty-overview")
+        ) {
             return null;
         }
         const passage = extractPassageFromRange(startBody, range);
@@ -1615,9 +1856,15 @@ function initViewerApp() {
         title = "",
         kind = "overview",
         pageType = "document",
-        isEditableMarkdown = false,
         starrableDocId = null,
     } = {}) {
+        if (els.mainPane) {
+            els.mainPane.classList.toggle("is-editing", Boolean(state.isEditing));
+        }
+        if (!state.isEditing && els.editorToolbarHost) {
+            els.editorToolbarHost.hidden = true;
+            els.editorToolbarHost.innerHTML = "";
+        }
         if (els.pageHeaderIcon) {
             els.pageHeaderIcon.innerHTML = renderPageHeaderIcon(kind, pageType);
         }
@@ -1638,8 +1885,6 @@ function initViewerApp() {
                         <button type="button" class="segmented-control-btn${!isPreview ? " active" : ""}" data-html-view-mode="code" aria-pressed="${String(!isPreview)}">Code</button>
                     </div>
                 `;
-            } else if (isEditableMarkdown) {
-                els.pageEditActions.innerHTML = '<button type="button" class="btn" id="edit-doc-btn">Edit</button>';
             } else {
                 els.pageEditActions.innerHTML = "";
             }
@@ -1682,10 +1927,42 @@ function initViewerApp() {
         writeIdSetToStorage(`noodle-canvas-collapsed-sections:${scope}`, state.collapsedSectionIds);
     }
 
-    function persistCollapsedDocs() {
+    function persistDocExpansion() {
         const scope = getNoodleStorageScope();
         if (!scope) return;
+        writeIdSetToStorage(`noodle-canvas-expanded-docs:${scope}`, state.expandedDocIds);
         writeIdSetToStorage(`noodle-canvas-collapsed-docs:${scope}`, state.collapsedDocIds);
+    }
+
+    function autoExpandAncestorsForSelection(selection, docs = state.overview?.docs, { force = false } = {}) {
+        if (!selection) return;
+        const selectionKey = `${selection.kind || ""}:${selection.id || ""}`;
+        if (!force && state.lastAutoExpandedSelectionKey === selectionKey) return;
+        state.lastAutoExpandedSelectionKey = selectionKey;
+
+        let changedSections = false;
+        let changedDocs = false;
+        if (selection.kind === "section" && selection.id) {
+            if (state.collapsedSectionIds.delete(selection.id)) {
+                changedSections = true;
+            }
+        } else if (selection.kind === "doc" && selection.id && Array.isArray(docs)) {
+            const chain = collectContainerChainForDoc(docs, selection.id);
+            for (const secId of chain.sectionIds) {
+                if (state.collapsedSectionIds.delete(secId)) changedSections = true;
+            }
+            for (const docId of chain.docIds) {
+                if (!state.expandedDocIds.has(docId)) {
+                    state.expandedDocIds.add(docId);
+                    changedDocs = true;
+                }
+                if (state.collapsedDocIds.delete(docId)) {
+                    changedDocs = true;
+                }
+            }
+        }
+        if (changedSections) persistCollapsedSections();
+        if (changedDocs) persistDocExpansion();
     }
 
     function hydrateCollapsedTreeState(overview, forceReset = false) {
@@ -1693,24 +1970,17 @@ function initViewerApp() {
         const isNewScope = scope && state.hydratedTreeNoodleKey !== scope;
         if (isNewScope) {
             state.hydratedTreeNoodleKey = scope;
+            state.lastAutoExpandedSelectionKey = null;
             state.collapsedSectionIds = readIdSetFromStorage(`noodle-canvas-collapsed-sections:${scope}`);
+            state.expandedDocIds = readIdSetFromStorage(`noodle-canvas-expanded-docs:${scope}`);
             state.collapsedDocIds = readIdSetFromStorage(`noodle-canvas-collapsed-docs:${scope}`);
         } else if (!scope && forceReset) {
+            state.lastAutoExpandedSelectionKey = null;
             state.collapsedSectionIds = new Set();
+            state.expandedDocIds = new Set();
             state.collapsedDocIds = new Set();
-        }
-        if ((isNewScope || forceReset) && overview?.requestedDocumentId) {
-            const chain = collectContainerChainForDoc(overview.docs, overview.requestedDocumentId);
-            let changedSections = false;
-            let changedDocs = false;
-            for (const secId of chain.sectionIds) {
-                if (state.collapsedSectionIds.delete(secId)) changedSections = true;
-            }
-            for (const docId of chain.docIds) {
-                if (state.collapsedDocIds.delete(docId)) changedDocs = true;
-            }
-            if (changedSections) persistCollapsedSections();
-            if (changedDocs) persistCollapsedDocs();
+        } else if (forceReset) {
+            state.lastAutoExpandedSelectionKey = null;
         }
     }
 
@@ -1722,6 +1992,7 @@ function initViewerApp() {
             overview,
             selected: state.selected,
             collapsedSectionIds: state.collapsedSectionIds,
+            expandedDocIds: state.expandedDocIds,
             collapsedDocIds: state.collapsedDocIds,
         });
         if (state.sidebarSignature === nextHtml) return;
@@ -1858,9 +2129,10 @@ function initViewerApp() {
         })();
     }
 
-    function notifySelection(selection) {
+    function notifySelection(selection, { pushAttachment = false } = {}) {
         if (!selection || !state.activeTargetUrl) return Promise.resolve();
         const noodleUrlValue = state.overview?.noodleUrl || "";
+        const carryPush = Boolean(pushAttachment || queuedSelectionEntry?.payload?.pushAttachment);
         queuedSelectionEntry = {
             epoch: targetEpoch,
             contentGen: state.contentGen,
@@ -1870,6 +2142,7 @@ function initViewerApp() {
                 ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
                 ...(selection.title ? { title: selection.title } : {}),
                 ...(selection.selectedPassage ? { selectedPassage: selection.selectedPassage } : {}),
+                ...(selection.selectedPassage ? { pushAttachment: carryPush } : {}),
                 targetUrl: state.activeTargetUrl,
                 ...(noodleUrlValue ? { noodleUrl: noodleUrlValue } : {}),
             },
@@ -2219,6 +2492,7 @@ function initViewerApp() {
         if (isInteractiveDoc) {
             state.doc = {
                 id: docId,
+                kind: "document",
                 title: displayTitle,
                 markdown: String(doc.markdown ?? ""),
                 baseSequence: doc.base_sequence ?? doc.baseSequence ?? null,
@@ -2260,17 +2534,53 @@ function initViewerApp() {
             starrableDocId: docId || null,
         });
 
-        const bodyHtml = `<div class="markdown-body">${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
+        const titleAttrs = isInteractiveDoc
+            ? ' class="doc-title doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+            : ' class="doc-title"';
+        const bodyAttrs = isInteractiveDoc
+            ? ' class="markdown-body doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+            : ' class="markdown-body"';
+        const bodyHtml = `<div${bodyAttrs}>${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
 
         els.contentContainer.innerHTML = `
             <article>
                 <header class="doc-header">
-                    <h1 class="doc-title">${esc(displayTitle)}</h1>
+                    <h1${titleAttrs}>${esc(displayTitle)}</h1>
                 </header>
                 <div id="doc-inline-banner"></div>
                 ${bodyHtml}
             </article>
         `;
+        syncPersistentPassageHighlight();
+    }
+
+    function renderSectionArticle(section) {
+        hideSelectionPill();
+        setMainPaneFullBleed(false);
+        const sectionId = section?.id || "";
+        const displayTitle = section?.title || "Section";
+        const isEditableSection = /^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/.test(sectionId);
+        state.htmlDoc = null;
+        state.doc = isEditableSection ? {
+            id: sectionId,
+            kind: "section",
+            title: displayTitle,
+            markdown: String(section?.markdown ?? ""),
+            baseSequence: section?.base_sequence ?? section?.baseSequence ?? null,
+            raw: section,
+        } : null;
+        updatePageHeaderFrame({
+            title: displayTitle,
+            kind: "section",
+            pageType: "section",
+            starrableDocId: null,
+        });
+        els.contentContainer.innerHTML = renderSectionViewHtml({
+            section,
+            overview: state.overview,
+            editable: isEditableSection,
+        });
+        syncPersistentPassageHighlight();
     }
 
     function updateEditModeBanners() {
@@ -2305,20 +2615,111 @@ function initViewerApp() {
         }
     }
 
+    function autoResizeRawTextarea(textareaEl) {
+        if (!textareaEl) return;
+        const prevScrollTop = els.mainPane ? els.mainPane.scrollTop : 0;
+        textareaEl.style.height = "auto";
+        const nextHeight = Math.max(360, textareaEl.scrollHeight || 0);
+        textareaEl.style.height = `${nextHeight}px`;
+        if (els.mainPane) {
+            els.mainPane.scrollTop = prevScrollTop;
+        }
+    }
+
+    function closeHeadingMenu({ restoreFocus = false } = {}) {
+        const menu = document.getElementById("toolbar-heading-menu");
+        const trigger = document.getElementById("toolbar-heading-trigger");
+        if (!menu || menu.hidden) return false;
+        menu.hidden = true;
+        if (trigger) trigger.setAttribute("aria-expanded", "false");
+        if (restoreFocus) {
+            const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+            if (surfaceEl) surfaceEl.focus();
+            else trigger?.focus();
+        }
+        return true;
+    }
+
+    function closeLinkPopover({ restoreFocus = false } = {}) {
+        const linkBar = document.getElementById("wysiwyg-link-bar");
+        if (!linkBar || linkBar.hidden) return false;
+        linkBar.hidden = true;
+        if (restoreFocus) {
+            document.getElementById("wysiwyg-editor-surface")?.focus();
+        }
+        return true;
+    }
+
+    function syncToolbarActiveState() {
+        if (!state.isEditing || !state.editSession || state.editSession.mode !== "live" || !els.editorToolbarHost) return;
+        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const active = queryActiveToolbarState(surfaceEl);
+        const headingTrigger = document.getElementById("toolbar-heading-trigger");
+        if (headingTrigger) {
+            headingTrigger.setAttribute("aria-pressed", String(/^H[1-6]$/.test(active.blockTag)));
+        }
+        const normalizedBlock = ["P", "H1", "H2", "H3"].includes(active.blockTag)
+            ? active.blockTag
+            : "";
+        for (const itemEl of els.editorToolbarHost.querySelectorAll(".toolbar-heading-menu-item")) {
+            const cmd = String(itemEl.getAttribute("data-wysiwyg-cmd") || "").toUpperCase();
+            itemEl.setAttribute("aria-checked", String(cmd === normalizedBlock));
+        }
+        for (const btn of els.editorToolbarHost.querySelectorAll(".wysiwyg-tool-btn[data-wysiwyg-cmd]")) {
+            if (!btn.hasAttribute("aria-pressed")) continue;
+            const cmd = btn.getAttribute("data-wysiwyg-cmd");
+            if (cmd && cmd in active) {
+                btn.setAttribute("aria-pressed", String(Boolean(active[cmd])));
+            }
+        }
+    }
+
+    function renderActiveEditorToolbar() {
+        if (!els.editorToolbarHost || !state.isEditing || !state.editSession) return;
+        els.editorToolbarHost.innerHTML = renderWysiwygToolbarHtml({
+            mode: state.editSession.mode || "live",
+        });
+        els.editorToolbarHost.hidden = false;
+        syncToolbarActiveState();
+    }
+
     function syncActiveEditorToSession() {
         if (!state.isEditing || !state.editSession) return;
         const titleEl = document.getElementById("edit-title-input");
-        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
         if (titleEl && state.editSession.titleDirty) {
             const rawTitle = "value" in titleEl && typeof titleEl.value === "string"
                 ? titleEl.value
                 : titleEl.textContent;
             state.editSession.title = String(rawTitle ?? "").replace(/[\r\n]+/g, " ").trim();
         }
-        if (surfaceEl && state.editSession.bodyDirty) {
-            const serialized = serializeEditableDomToMarkdown(surfaceEl, { sourceMarkdown: state.editSession.initialMarkdown });
-            const trailingNewline = state.editSession.initialMarkdown.endsWith("\n") && !serialized.endsWith("\n") ? "\n" : "";
-            state.editSession.markdown = serialized ? serialized + trailingNewline : "";
+        if (state.editSession.mode === "raw") {
+            const rawEl = document.getElementById("raw-markdown-textarea");
+            if (rawEl && state.editSession.rawDirty) {
+                const rawVal = rawEl.value;
+                state.editSession.markdown = state.editSession.initialMarkdown.includes("\r\n")
+                    ? rawVal.replace(/\r?\n/g, "\r\n")
+                    : rawVal;
+                state.editSession.bodyDirty = true;
+                state.editSession.rawDirty = false;
+            }
+        } else {
+            const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+            if (surfaceEl && state.editSession.liveDomDirty) {
+                const baselineMd = typeof surfaceEl._sourceMarkdown === "string"
+                    ? surfaceEl._sourceMarkdown
+                    : state.editSession.initialMarkdown;
+                const serialized = serializeEditableDomToMarkdown(surfaceEl, { sourceMarkdown: baselineMd });
+                const eol = state.editSession.initialMarkdown.includes("\r\n") ? "\r\n" : "\n";
+                const normalizedSerialized = eol === "\r\n" ? serialized.replace(/\r?\n/g, "\r\n") : serialized;
+                const trailingMatch = /(?:\r?\n)+$/.exec(baselineMd);
+                const baselineSuffix = trailingMatch
+                    ? (eol === "\r\n" ? trailingMatch[0].replace(/\r?\n/g, "\r\n") : trailingMatch[0].replace(/\r\n/g, "\n"))
+                    : "";
+                const strippedBody = normalizedSerialized.replace(/(?:\r?\n)+$/, "");
+                state.editSession.markdown = strippedBody ? strippedBody + baselineSuffix : "";
+                state.editSession.bodyDirty = true;
+                state.editSession.liveDomDirty = false;
+            }
         }
     }
 
@@ -2328,7 +2729,12 @@ function initViewerApp() {
         const isDirty = state.editSession.title !== state.editSession.initialTitle ||
             state.editSession.markdown !== state.editSession.initialMarkdown;
         if (isDirty) {
-            state.unsavedDrafts.set(state.editSession.docId, { ...state.editSession, saving: false });
+            state.unsavedDrafts.set(state.editSession.docId, {
+                ...state.editSession,
+                liveDomDirty: false,
+                rawDirty: false,
+                saving: false,
+            });
         } else {
             state.unsavedDrafts.delete(state.editSession.docId);
         }
@@ -2340,7 +2746,58 @@ function initViewerApp() {
         for (const block of Array.from(surfaceEl.children || surfaceEl.childNodes || [])) {
             if (block?.nodeType === 1 && typeof block.setAttribute === "function") {
                 block.setAttribute("data-md-clean-sig", block.innerHTML);
+                block.removeAttribute?.("data-md-dirty");
             }
+        }
+    }
+
+    function renderEditorBodyMount(mode) {
+        const mountEl = document.getElementById("edit-body-mount");
+        if (!mountEl || !state.editSession) return null;
+        if (mode === "raw") {
+            mountEl.innerHTML = '<textarea class="raw-markdown-editor" id="raw-markdown-textarea" aria-label="Raw Markdown content" spellcheck="false"></textarea>';
+            const rawEl = document.getElementById("raw-markdown-textarea");
+            if (rawEl) {
+                rawEl.value = state.editSession.markdown;
+                state.editSession.rawDirty = false;
+                autoResizeRawTextarea(rawEl);
+            }
+            return rawEl;
+        }
+        const renderedBody = renderMarkdownToHtml(state.editSession.markdown, {
+            interactiveTasks: true,
+            includeBlockLines: true,
+            includeSourceSpans: true,
+        }) || "<p><br></p>";
+        mountEl.innerHTML = `<div class="markdown-body wysiwyg-editor-surface" id="wysiwyg-editor-surface" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document content" spellcheck="true">${renderedBody}</div>`;
+        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        state.editSession.liveDomDirty = false;
+        if (surfaceEl) {
+            baselineEditorSurfaceBlocks(surfaceEl, state.editSession.markdown);
+        }
+        return surfaceEl;
+    }
+
+    function switchEditorMode(nextMode, { focusEditor = true } = {}) {
+        if (!state.isEditing || !state.editSession || state.editSession.saving) return;
+        const normalizedMode = nextMode === "raw" ? "raw" : "live";
+        if (state.editSession.mode === normalizedMode) {
+            if (focusEditor) {
+                const currentBodyEl = normalizedMode === "raw"
+                    ? document.getElementById("raw-markdown-textarea")
+                    : document.getElementById("wysiwyg-editor-surface");
+                currentBodyEl?.focus();
+            }
+            return;
+        }
+        syncActiveEditorToSession();
+        state.savedLinkRange = null;
+        state.editSession.mode = normalizedMode;
+        persistActiveDraftIfDirty();
+        renderActiveEditorToolbar();
+        const bodyEl = renderEditorBodyMount(normalizedMode);
+        if (focusEditor && bodyEl) {
+            bodyEl.focus();
         }
     }
 
@@ -2352,9 +2809,14 @@ function initViewerApp() {
         }
         setMainPaneFullBleed(false);
         const savedDraft = existingDraft || state.unsavedDrafts.get(state.doc.id);
+        const docKind = state.doc.kind || (state.selected?.kind === "section" ? "section" : "document");
         state.isEditing = true;
         state.editSession = savedDraft ? {
             ...savedDraft,
+            docKind: savedDraft.docKind || docKind,
+            mode: savedDraft.mode === "raw" ? "raw" : "live",
+            liveDomDirty: false,
+            rawDirty: false,
             saving: false,
             remoteUpdatedSequence: (state.doc.baseSequence !== undefined &&
                 state.doc.baseSequence !== null &&
@@ -2363,12 +2825,16 @@ function initViewerApp() {
                 : savedDraft.remoteUpdatedSequence,
         } : {
             docId: state.doc.id,
+            docKind,
+            mode: "live",
             initialTitle: state.doc.title,
             initialMarkdown: state.doc.markdown,
             title: state.doc.title,
             titleDirty: false,
             markdown: state.doc.markdown,
             bodyDirty: false,
+            liveDomDirty: false,
+            rawDirty: false,
             baseSequence: state.doc.baseSequence,
             remoteUpdatedSequence: null,
             error: null,
@@ -2377,13 +2843,11 @@ function initViewerApp() {
 
         updatePageHeaderFrame({
             title: state.editSession.title,
-            kind: state.selected?.kind || "doc",
-            pageType: "document",
-            isEditableMarkdown: true,
-            starrableDocId: state.editSession.docId || null,
+            kind: docKind === "section" ? "section" : (state.selected?.kind || "doc"),
+            pageType: docKind === "section" ? "section" : "document",
+            starrableDocId: docKind === "section" ? null : (state.editSession.docId || null),
         });
-
-        const renderedBody = renderMarkdownToHtml(state.editSession.markdown, { interactiveTasks: true, includeBlockLines: true, includeSourceSpans: true }) || "<p><br></p>";
+        renderActiveEditorToolbar();
 
         els.contentContainer.innerHTML = `
             <article class="doc-article is-editing" id="edit-container">
@@ -2392,19 +2856,15 @@ function initViewerApp() {
                 </header>
                 <div id="edit-notice-slot"></div>
                 <div id="edit-error-slot"></div>
-                ${renderWysiwygToolbarHtml({ baseSequence: state.editSession.baseSequence })}
-                <div class="markdown-body wysiwyg-editor-surface" id="wysiwyg-editor-surface" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document content" spellcheck="true">${renderedBody}</div>
+                <div id="edit-body-mount"></div>
             </article>
         `;
 
         updateEditModeBanners();
-        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
-        if (surfaceEl) {
-            baselineEditorSurfaceBlocks(surfaceEl, state.editSession.markdown);
-        }
+        const bodyEl = renderEditorBodyMount(state.editSession.mode);
         const targetEl = focusTarget === "title"
             ? document.getElementById("edit-title-input")
-            : surfaceEl;
+            : bodyEl;
         if (targetEl) {
             targetEl.focus();
         }
@@ -2413,6 +2873,7 @@ function initViewerApp() {
     function cancelEditMode() {
         if (state.editSession?.saving) return;
         const hadRemoteUpdate = Boolean(state.editSession?.remoteUpdatedSequence);
+        const docKind = state.editSession?.docKind || state.doc?.kind || "document";
         if (state.editSession?.docId) {
             state.unsavedDrafts.delete(state.editSession.docId);
         }
@@ -2425,13 +2886,18 @@ function initViewerApp() {
             return;
         }
         if (state.doc) {
-            renderDocumentArticle({
+            const restoredDoc = {
                 ...(state.doc.raw || {}),
                 id: state.doc.id,
                 title: state.doc.title,
                 markdown: state.doc.markdown,
                 base_sequence: state.doc.baseSequence,
-            }, state.doc.id, "document");
+            };
+            if (docKind === "section") {
+                renderSectionArticle(restoredDoc);
+            } else {
+                renderDocumentArticle(restoredDoc, state.doc.id, "document");
+            }
         }
     }
 
@@ -2461,6 +2927,7 @@ function initViewerApp() {
     function setEditorBusy(busy) {
         const titleEl = document.getElementById("edit-title-input");
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const rawEl = document.getElementById("raw-markdown-textarea");
         const saveBtn = document.getElementById("save-edit-btn");
         const cancelBtn = document.getElementById("cancel-edit-btn");
         const linkInput = document.getElementById("wysiwyg-link-input");
@@ -2471,6 +2938,7 @@ function initViewerApp() {
         if (linkInput) linkInput.disabled = busy;
         if (linkApply) linkApply.disabled = busy;
         if (linkCancel) linkCancel.disabled = busy;
+        if (rawEl) rawEl.disabled = busy;
         if (titleEl) titleEl.setAttribute("contenteditable", String(!busy));
         if (surfaceEl) {
             surfaceEl.setAttribute("contenteditable", String(!busy));
@@ -2478,13 +2946,15 @@ function initViewerApp() {
                 inputEl.disabled = busy;
             }
         }
-        for (const btn of document.querySelectorAll(".wysiwyg-tool-btn")) {
+        for (const btn of document.querySelectorAll(".wysiwyg-tool-btn, .segmented-radio-item")) {
             btn.disabled = busy;
         }
     }
 
     async function saveEditMode() {
         if (!state.isEditing || !state.editSession || state.editSession.saving) return;
+        closeHeadingMenu();
+        closeLinkPopover();
         syncActiveEditorToSession();
 
         const submittedSession = state.editSession;
@@ -2503,14 +2973,25 @@ function initViewerApp() {
         }
 
         const docId = submittedSession.docId;
+        const docKind = submittedSession.docKind || "document";
         const submittedMarkdown = submittedSession.markdown;
         const markdownChanged = submittedSession.bodyDirty &&
-            submittedMarkdown.replace(/\r\n/g, "\n").trimEnd() !== submittedSession.initialMarkdown.replace(/\r\n/g, "\n").trimEnd();
+            submittedMarkdown !== submittedSession.initialMarkdown;
         const titleChanged = nextTitle !== submittedSession.initialTitle;
 
         if (!markdownChanged && !titleChanged) {
             state.unsavedDrafts.delete(docId);
             cancelEditMode();
+            return;
+        }
+
+        if (
+            markdownChanged &&
+            (submittedSession.baseSequence === undefined || submittedSession.baseSequence === null || String(submittedSession.baseSequence).trim() === "")
+        ) {
+            submittedSession.error = "Document revision is unavailable. Reload before saving markdown changes.";
+            updateEditModeBanners();
+            setSyncState("error", "Error");
             return;
         }
 
@@ -2559,25 +3040,13 @@ function initViewerApp() {
                 submittedSession.initialMarkdown = String(updatedDoc.markdown ?? submittedMarkdown);
                 submittedSession.markdown = submittedSession.initialMarkdown;
                 submittedSession.bodyDirty = false;
+                submittedSession.liveDomDirty = false;
+                submittedSession.rawDirty = false;
                 if (state.editSession === submittedSession) {
-                    const activeSurfaceEl = document.getElementById("wysiwyg-editor-surface");
-                    if (activeSurfaceEl) {
-                        activeSurfaceEl.innerHTML = renderMarkdownToHtml(submittedSession.initialMarkdown, {
-                            interactiveTasks: true,
-                            includeBlockLines: true,
-                            includeSourceSpans: true,
-                        }) || "<p><br></p>";
-                        baselineEditorSurfaceBlocks(activeSurfaceEl, submittedSession.initialMarkdown);
-                    }
+                    renderEditorBodyMount(submittedSession.mode);
                 }
                 if (updatedDoc.base_sequence !== undefined && updatedDoc.base_sequence !== null) {
                     submittedSession.baseSequence = updatedDoc.base_sequence;
-                    if (state.editSession === submittedSession) {
-                        const baseRevEl = document.getElementById("edit-base-rev-label");
-                        if (baseRevEl) {
-                            baseRevEl.textContent = `Editing Revision ${updatedDoc.base_sequence}`;
-                        }
-                    }
                 }
                 const cachedDraft = state.unsavedDrafts.get(docId);
                 if (cachedDraft) {
@@ -2633,8 +3102,16 @@ function initViewerApp() {
             state.isEditing = false;
             state.editSession = null;
             state.savedLinkRange = null;
-            state.loadedContentKey = `document:${JSON.stringify(updatedDoc)}`;
-            renderDocumentArticle(updatedDoc, docId, "document");
+            if (docKind === "section") {
+                const directChildren = Array.isArray(state.overview?.docs)
+                    ? state.overview.docs.filter((d) => d && d.type !== "section" && (d.parent_id === docId || (!d.parent_id && d.section_id === docId)))
+                    : [];
+                state.loadedContentKey = `section:${JSON.stringify(updatedDoc)}:${JSON.stringify(directChildren)}`;
+                renderSectionArticle(updatedDoc);
+            } else {
+                state.loadedContentKey = `document:${JSON.stringify(updatedDoc)}`;
+                renderDocumentArticle(updatedDoc, docId, "document");
+            }
             setSyncState("", "Live");
             saveSucceeded = true;
         } catch (error) {
@@ -2661,13 +3138,14 @@ function initViewerApp() {
     }
 
     function handleToolbarCommand(cmd) {
-        if (!state.isEditing || !state.editSession || state.editSession.saving) return;
+        if (!state.isEditing || !state.editSession || state.editSession.saving || state.editSession.mode === "raw") return;
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
         if (!surfaceEl) return;
 
         executeWysiwygCommand(cmd, {
             surfaceEl,
             onOpenLinkBar(savedRange) {
+                closeHeadingMenu();
                 state.savedLinkRange = savedRange;
                 const linkBar = document.getElementById("wysiwyg-link-bar");
                 const linkInput = document.getElementById("wysiwyg-link-input");
@@ -2680,8 +3158,10 @@ function initViewerApp() {
                 }
             },
             onMutated() {
+                state.editSession.liveDomDirty = true;
                 state.editSession.bodyDirty = true;
                 persistActiveDraftIfDirty();
+                syncToolbarActiveState();
             },
         });
     }
@@ -2721,8 +3201,10 @@ function initViewerApp() {
         }
         markBlockDirty(a, surfaceEl);
         state.savedLinkRange = null;
+        state.editSession.liveDomDirty = true;
         state.editSession.bodyDirty = true;
         persistActiveDraftIfDirty();
+        syncToolbarActiveState();
     }
 
     function renderDecisionsListView(overview) {
@@ -2822,29 +3304,31 @@ function initViewerApp() {
                 target_date: fetchedSection.target_date ?? sectionMeta.target_date ?? null,
                 color: fetchedSection.color ?? sectionMeta.color ?? null,
             };
+            if (state.isEditing && state.editSession && state.editSession.docId === selected.id) {
+                const incomingBaseSeq = mergedSection.base_sequence ?? mergedSection.baseSequence;
+                if (
+                    incomingBaseSeq !== undefined &&
+                    incomingBaseSeq !== null &&
+                    String(incomingBaseSeq) !== String(state.editSession.baseSequence)
+                ) {
+                    state.editSession.remoteUpdatedSequence = String(incomingBaseSeq);
+                    updateEditModeBanners();
+                }
+                return true;
+            }
             const directChildren = docs.filter(
                 (d) => d && d.type !== "section" && (d.parent_id === selected.id || (!d.parent_id && d.section_id === selected.id)),
             );
             const payloadKey = `section:${JSON.stringify(mergedSection)}:${JSON.stringify(directChildren)}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
-            hideSelectionPill();
-            setMainPaneFullBleed(false);
-            state.doc = null;
-            state.htmlDoc = null;
 
             const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
             els.externalLink.href = `${baseNoodleWeb}/documents/${encodeURIComponent(selected.id)}`;
-            updatePageHeaderFrame({
-                title: mergedSection.title,
-                kind: "section",
-                pageType: "section",
-                isEditableMarkdown: false,
-            });
-            els.contentContainer.innerHTML = renderSectionViewHtml({
-                section: mergedSection,
-                overview,
-            });
+            renderSectionArticle(mergedSection);
+            if (state.doc && state.unsavedDrafts.has(selected.id)) {
+                enterEditMode(state.unsavedDrafts.get(selected.id));
+            }
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -2883,6 +3367,7 @@ function initViewerApp() {
                     <div class="markdown-body">${renderMarkdownToHtml(upd.markdown ?? upd.body ?? "")}</div>
                 </article>
             `;
+            syncPersistentPassageHighlight();
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -2920,6 +3405,7 @@ function initViewerApp() {
                     <div class="markdown-body">${renderMarkdownToHtml(dec.markdown || "")}</div>
                 </article>
             `;
+            syncPersistentPassageHighlight();
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -3074,6 +3560,7 @@ function initViewerApp() {
                 }
             }
 
+            autoExpandAncestorsForSelection(state.selected, overview.docs);
             buildSidebar();
             if (state.selected && (state.selected.kind === "doc" || state.selected.kind === "overview")) {
                 syncStarPageButton(state.selected.id || null, state.selected.kind);
@@ -3131,6 +3618,7 @@ function initViewerApp() {
         state.selected = { kind, id, pageType, title, ...(source ? { source } : {}) };
         state.pendingSelectionSync = true;
         state.loadedContentKey = null;
+        autoExpandAncestorsForSelection(state.selected, state.overview.docs, { force: true });
         updatePageHeaderFrame({
             title,
             kind,
@@ -3202,19 +3690,31 @@ function initViewerApp() {
                 const parentRecord = existingDocs.find((d) => d?.id === parentDocumentId);
                 let changedSections = false;
                 let changedDocs = false;
-                if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
-                if (state.collapsedDocIds.delete(parentDocumentId)) changedDocs = true;
+                if (parentRecord?.type === "section") {
+                    if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
+                } else {
+                    if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
+                    if (!state.expandedDocIds.has(parentDocumentId)) {
+                        state.expandedDocIds.add(parentDocumentId);
+                        changedDocs = true;
+                    }
+                    if (state.collapsedDocIds.delete(parentDocumentId)) changedDocs = true;
+                }
                 if (parentRecord) {
                     const chain = collectContainerChainForDoc(existingDocs, parentDocumentId);
                     for (const secId of chain.sectionIds) {
                         if (state.collapsedSectionIds.delete(secId)) changedSections = true;
                     }
                     for (const docId of chain.docIds) {
+                        if (!state.expandedDocIds.has(docId)) {
+                            state.expandedDocIds.add(docId);
+                            changedDocs = true;
+                        }
                         if (state.collapsedDocIds.delete(docId)) changedDocs = true;
                     }
                 }
                 if (changedSections) persistCollapsedSections();
-                if (changedDocs) persistCollapsedDocs();
+                if (changedDocs) persistDocExpansion();
             }
 
             if (createdId) {
@@ -3441,12 +3941,15 @@ function initViewerApp() {
         if (docToggle) {
             const docId = docToggle.getAttribute("data-toggle-doc-children");
             if (docId) {
-                if (state.collapsedDocIds.has(docId)) {
-                    state.collapsedDocIds.delete(docId);
-                } else {
+                const currentlyExpanded = docToggle.getAttribute("aria-expanded") === "true";
+                if (currentlyExpanded) {
+                    state.expandedDocIds.delete(docId);
                     state.collapsedDocIds.add(docId);
+                } else {
+                    state.collapsedDocIds.delete(docId);
+                    state.expandedDocIds.add(docId);
                 }
-                persistCollapsedDocs();
+                persistDocExpansion();
                 buildSidebar();
             }
             return;
@@ -3473,7 +3976,9 @@ function initViewerApp() {
     }
 
     async function handleAttachSelectionToChat() {
-        const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
+        const resolved = resolveActiveReadableSelection();
+        const passage = state.pendingPassage || resolved?.passage;
+        const liveRange = (state.pendingSelectionRange || resolved?.range)?.cloneRange?.() ?? null;
         if (!passage || passage.exceedsLimit || !state.selected || !state.activeTargetUrl) return;
         const originEpoch = targetEpoch;
         state.selected = {
@@ -3485,16 +3990,20 @@ function initViewerApp() {
             },
         };
         hideSelectionPill();
+        if (liveRange) {
+            syncPersistentPassageHighlight(liveRange);
+        }
         if (typeof window.getSelection === "function") {
             window.getSelection()?.removeAllRanges();
         }
         setSyncState("syncing", "Saving");
         try {
-            await notifySelection(state.selected);
+            await notifySelection(state.selected, { pushAttachment: true });
             if (originEpoch !== targetEpoch) return;
             setSyncState("", "Live");
         } catch {
             if (originEpoch !== targetEpoch) return;
+            syncPersistentPassageHighlight();
             setSyncState("error", "Error");
         }
     }
@@ -3610,10 +4119,12 @@ function initViewerApp() {
     }
 
     if (els.selectionHandoffPill) {
-        els.selectionHandoffPill.addEventListener("pointerdown", (event) => {
+        const preserveSelectionOnPress = (event) => {
             // Keep the active DOM text selection alive while clicking pill actions.
             event.preventDefault();
-        });
+        };
+        els.selectionHandoffPill.addEventListener("pointerdown", preserveSelectionOnPress);
+        els.selectionHandoffPill.addEventListener("mousedown", preserveSelectionOnPress);
     }
 
     els.contentContainer.addEventListener("pointerdown", (event) => {
@@ -3710,9 +4221,31 @@ function initViewerApp() {
             handleSelectItem({ kind, id, pageType, title });
             return;
         }
+        const modeRadio = event.target.closest("[data-editor-mode]");
+        if (modeRadio) {
+            event.preventDefault();
+            switchEditorMode(modeRadio.getAttribute("data-editor-mode"));
+            return;
+        }
+        const headingTrigger = event.target.closest("#toolbar-heading-trigger");
+        if (headingTrigger) {
+            event.preventDefault();
+            closeLinkPopover();
+            const menu = document.getElementById("toolbar-heading-menu");
+            if (menu) {
+                const nextOpen = menu.hidden;
+                menu.hidden = !nextOpen;
+                headingTrigger.setAttribute("aria-expanded", String(nextOpen));
+                if (nextOpen) {
+                    syncToolbarActiveState();
+                }
+            }
+            return;
+        }
         const toolBtn = event.target.closest("[data-wysiwyg-cmd]");
         if (toolBtn) {
             event.preventDefault();
+            closeHeadingMenu();
             handleToolbarCommand(toolBtn.getAttribute("data-wysiwyg-cmd"));
             return;
         }
@@ -3723,12 +4256,7 @@ function initViewerApp() {
         }
         if (event.target.closest("#wysiwyg-link-cancel")) {
             event.preventDefault();
-            const linkBar = document.getElementById("wysiwyg-link-bar");
-            if (linkBar) linkBar.hidden = true;
-            return;
-        }
-        if (event.target.closest("#edit-doc-btn")) {
-            enterEditMode();
+            closeLinkPopover({ restoreFocus: true });
             return;
         }
         if (
@@ -3736,16 +4264,24 @@ function initViewerApp() {
             state.doc &&
             state.doc.id &&
             !state.savingTask &&
-            !event.target.closest("a, input, button, select, textarea, label") &&
-            !(window.getSelection && window.getSelection()?.toString())
+            !event.target.closest("a, input, button, select, textarea, label")
         ) {
-            if (event.target.closest(".doc-title")) {
-                enterEditMode(null, { focusTarget: "title" });
-                return;
-            }
-            if (event.target.closest(".markdown-body")) {
-                enterEditMode(null, { focusTarget: "body" });
-                return;
+            const titleTarget = event.target.closest(".doc-title");
+            const bodyTarget = event.target.closest(".markdown-body");
+            const containerTarget = titleTarget || bodyTarget;
+            if (containerTarget) {
+                const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+                const hasSelectionInsideTarget = Boolean(
+                    sel &&
+                    !sel.isCollapsed &&
+                    sel.toString() &&
+                    sel.anchorNode &&
+                    containerTarget.contains(sel.anchorNode),
+                );
+                if (!hasSelectionInsideTarget) {
+                    enterEditMode(null, { focusTarget: titleTarget ? "title" : "body" });
+                    return;
+                }
             }
         }
         if (event.target.closest("#cancel-edit-btn")) {
@@ -3768,15 +4304,130 @@ function initViewerApp() {
         }
     });
 
+    if (els.editorToolbarHost) {
+        els.editorToolbarHost.addEventListener("mousedown", (event) => {
+            if (event.target.closest("[data-wysiwyg-cmd], #toolbar-heading-trigger")) {
+                event.preventDefault();
+            }
+        });
+
+        els.editorToolbarHost.addEventListener("keydown", (event) => {
+            if (!state.isEditing || !state.editSession) return;
+            const target = event.target;
+
+            if (target?.id === "wysiwyg-link-input") {
+                const shortcut = resolveEditorKeyShortcut(event, { inLinkInput: true });
+                if (shortcut?.action === "apply-link") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    applyLinkFromToolbar();
+                } else if (shortcut?.action === "cancel-link") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeLinkPopover({ restoreFocus: true });
+                } else if (shortcut?.action === "save") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    saveEditMode();
+                }
+                return;
+            }
+
+            const radioTarget = target?.closest?.('[role="radio"][data-editor-mode]');
+            if (radioTarget) {
+                const radios = Array.from(
+                    els.editorToolbarHost.querySelectorAll('[role="radio"][data-editor-mode]:not(:disabled)'),
+                );
+                const idx = radios.indexOf(radioTarget);
+                if (idx !== -1 && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    let nextIdx = idx;
+                    if (event.key === "Home") nextIdx = 0;
+                    else if (event.key === "End") nextIdx = radios.length - 1;
+                    else if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIdx = (idx + 1) % radios.length;
+                    else nextIdx = (idx - 1 + radios.length) % radios.length;
+                    const nextMode = radios[nextIdx].getAttribute("data-editor-mode");
+                    switchEditorMode(nextMode, { focusEditor: false });
+                    els.editorToolbarHost.querySelector(`[role="radio"][data-editor-mode="${nextMode}"]`)?.focus();
+                    return;
+                }
+            }
+
+            if (target?.id === "toolbar-heading-trigger" && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeLinkPopover();
+                const menu = document.getElementById("toolbar-heading-menu");
+                if (menu) {
+                    menu.hidden = false;
+                    target.setAttribute("aria-expanded", "true");
+                    syncToolbarActiveState();
+                    const items = Array.from(menu.querySelectorAll(".toolbar-heading-menu-item"));
+                    const checkedItem = items.find((el) => el.getAttribute("aria-checked") === "true");
+                    (checkedItem || items[0])?.focus();
+                }
+                return;
+            }
+
+            const menuEl = document.getElementById("toolbar-heading-menu");
+            if (menuEl && !menuEl.hidden && (target === menuEl || menuEl.contains(target) || target?.id === "toolbar-heading-trigger")) {
+                if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeHeadingMenu();
+                    document.getElementById("toolbar-heading-trigger")?.focus();
+                    return;
+                }
+                const items = Array.from(menuEl.querySelectorAll(".toolbar-heading-menu-item"));
+                const currIdx = items.indexOf(target);
+                if (items.length > 0 && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    let nextIdx = 0;
+                    if (event.key === "Home") nextIdx = 0;
+                    else if (event.key === "End") nextIdx = items.length - 1;
+                    else if (event.key === "ArrowDown") nextIdx = currIdx === -1 ? 0 : (currIdx + 1) % items.length;
+                    else nextIdx = currIdx <= 0 ? items.length - 1 : currIdx - 1;
+                    items[nextIdx]?.focus();
+                }
+            }
+        });
+    }
+
     els.contentContainer.addEventListener("keydown", (event) => {
-        if (!state.isEditing || !state.editSession) return;
+        if (!state.isEditing) {
+            if (
+                event.key === "Enter" &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.altKey &&
+                !event.shiftKey &&
+                state.doc &&
+                state.doc.id &&
+                !state.savingTask
+            ) {
+                if (event.target?.matches?.(".doc-title.doc-editable-target")) {
+                    event.preventDefault();
+                    enterEditMode(null, { focusTarget: "title" });
+                    return;
+                }
+                if (event.target?.matches?.(".markdown-body.doc-editable-target")) {
+                    event.preventDefault();
+                    enterEditMode(null, { focusTarget: "body" });
+                }
+            }
+            return;
+        }
+        if (!state.editSession) return;
         const target = event.target;
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const rawEl = document.getElementById("raw-markdown-textarea");
         const inTitle = target?.id === "edit-title-input";
-        const inLinkInput = target?.id === "wysiwyg-link-input";
+        const inRawEditor = Boolean(rawEl && target === rawEl);
         const inSurface = Boolean(surfaceEl && (target === surfaceEl || surfaceEl.contains(target)));
 
-        const shortcut = resolveEditorKeyShortcut(event, { inSurface, inTitle, inLinkInput });
+        const shortcut = resolveEditorKeyShortcut(event, { inSurface, inTitle, inRawEditor });
         if (!shortcut) return;
 
         if (shortcut.action === "save") {
@@ -3786,23 +4437,14 @@ function initViewerApp() {
         }
         if (shortcut.action === "focus-body") {
             event.preventDefault();
-            if (surfaceEl) surfaceEl.focus();
-            return;
-        }
-        if (shortcut.action === "apply-link") {
-            event.preventDefault();
-            applyLinkFromToolbar();
-            return;
-        }
-        if (shortcut.action === "cancel-link") {
-            event.preventDefault();
-            const linkBar = document.getElementById("wysiwyg-link-bar");
-            if (linkBar) linkBar.hidden = true;
-            if (surfaceEl) surfaceEl.focus();
+            if (rawEl) rawEl.focus();
+            else if (surfaceEl) surfaceEl.focus();
             return;
         }
         if (shortcut.action === "cancel-edit") {
             event.preventDefault();
+            if (closeHeadingMenu({ restoreFocus: true })) return;
+            if (closeLinkPopover({ restoreFocus: true })) return;
             cancelEditMode();
             return;
         }
@@ -3818,8 +4460,10 @@ function initViewerApp() {
                 markBlockDirty(block, surfaceEl);
                 document.execCommand(shortcut.action === "outdent-list" ? "outdent" : "indent", false, null);
                 markBlockDirty(getActiveBlockInSurface(surfaceEl) || block, surfaceEl);
+                state.editSession.liveDomDirty = true;
                 state.editSession.bodyDirty = true;
                 persistActiveDraftIfDirty();
+                syncToolbarActiveState();
             }
         }
     });
@@ -3827,19 +4471,27 @@ function initViewerApp() {
     els.contentContainer.addEventListener("input", (event) => {
         if (!state.isEditing || !state.editSession || state.editSession.saving) return;
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const rawEl = document.getElementById("raw-markdown-textarea");
         if (event.target.id === "edit-title-input") {
             state.editSession.titleDirty = true;
+            persistActiveDraftIfDirty();
+        } else if (rawEl && event.target === rawEl) {
+            state.editSession.rawDirty = true;
+            state.editSession.bodyDirty = true;
+            autoResizeRawTextarea(rawEl);
             persistActiveDraftIfDirty();
         } else if (surfaceEl && (event.target === surfaceEl || surfaceEl.contains(event.target))) {
             if (event.target.closest?.("input.task-list-item-checkbox, input.task-checkbox")) {
                 return;
             }
+            state.editSession.liveDomDirty = true;
             state.editSession.bodyDirty = true;
             const targetNode = event.target !== surfaceEl ? event.target : getActiveBlockInSurface(surfaceEl);
             markBlockDirty(targetNode, surfaceEl);
             applyMarkdownInputRule(surfaceEl, { inputEvent: event });
             markBlockDirty(getActiveBlockInSurface(surfaceEl) || targetNode, surfaceEl);
             persistActiveDraftIfDirty();
+            syncToolbarActiveState();
         }
     });
 
@@ -3858,6 +4510,7 @@ function initViewerApp() {
             }
             const surfaceEl = document.getElementById("wysiwyg-editor-surface");
             markBlockDirty(checkbox, surfaceEl);
+            state.editSession.liveDomDirty = true;
             state.editSession.bodyDirty = true;
             persistActiveDraftIfDirty();
             return;
@@ -3937,8 +4590,16 @@ function initViewerApp() {
                 base_sequence: previousDoc.baseSequence,
                 ...(result?.doc || result?.document || {}),
             };
-            state.loadedContentKey = `document:${JSON.stringify(savedDoc)}`;
-            renderDocumentArticle(savedDoc, activeDocId, "document");
+            if (previousDoc.kind === "section") {
+                const directChildren = Array.isArray(state.overview?.docs)
+                    ? state.overview.docs.filter((d) => d && d.type !== "section" && (d.parent_id === activeDocId || (!d.parent_id && d.section_id === activeDocId)))
+                    : [];
+                state.loadedContentKey = `section:${JSON.stringify(savedDoc)}:${JSON.stringify(directChildren)}`;
+                renderSectionArticle(savedDoc);
+            } else {
+                state.loadedContentKey = `document:${JSON.stringify(savedDoc)}`;
+                renderDocumentArticle(savedDoc, activeDocId, "document");
+            }
             els.mainPane.scrollTop = scrollTop;
             if (shouldRestoreFocus && (!document.activeElement || document.activeElement === document.body || document.activeElement === els.contentContainer)) {
                 const replacementCheckbox = els.contentContainer.querySelector(
@@ -3985,6 +4646,23 @@ function initViewerApp() {
         }
     });
 
+    document.addEventListener("selectionchange", () => {
+        if (state.isEditing && state.editSession?.mode === "live") {
+            syncToolbarActiveState();
+        }
+    });
+
+    document.addEventListener("pointerdown", (event) => {
+        if (!state.isEditing) return;
+        const target = event.target;
+        if (!target?.closest?.(".toolbar-menu-anchor")) {
+            closeHeadingMenu();
+        }
+        if (!target?.closest?.(".toolbar-popover-anchor")) {
+            closeLinkPopover();
+        }
+    });
+
     document.addEventListener("keydown", (event) => {
         if (!state.isEditing && event.key === "Escape" && els.selectionHandoffPill && !els.selectionHandoffPill.hidden) {
             event.preventDefault();
@@ -4001,12 +4679,9 @@ function initViewerApp() {
             saveEditMode();
         } else if (shortcut?.action === "cancel-edit") {
             event.preventDefault();
-            const linkBar = document.getElementById("wysiwyg-link-bar");
-            if (linkBar && !linkBar.hidden) {
-                linkBar.hidden = true;
-            } else {
-                cancelEditMode();
-            }
+            if (closeHeadingMenu({ restoreFocus: true })) return;
+            if (closeLinkPopover({ restoreFocus: true })) return;
+            cancelEditMode();
         }
     });
 

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveDocContext, describeOpenTargets } from "../com.github.copilot/extensions/noodle-doc/doc-context.mjs";
 import { createTargetStore, isValidCanvasToken, isValidInstanceId } from "../com.github.copilot/extensions/noodle-doc/target-store.mjs";
-import { createDocCanvas, isNoodleWriteTool } from "../com.github.copilot/extensions/noodle-doc/canvas.mjs";
+import { createDocCanvas, formatPassageAttachmentTitle, isNoodleWriteTool } from "../com.github.copilot/extensions/noodle-doc/canvas.mjs";
 import { createGitHubAuthResolver, filterCredentialEnv, validateOpaqueToken } from "../com.github.copilot/extensions/noodle-doc/github-auth.mjs";
 import {
     buildActiveTarget,
@@ -42,9 +42,11 @@ import {
     applyMarkdownInputRule,
     encodeMarkdownDestination,
     executeWysiwygCommand,
+    headingMenuItems,
     markBlockDirty,
     matchMarkdownInputRule,
     parseHtmlToNodeTree,
+    queryActiveToolbarState,
     renderWysiwygToolbarHtml,
     resolveEditorKeyShortcut,
     sanitizeLinkUrl,
@@ -63,6 +65,8 @@ import {
     fitDoodleViewport,
     formatMarkdownBlockquote,
     formatParticipationTooltip,
+    formatSectionStatusLabel,
+    formatSectionTargetDate,
     formatSelectionChipLabel,
     groupAgentParticipations,
     injectPreviewCsp,
@@ -77,6 +81,7 @@ import {
     renderSectionViewHtml,
     renderSidebarNavHtml,
     renderUpdatesListHtml,
+    resolvePassageRangeInContainer,
     resolveStarredItems,
     stepDoodleZoom,
     syncSidebarCollapsedDom,
@@ -776,7 +781,6 @@ test("loopback server enforces token, Host/Origin checks, serves viewer HTML, an
 
     for (const [assetPath, expectedType] of [
         ["/assets/viewer.css", "text/css; charset=utf-8"],
-        ["/assets/Fraunces-variable.woff2", "font/woff2"],
         ["/assets/viewer-app.mjs", "text/javascript; charset=utf-8"],
         ["/assets/viewer-editor.mjs", "text/javascript; charset=utf-8"],
         ["/assets/markdown-render.mjs", "text/javascript; charset=utf-8"],
@@ -1046,28 +1050,30 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.doesNotMatch(cssText, /--background-color-inset/);
     assert.match(cssText, /:root:not\(\[data-color-mode="light"\]\):not\(\[data-theme-tone="light"\]\)/);
     assert.match(cssText, /html\[data-color-mode="dark"\],\s*html\[data-theme-tone="dark"\]/);
-    assert.match(cssText, /\.app-shell\s*\{[\s\S]*?background:\s*var\(--bg-default\);/);
-    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--border-muted\);[\s\S]*?background:\s*var\(--bg-default\);/);
-    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*0;[\s\S]*?border-radius:\s*0;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?box-shadow:\s*none;/);
+    assert.match(cssText, /\.app-shell\s*\{[\s\S]*?background:\s*var\(--bg-muted\);/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*none;[\s\S]*?background:\s*var\(--bg-muted\);/);
+    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*8px 8px 8px 0;[\s\S]*?border-radius:\s*12px;[\s\S]*?background:\s*var\(--bg-default\);/);
     assert.match(cssText, /\.workstream-brand\s*\{[\s\S]*?font-family:\s*var\(--font-mono-stack\);[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;[\s\S]*?color:\s*var\(--fg-muted\);/);
     assert.match(cssText, /\.workstream-top-nav\s*\{[\s\S]*?margin-bottom:\s*12px;[\s\S]*?border-bottom:\s*none;/);
     assert.match(cssText, /\.nav-group-label\s*\{[\s\S]*?font-size:\s*12px;[\s\S]*?text-transform:\s*none;/);
     assert.match(cssText, /\.nav-item\.active\s*\{[\s\S]*?background:\s*var\(--bg-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);[\s\S]*?color:\s*var\(--fg-default\);[\s\S]*?font-weight:\s*500;/);
-    assert.doesNotMatch(cssText, /\.leaf-page-label::before/);
+    assert.match(cssText, /\.sidebar:not\(\.compact-rail\)\s+\.leaf-page-label::before\s*\{[\s\S]*?width:\s*7px;[\s\S]*?height:\s*7px;[\s\S]*?border-radius:\s*9999px;/);
     assert.match(cssText, /\.nav-section-header\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;/);
     assert.match(cssText, /\.bookmark-blue\s*\{\s*color:\s*#0969da;\s*\}/);
-    assert.match(cssText, /@font-face\s*\{[\s\S]*?font-family:\s*"Fraunces";[\s\S]*?src:\s*url\("\/assets\/Fraunces-variable\.woff2"\)\s*format\("woff2"\);/);
-    assert.match(cssText, /--font-display-stack:\s*"Fraunces",\s*Georgia,\s*"Times New Roman",\s*serif;/);
+    assert.doesNotMatch(cssText, /Fraunces/);
+    assert.doesNotMatch(cssText, /@font-face/);
     assert.doesNotMatch(cssText, /--font-sans-display/);
+    assert.match(cssText, /--font-doc-stack:\s*'Mona Sans',\s*-apple-system,\s*BlinkMacSystemFont,\s*"Segoe UI",\s*"Noto Sans",\s*Helvetica,\s*Arial,\s*sans-serif;/);
     assert.match(cssText, /\.page-header-tab\s*\{[\s\S]*?padding:\s*4px 10px;[\s\S]*?border-radius:\s*6px;[\s\S]*?background:\s*var\(--bg-inset\);[\s\S]*?color:\s*var\(--fg-default\);/);
     assert.match(cssText, /\.content-container\s*\{[\s\S]*?max-width:\s*700px;[\s\S]*?padding:\s*16px 32px 64px;/);
-    assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-stack\);[\s\S]*?font-size:\s*16px;/);
-    assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-display-stack\);[\s\S]*?font-variation-settings:\s*'WONK'\s*0,\s*'SOFT'\s*100;\s*\}/);
-    assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;[\s\S]*?color:\s*color-mix\(in srgb,\s*var\(--fg-default\)\s*85%,\s*transparent\);/);
-    assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;/);
-    assert.match(cssText, /\.markdown-body h2\s*\{[\s\S]*?font-size:\s*25px;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
-    assert.match(cssText, /\.markdown-body h3\s*\{[\s\S]*?font-size:\s*21px;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
-    assert.match(cssText, /\.markdown-body h4\s*\{[\s\S]*?font-size:\s*18px;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-doc-stack\);[\s\S]*?font-size:\s*16px;[\s\S]*?font-weight:\s*400;[\s\S]*?line-height:\s*1\.7;/);
+    assert.match(cssText, /\.markdown-body strong,\s*\.markdown-body b\s*\{[\s\S]*?font-weight:\s*550;[\s\S]*?color:\s*var\(--fg-default\);/);
+    assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-doc-stack\);\s*\}/);
+    assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.375;[\s\S]*?color:\s*color-mix\(in srgb,\s*var\(--fg-default\)\s*85%,\s*transparent\);/);
+    assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h2\s*\{[\s\S]*?font-size:\s*26px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h3\s*\{[\s\S]*?font-size:\s*22px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h4\s*\{[\s\S]*?font-size:\s*18px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
     assert.match(cssText, /\.markdown-body li\.task-list-item input\[type="checkbox"\]\s*\{[\s\S]*?appearance:\s*none;[\s\S]*?border-radius:\s*4px;/);
     assert.match(cssText, /\.markdown-body code\s*\{[\s\S]*?font-size:\s*0\.875em;[\s\S]*?padding:\s*0\.125em 0\.375em;[\s\S]*?border-radius:\s*6px;/);
     assert.match(cssText, /\.markdown-body blockquote\s*\{[\s\S]*?margin:\s*20px 0;[\s\S]*?padding:\s*0 16px;[\s\S]*?border-left:\s*4px solid var\(--border-muted\);/);
@@ -1075,7 +1081,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.sidebar:not\(\.collapsed\)\.compact-rail/);
     assert.match(cssText, /@media\s*\(max-width:\s*680px\)/);
     assert.match(cssText, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto/);
-    assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?flex:\s*1\s+1\s+auto;[\s\S]*?text-overflow:\s*ellipsis;/);
+    assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?width:\s*100%;[\s\S]*?text-overflow:\s*clip;[\s\S]*?mask-image:\s*linear-gradient\(to right,\s*#000 calc\(100% - 24px\),\s*transparent\);/);
     assert.doesNotMatch(cssText, /\.nav-item\.has-trailing\s+\.nav-item-title/);
 
     const renderedMd = renderMarkdownToHtml([
@@ -1159,7 +1165,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(blockAnnotated, /<ul data-md-start-line="5" data-md-end-line="6">/);
     assert.doesNotMatch(blockAnnotated, /<ul data-md-start-line="6"/);
     assert.match(blockAnnotated, /<ol data-md-start-line="8" data-md-end-line="9">/);
-    assert.match(blockAnnotated, /<blockquote data-md-start-line="11" data-md-end-line="12">/);
+    assert.match(blockAnnotated, /<blockquote data-md-start-line="11" data-md-end-line="12">\n<p>Quote line 1<br>Quote line 2<\/p>\n<\/blockquote>/);
     assert.match(blockAnnotated, /<pre data-md-start-line="14" data-md-end-line="16"><code data-lang="js" data-code-lang="js">const x = 1;<\/code><\/pre>/);
     assert.match(blockAnnotated, /<table data-md-start-line="18" data-md-end-line="20">/);
     assert.match(blockAnnotated, /<hr data-md-start-line="22" data-md-end-line="22">/);
@@ -1177,17 +1183,29 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
             { id: "sec-1", type: "section", title: "Architecture", color: "blue", status: "on_track", position: 1 },
             { id: "doc-parent", type: "document", title: "Parent Spec", section_id: "sec-1", position: 1 },
             { id: "doc-child", type: "document", title: "Nested Child", parent_id: "doc-parent", section_id: "sec-1", position: 1 },
+            { id: "doc-other-parent", type: "document", title: "Other Parent", section_id: "sec-1", position: 2 },
+            { id: "doc-other-child", type: "document", title: "Other Nested", parent_id: "doc-other-parent", section_id: "sec-1", position: 1 },
             { id: "doc-root", type: "document", title: "Root Note", position: 1 },
         ],
         decisions: [],
         statusUpdates: [],
         agentParticipations: [],
     };
+    // Default on Overview: Sections start expanded, while parent Pages start collapsed.
+    const defaultOverviewSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "overview", id: "home-doc" },
+    });
+    assert.match(defaultOverviewSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="true"/);
+    assert.match(defaultOverviewSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="false"/);
+    assert.match(defaultOverviewSidebar, /data-select-id="doc-parent"/);
+    assert.doesNotMatch(defaultOverviewSidebar, /data-select-id="doc-child"/);
+    assert.doesNotMatch(defaultOverviewSidebar, /data-select-id="doc-other-child"/);
+
+    // Selecting nested doc-child auto-expands its ancestor doc-parent while keeping unrelated doc-other-parent collapsed.
     const expandedSidebar = renderSidebarNavHtml({
         overview: treeOverview,
         selected: { kind: "doc", id: "doc-child" },
-        collapsedSectionIds: new Set(),
-        collapsedDocIds: new Set(),
     });
     assert.match(expandedSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="true"/);
     assert.match(expandedSidebar, /<button type="button" class="nav-section-header" data-select-kind="section" data-select-id="sec-1"/);
@@ -1195,13 +1213,22 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(expandedSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="true"/);
     assert.match(expandedSidebar, /data-select-id="doc-parent"/);
     assert.match(expandedSidebar, /data-select-id="doc-child"/);
+    assert.match(expandedSidebar, /data-toggle-doc-children="doc-other-parent" aria-expanded="false"/);
+    assert.doesNotMatch(expandedSidebar, /data-select-id="doc-other-child"/);
     assert.doesNotMatch(expandedSidebar, /data-select-kind="doc"[\s\S]*?class="nav-row-icon"/);
 
-    // Collapsing the parent page hides its nested child while keeping the parent row and section visible.
-    const collapsedParentSidebar = renderSidebarNavHtml({
+    // Explicit user expansion/collapse overrides work in both directions.
+    const userExpandedOnOverview = renderSidebarNavHtml({
         overview: treeOverview,
         selected: { kind: "overview", id: "home-doc" },
-        collapsedSectionIds: new Set(),
+        expandedDocIds: new Set(["doc-other-parent"]),
+    });
+    assert.match(userExpandedOnOverview, /data-toggle-doc-children="doc-other-parent" aria-expanded="true"/);
+    assert.match(userExpandedOnOverview, /data-select-id="doc-other-child"/);
+
+    const collapsedParentSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "doc", id: "doc-child" },
         collapsedDocIds: new Set(["doc-parent"]),
     });
     assert.match(collapsedParentSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="false"/);
@@ -1213,7 +1240,6 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
         overview: treeOverview,
         selected: { kind: "overview", id: "home-doc" },
         collapsedSectionIds: new Set(["sec-1"]),
-        collapsedDocIds: new Set(),
     });
     assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="false"/);
     assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-header is-collapsed" data-select-kind="section" data-select-id="sec-1"/);
@@ -1946,10 +1972,12 @@ test("serializeEditableDomToMarkdown faithfully round-trips WYSIWYG DOM across h
     assert.match(serializedEdited, /    \* \[x\] Unchecked nested task/);
     assert.ok(parseHtmlToNodeTree(editedHtml).childNodes.length > 0);
 
-    // Multi-line blockquote, table alignment, inline code with backticks, dynamic code fences, ordered tasks, and empty tasks
+    // Multi-line blockquote (single <p> joined with <br> + blank > starting second <p>), table alignment, inline code with backticks, dynamic code fences, ordered tasks, and empty tasks
     const edgeMarkdown = [
         "> Quoted line one",
         "> Quoted line two",
+        ">",
+        "> Second quoted paragraph",
         "",
         "````md",
         "```js",
@@ -1967,6 +1995,7 @@ test("serializeEditableDomToMarkdown faithfully round-trips WYSIWYG DOM across h
         "| L | C | R |",
     ].join("\n");
     const edgeHtml = renderMarkdownToHtml(edgeMarkdown, { interactiveTasks: true });
+    assert.match(edgeHtml, /<blockquote>\n<p>Quoted line one<br>Quoted line two<\/p>\n<p>Second quoted paragraph<\/p>\n<\/blockquote>/);
     assert.equal(serializeEditableDomToMarkdown(edgeHtml), edgeMarkdown);
 
     // buildMarkdownPassageEdit produces minimal unique replace_passage and falls back to replace_document on blank oldMarkdown
@@ -1980,31 +2009,61 @@ test("serializeEditableDomToMarkdown faithfully round-trips WYSIWYG DOM across h
 });
 
 test("WYSIWYG editor toolbar, Markdown input rules, keyboard shortcuts, and presence polling safety are wired cleanly", async () => {
-    const toolbarHtml = renderWysiwygToolbarHtml({ baseSequence: "12" });
+    const toolbarHtml = renderWysiwygToolbarHtml({ mode: "live", activeBlockTag: "H2" });
     assert.match(toolbarHtml, /id="wysiwyg-toolbar"/);
-    assert.match(toolbarHtml, /Editing Revision 12/);
+    assert.match(toolbarHtml, /data-markdown-toolbar/);
+    assert.doesNotMatch(toolbarHtml, /Editing Revision/);
+    assert.doesNotMatch(toolbarHtml, /edit-base-rev-label/);
+    assert.match(toolbarHtml, /role="radiogroup" aria-label="Editor mode"/);
+    assert.match(toolbarHtml, /data-editor-mode="live" aria-checked="true"[^>]*aria-label="Rich text editing" title="Rich text editing"[\s\S]*?width="14" height="14"/);
+    assert.match(toolbarHtml, /data-editor-mode="raw" aria-checked="false"[^>]*aria-label="Raw Markdown" title="Raw"[\s\S]*?width="14" height="14"/);
+    assert.match(toolbarHtml, /id="toolbar-heading-trigger"[\s\S]*?aria-pressed="true"/);
+    assert.match(toolbarHtml, /id="toolbar-heading-menu"[\s\S]*?data-wysiwyg-cmd="h2" aria-checked="true"/);
+    assert.doesNotMatch(toolbarHtml, /&bull;\s*List|1\.\s*List|&#9745;\s*Task|&ldquo;\s*Quote|&mdash;/);
+
+    for (const cmd of ["p", "h1", "h2", "h3"]) {
+        assert.ok(
+            headingMenuItems.some((item) => item.cmd === cmd && item.icon.includes("<svg")),
+            `Expected heading menu item for ${cmd}`,
+        );
+        assert.match(toolbarHtml, new RegExp(`data-wysiwyg-cmd="${cmd}"`));
+    }
+
     for (const cmd of [
         "bold",
         "italic",
         "strikeThrough",
+        "blockquote",
         "inline-code",
-        "h1",
-        "h2",
-        "h3",
+        "code-block",
+        "link",
         "ul",
         "ol",
         "task-list",
-        "blockquote",
-        "code-block",
-        "link",
         "hr",
     ]) {
         assert.ok(
-            wysiwygToolbarItems.some((item) => item.cmd === cmd),
-            `Expected toolbar item for ${cmd}`,
+            wysiwygToolbarItems.some((item) => item.cmd === cmd && item.icon.includes('width="16" height="16"')),
+            `Expected Octicon toolbar item for ${cmd}`,
         );
         assert.match(toolbarHtml, new RegExp(`data-wysiwyg-cmd="${cmd}"`));
     }
+
+    const rawToolbarHtml = renderWysiwygToolbarHtml({ mode: "raw" });
+    assert.match(rawToolbarHtml, /data-editor-mode="raw" aria-checked="true"/);
+    assert.doesNotMatch(rawToolbarHtml, /class="markdown-toolbar-controls"/);
+    assert.deepEqual(queryActiveToolbarState(null), {
+        blockTag: "P",
+        bold: false,
+        italic: false,
+        strikeThrough: false,
+        "inline-code": false,
+        blockquote: false,
+        "code-block": false,
+        ul: false,
+        ol: false,
+        "task-list": false,
+    });
 
     assert.equal(sanitizeLinkUrl("https://github.com/noodles"), "https://github.com/noodles");
     assert.equal(sanitizeLinkUrl("docs/guide.md"), "https://github.com/docs/guide.md");
@@ -2128,6 +2187,21 @@ test("WYSIWYG editor toolbar, Markdown input rules, keyboard shortcuts, and pres
         activeBlock: { tagName: "P" },
         onMutated: () => { mutatedCount++; },
     });
+    // Re-selecting an already-active heading radio item is idempotent and does not convert it to P
+    executeWysiwygCommand("h2", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        activeBlock: { tagName: "H2" },
+        onMutated: () => { mutatedCount++; },
+    });
+    executeWysiwygCommand("p", {
+        surfaceEl: fakeSurface,
+        doc: fakeDoc,
+        win: fakeWin,
+        activeBlock: { tagName: "H2" },
+        onMutated: () => { mutatedCount++; },
+    });
     executeWysiwygCommand("link", {
         surfaceEl: fakeSurface,
         doc: fakeDoc,
@@ -2137,26 +2211,30 @@ test("WYSIWYG editor toolbar, Markdown input rules, keyboard shortcuts, and pres
     assert.deepEqual(execCalls, [
         { cmd: "bold", ui: false, val: null },
         { cmd: "formatBlock", ui: false, val: "H2" },
+        { cmd: "formatBlock", ui: false, val: "P" },
     ]);
-    assert.equal(mutatedCount, 2);
+    assert.equal(mutatedCount, 3);
     assert.deepEqual(openedLinkRange, { cloned: true });
 
     // Verify viewer-html.mjs, viewer-app.mjs, and viewer.css wire in-place editing and safe presence polling
     const viewerHtml = renderViewerHtml();
     assert.match(viewerHtml, /id="page-edit-actions"/);
+    assert.match(viewerHtml, /id="editor-toolbar-host"/);
     const viewerAppText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer-app.mjs", import.meta.url), "utf8");
     assert.match(viewerAppText, /from "\.\/viewer-editor\.mjs"/);
-    assert.match(viewerAppText, /id="edit-doc-btn"/);
+    assert.doesNotMatch(viewerAppText, /edit-doc-btn/);
+    assert.doesNotMatch(viewerAppText, /Editing Revision/);
     assert.match(viewerAppText, /id="save-edit-btn"/);
     assert.match(viewerAppText, /id="cancel-edit-btn"/);
     assert.match(viewerAppText, /id="reload-latest-btn"/);
     assert.match(viewerAppText, /id="edit-title-input"[^>]*contenteditable="true"/);
     assert.match(viewerAppText, /id="wysiwyg-editor-surface"[^>]*contenteditable="true"/);
+    assert.match(viewerAppText, /id="raw-markdown-textarea"/);
     assert.match(viewerAppText, /onPresenceUpdated:\s*\(\)\s*=>\s*buildSidebar\(\)/);
-    assert.match(viewerAppText, /includeBlockLines:\s*true,\s*includeSourceSpans:\s*true/);
+    assert.match(viewerAppText, /includeBlockLines:\s*true,\s*\n?\s*includeSourceSpans:\s*true/);
     assert.match(viewerAppText, /data-md-clean-sig/);
     assert.match(viewerAppText, /markBlockDirty/);
-    assert.match(viewerAppText, /sourceMarkdown:\s*state\.editSession\.initialMarkdown/);
+    assert.match(viewerAppText, /sourceMarkdown:\s*baselineMd/);
 });
 
 test("block-scoped dirty serialization preserves untouched blocks byte-for-byte while serializing dirty, mutated, split, and escaped blocks", () => {
@@ -2436,16 +2514,21 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
     const cssText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer.css", import.meta.url), "utf8");
     const viewerHtml = renderViewerHtml({ initialTitle: "Contract Noodle" });
 
-    // 1. Fraunces @font-face, --font-display-stack, font-variation-settings, and 420/450 weights
-    assert.match(cssText, /@font-face\s*\{[\s\S]*?font-family:\s*"Fraunces";[\s\S]*?font-weight:\s*100 900;[\s\S]*?font-display:\s*swap;[\s\S]*?src:\s*url\("\/assets\/Fraunces-variable\.woff2"\)\s*format\("woff2"\);/);
-    assert.match(cssText, /--font-display-stack:\s*"Fraunces",\s*Georgia,\s*"Times New Roman",\s*serif;/);
-    assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-display-stack\);[\s\S]*?font-variation-settings:\s*'WONK'\s*0,\s*'SOFT'\s*100;\s*\}/);
-    assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;/);
-    assert.match(cssText, /\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?border-bottom:\s*none;[\s\S]*?font-weight:\s*450;[\s\S]*?line-height:\s*1\.25;/);
-    assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*420;[\s\S]*?line-height:\s*1\.25;/);
-    for (const [heading, size] of [["h2", "25px"], ["h3", "21px"], ["h4", "18px"], ["h5", "17px"], ["h6", "17px"]]) {
-        assert.match(cssText, new RegExp(`\\.markdown-body ${heading}\\s*\\{[\\s\\S]*?font-size:\\s*${size};[\\s\\S]*?font-weight:\\s*450;[\\s\\S]*?line-height:\\s*1\\.25;`));
+    // 1. Mona Sans sans-serif document typography, 500 heading weights, 550 emphasis, and wide + compact (<1024px) scales
+    assert.doesNotMatch(cssText, /@font-face/);
+    assert.doesNotMatch(cssText, /Fraunces/);
+    assert.doesNotMatch(cssText, /WONK/);
+    assert.match(cssText, /--font-doc-stack:\s*'Mona Sans',\s*-apple-system,\s*BlinkMacSystemFont,\s*"Segoe UI",\s*"Noto Sans",\s*Helvetica,\s*Arial,\s*sans-serif;/);
+    assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-doc-stack\);\s*\}/);
+    assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.375;/);
+    assert.match(cssText, /\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?border-bottom:\s*none;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
+    assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
+    for (const [heading, size] of [["h2", "26px"], ["h3", "22px"], ["h4", "18px"], ["h5", "17px"], ["h6", "17px"]]) {
+        assert.match(cssText, new RegExp(`\\.markdown-body ${heading}\\s*\\{[\\s\\S]*?font-size:\\s*${size};[\\s\\S]*?font-weight:\\s*500;[\\s\\S]*?line-height:\\s*1\\.25;`));
     }
+    assert.match(cssText, /@media\s*\(max-width:\s*1023px\)\s*\{[\s\S]*?\.doc-title\s*\{\s*font-size:\s*32px;\s*\}[\s\S]*?\.markdown-body h1\s*\{\s*font-size:\s*26px;\s*\}[\s\S]*?\.markdown-body h2\s*\{\s*font-size:\s*22px;\s*\}[\s\S]*?\.markdown-body h3\s*\{\s*font-size:\s*18px;\s*\}[\s\S]*?\.markdown-body h4\s*\{\s*font-size:\s*16px;\s*\}[\s\S]*?\.markdown-body h5\s*\{\s*font-size:\s*15px;\s*\}[\s\S]*?\.markdown-body h6\s*\{\s*font-size:\s*15px;\s*\}/);
+    assert.match(cssText, /\.markdown-toolbar\s*\{[\s\S]*?min-height:\s*37px;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?border-bottom:\s*1px solid var\(--border-default\);[\s\S]*?padding:\s*4px 8px 4px 12px;/);
+    assert.match(cssText, /\.toolbar-icon-btn,\s*\.wysiwyg-tool-btn\s*\{[\s\S]*?width:\s*28px;[\s\S]*?height:\s*28px;/);
 
     // 2. Root font-size preservation, 16px .markdown-body, 700px column, inline code, blockquote, and underlined links
     const htmlRuleMatch = cssText.match(/(?:^|\n)html\s*\{([^}]*)\}/);
@@ -2453,7 +2536,7 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
     assert.doesNotMatch(htmlRuleMatch[1], /font-size/);
     assert.doesNotMatch(cssText, /html\s*,\s*body\s*\{[^}]*font-size/);
     assert.match(cssText, /(?:^|\n)body\s*\{[\s\S]*?font-size:\s*var\(--text-body-medium,\s*14px\);/);
-    assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-stack\);[\s\S]*?font-size:\s*16px;[\s\S]*?line-height:\s*1\.7;/);
+    assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-doc-stack\);[\s\S]*?font-size:\s*16px;[\s\S]*?font-weight:\s*400;[\s\S]*?line-height:\s*1\.7;/);
     assert.match(cssText, /\.content-container\s*\{[\s\S]*?max-width:\s*700px;[\s\S]*?padding:\s*16px 32px 64px;/);
     assert.match(cssText, /\.markdown-body code\s*\{[\s\S]*?font-size:\s*0\.875em;[\s\S]*?padding:\s*0\.125em 0\.375em;[\s\S]*?border-radius:\s*6px;/);
     assert.match(cssText, /\.markdown-body blockquote\s*\{[\s\S]*?margin:\s*20px 0;[\s\S]*?padding:\s*0 16px;[\s\S]*?border-left:\s*4px solid var\(--border-muted\);/);
@@ -2468,14 +2551,21 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
     assert.match(cssText, /:root:not\(\[data-color-mode="light"\]\):not\(\[data-theme-tone="light"\]\)/);
     assert.match(cssText, /html\[data-color-mode="dark"\],\s*html\[data-theme-tone="dark"\]/);
 
-    // 4. App right-panel chrome (.sidebar with 1px muted divider, flush .main-pane, bg-default), aligned 44px headers, SidebarToggleIcon SVGs, and icon-free page rows in renderSidebarNavHtml
+    // 4. Dotcom muted sidebar + floating bg-default .main-pane card, aligned 44px headers, HomeIcon/PulseIcon SVGs, section subtitles, and leaf-page dots in renderSidebarNavHtml
     assert.match(cssText, /\.workstream-sidebar-header,\s*\.noodle-nav-header\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?padding:\s*6px 12px;/);
     assert.match(cssText, /\.noodles-page-header-frame\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?padding:\s*6px 12px;/);
-    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--border-muted\);[\s\S]*?background:\s*var\(--bg-default\);/);
-    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*0;[\s\S]*?border-radius:\s*0;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?box-shadow:\s*none;/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*none;[\s\S]*?background:\s*var\(--bg-muted\);/);
+    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*8px 8px 8px 0;[\s\S]*?border-radius:\s*12px;[\s\S]*?background:\s*var\(--bg-default\);/);
     assert.match(viewerHtml, /class="workstream-brand-icon"[\s\S]*?viewBox="0 0 24 24"/);
+    assert.match(viewerHtml, /id="noodle-home-btn"[\s\S]*?<path d="M6\.906\.664a1\.749/);
     assert.match(viewerHtml, /id="sidebar-collapse-btn"[\s\S]*?<path d="M6\.6 1\.8v12\.4"/);
     assert.match(viewerHtml, /id="sidebar-expand-btn"[\s\S]*?<path d="M4\.8 5v6"/);
+
+    assert.equal(formatSectionStatusLabel("planned"), "Planned");
+    assert.equal(formatSectionStatusLabel("in_progress"), "In progress");
+    assert.equal(formatSectionStatusLabel("at_risk"), "At risk");
+    assert.equal(formatSectionStatusLabel("complete"), "Complete");
+    assert.equal(formatSectionTargetDate("2026-12-15"), "Dec 15, 2026");
 
     const sidebarHtml = renderSidebarNavHtml({
         overview: {
@@ -2483,7 +2573,7 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
             docs: [
                 { id: "doc-root", type: "document", title: "Root Doc", position: 0 },
                 { id: "doc-html", type: "html", title: "Dashboard", position: 1 },
-                { id: "sec-1", type: "section", title: "Section A", color: "purple", position: 2 },
+                { id: "sec-1", type: "section", title: "Section A", color: "purple", status: "in_progress", target_date: "2026-12-15", position: 2 },
                 { id: "doc-parent", type: "document", title: "Parent Doc", section_id: "sec-1", position: 0 },
                 { id: "doc-child", type: "doodle", title: "Child Doodle", parent_id: "doc-parent", section_id: "sec-1", position: 0 },
             ],
@@ -2491,11 +2581,17 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
             statusUpdates: [{ id: "upd-1", title: "Update 1" }],
             agentParticipations: [],
         },
-        selected: { kind: "doc", id: "doc-parent" },
+        selected: { kind: "doc", id: "doc-child" },
     });
     const navRowIconMatches = [...sidebarHtml.matchAll(/class="nav-row-icon[^"]*"/g)];
     assert.equal(navRowIconMatches.length, 3, "Only Overview, Decisions, and Updates should render .nav-row-icon");
+    assert.match(sidebarHtml, /id="noodle-home-btn"[\s\S]*?<path d="M6\.906\.664a1\.749/);
+    assert.match(sidebarHtml, /id="nav-updates-btn"[\s\S]*?<path d="M6 2c\.306 0 \.582\.187/);
     assert.match(sidebarHtml, /class="bookmark-dot bookmark-purple"[^>]*><svg width="16" height="16" viewBox="0 0 16 16"/);
+    assert.match(sidebarHtml, /class="nav-section-subtitle"><span>In progress<\/span><span aria-hidden="true"> &middot; <\/span><time datetime="2026-12-15">Dec 15, 2026<\/time><\/span>/);
+    assert.match(sidebarHtml, /data-select-id="doc-root"[\s\S]*?class="nav-item-label leaf-page-label"/);
+    assert.match(sidebarHtml, /data-select-id="doc-child"[\s\S]*?class="nav-item-label leaf-page-label"/);
+    assert.match(sidebarHtml, /data-select-id="doc-parent"[\s\S]*?<span class="nav-item-label">/);
     assert.doesNotMatch(sidebarHtml, /data-select-kind="doc"[\s\S]*?class="nav-row-icon"/);
 });
 
@@ -2690,7 +2786,7 @@ async function openHeadlessChromiumPage(t, chromeBin, url) {
     return { sendCdp, sessionId };
 }
 
-test("headless Chromium getComputedStyle verifies Fraunces font loading and dotcom noodles-ui + ghrt styles", async (t) => {
+test("headless Chromium getComputedStyle verifies Mona Sans typography scale, seamless click-to-edit, and App-matched Octicon MarkdownToolbar", async (t) => {
     const chromeBin = await resolveBrowserBinary();
     if (!chromeBin || typeof WebSocket !== "function") {
         t.skip("Chromium binary or WebSocket unavailable");
@@ -2698,7 +2794,39 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
     }
 
     const docId = "12345678-1234-1234-1234-123456789abc";
+    const sectionUuid = "11111111-2222-3333-4444-555555555555";
     const childDocId = "87654321-4321-4321-4321-cba987654321";
+    const shortLeafDocId = "22222222-3333-4444-5555-666666666666";
+    const longLeafDocId = "33333333-4444-5555-6666-777777777777";
+    const nestedChildDocId = "44444444-5555-6666-7777-888888888888";
+    const savedPatches = [];
+    let currentDocMarkdown = [
+        "# Top Heading",
+        "",
+        "## Section Heading",
+        "",
+        "### Subsection Heading",
+        "",
+        "#### Minor Heading",
+        "",
+        "##### Small Heading",
+        "",
+        "###### Tiny Heading",
+        "",
+        "Body paragraph with **strong emphasis**, `inline code`, and a [link](https://github.com).",
+        "",
+        "- [ ] Open task",
+        "- [x] Completed task",
+        "",
+        "> **What problem does this solve for customers?**",
+        "> Noodles solves cross-team planning friction.",
+        ">",
+        "> Second callout paragraph.",
+    ].join("\n");
+    let currentDocTitle = "Platform Architecture";
+    let currentSectionTitle = "Specs";
+    let currentSectionMarkdown = "Initial section overview.";
+
     const server = await startNoodleCanvasServer({
         initialTarget: resolveDocContext(noodleUrl),
         apiClient: {
@@ -2709,52 +2837,120 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
                 noodle: {
                     id: "noodle-42",
                     number: 42,
-                    title: "Platform Architecture",
+                    title: currentDocTitle,
                     overview_document_id: docId,
                     html_url: "https://noodles.github.com/example-org/42",
                     owner: { login: "example-org" },
                 },
                 docs: [
-                    { id: "sec-1", type: "section", title: "Specs", color: "blue", status: "on_track", position: 0 },
-                    { id: childDocId, type: "document", title: "API Contract", section_id: "sec-1", position: 0 },
+                    { id: shortLeafDocId, type: "document", title: "Timezones", position: 0 },
+                    { id: longLeafDocId, type: "document", title: "Comprehensive Multi-Region Failover Architecture and Rollout Guide", position: 1 },
+                    { id: sectionUuid, type: "section", title: currentSectionTitle, color: "blue", status: "in_progress", target_date: "2026-12-15", position: 2 },
+                    { id: childDocId, type: "document", title: "API Contract", section_id: sectionUuid, position: 0 },
+                    { id: nestedChildDocId, type: "document", title: "Webhook Events", parent_id: childDocId, section_id: sectionUuid, position: 0 },
                 ],
-                decisions: [{ id: "dec-1", title: "Use Fraunces", status: "resolved" }],
+                decisions: [{ id: "dec-1", title: "Use Mona Sans", status: "resolved" }],
                 statusUpdates: [{ id: "upd-1", title: "Week 1", status: "on_track" }],
                 agentParticipations: [],
             }),
-            fetchDoc: async (_target, id) => ({
-                kind: "document",
-                document: {
+            fetchDoc: async (_target, id, pageType) => {
+                if (id === sectionUuid || pageType === "section") {
+                    return {
+                        kind: "section",
+                        document: {
+                            id: sectionUuid,
+                            type: "section",
+                            title: currentSectionTitle,
+                            status: "in_progress",
+                            target_date: "2026-12-15",
+                            markdown: currentSectionMarkdown,
+                            base_sequence: "7",
+                        },
+                    };
+                }
+                return {
+                    kind: "document",
+                    document: {
+                        id,
+                        title: currentDocTitle,
+                        markdown: currentDocMarkdown,
+                        base_sequence: "418",
+                    },
+                };
+            },
+            replaceNoodleDocMarkdown: async (_target, id, opts) => {
+                savedPatches.push({ kind: "markdown", id, opts });
+                if (id === sectionUuid) {
+                    if (opts.operation?.type === "replace_document") {
+                        currentSectionMarkdown = opts.operation.markdown;
+                    } else if (opts.operation?.type === "replace_passage") {
+                        currentSectionMarkdown = currentSectionMarkdown.replace(opts.operation.old_markdown, opts.operation.new_markdown);
+                    }
+                    return {
+                        id: sectionUuid,
+                        type: "section",
+                        title: currentSectionTitle,
+                        status: "on_track",
+                        target_date: "2026-12-31",
+                        markdown: currentSectionMarkdown,
+                        base_sequence: "8",
+                    };
+                }
+                if (opts.operation?.type === "replace_document") {
+                    currentDocMarkdown = opts.operation.markdown;
+                } else if (opts.operation?.type === "replace_passage") {
+                    currentDocMarkdown = currentDocMarkdown.replace(opts.operation.old_markdown, opts.operation.new_markdown);
+                }
+                return {
                     id,
-                    title: "Platform Architecture",
-                    markdown: [
-                        "## Section Heading",
-                        "",
-                        "Body paragraph with `inline code` and a [link](https://github.com).",
-                        "",
-                        "- [ ] Open task",
-                        "- [x] Completed task",
-                        "",
-                        "> Important callout",
-                    ].join("\n"),
-                    base_sequence: "1",
-                },
-            }),
+                    title: currentDocTitle,
+                    markdown: currentDocMarkdown,
+                    base_sequence: "419",
+                };
+            },
+            updateNoodleDocTitle: async (_target, id, opts) => {
+                savedPatches.push({ kind: "title", id, title: opts.title });
+                if (id === sectionUuid) {
+                    currentSectionTitle = opts.title;
+                    return {
+                        id: sectionUuid,
+                        type: "section",
+                        title: currentSectionTitle,
+                        status: "on_track",
+                        target_date: "2026-12-31",
+                        markdown: currentSectionMarkdown,
+                        base_sequence: "8",
+                    };
+                }
+                currentDocTitle = opts.title;
+                return { id, title: currentDocTitle, markdown: currentDocMarkdown, base_sequence: "419" };
+            },
             fetchAgentParticipations: async () => ({ agentParticipations: [] }),
         },
     });
     t.after(() => server.close());
 
     const { sendCdp, sessionId } = await openHeadlessChromiumPage(t, chromeBin, server.url);
+    await sendCdp("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: false,
+    }, sessionId);
 
     const evalRes = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
         expression: `
             (async () => {
-                while (!document.querySelector(".doc-title") || !document.querySelector(".markdown-body h2")) {
-                    await new Promise((resolve) => requestAnimationFrame(resolve));
-                }
+                const waitFor = async (pred, label = "condition") => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+                await waitFor(() => document.querySelector(".doc-title") && document.querySelector(".markdown-body h2") && document.getElementById("sync-status")?.hidden && window.innerWidth === 1280, "wide layout");
                 await document.fonts.ready;
                 const pick = (sel) => {
                     const el = document.querySelector(sel);
@@ -2770,18 +2966,29 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
                         width: cs.width,
                         height: cs.height,
                         borderRadius: cs.borderRadius,
+                        borderTopWidth: cs.borderTopWidth,
                         borderBottomWidth: cs.borderBottomWidth,
                         borderRightWidth: cs.borderRightWidth,
                         backgroundColor: cs.backgroundColor,
+                        boxShadow: cs.boxShadow,
                         appearance: cs.appearance,
                         textDecorationLine: cs.textDecorationLine,
                     };
                 };
                 return {
-                    frauncesLoaded: document.fonts.check("420 36px Fraunces"),
+                    hasEditDocBtn: Boolean(document.getElementById("edit-doc-btn")),
+                    pageHeaderActionsText: document.getElementById("page-edit-actions")?.textContent?.trim() || "",
+                    titleTabIndex: document.querySelector(".doc-title")?.getAttribute("tabindex"),
+                    bodyTabIndex: document.querySelector(".markdown-body")?.getAttribute("tabindex"),
                     docTitle: pick(".doc-title"),
                     markdownBody: pick(".markdown-body"),
+                    strong: pick(".markdown-body strong"),
+                    h1: pick(".markdown-body h1"),
                     h2: pick(".markdown-body h2"),
+                    h3: pick(".markdown-body h3"),
+                    h4: pick(".markdown-body h4"),
+                    h5: pick(".markdown-body h5"),
+                    h6: pick(".markdown-body h6"),
                     contentContainer: pick(".content-container"),
                     navItem: pick(".nav-item"),
                     navSectionHeader: pick(".nav-section-header"),
@@ -2789,30 +2996,73 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
                     sidebarHeader: pick(".workstream-sidebar-header"),
                     pageHeaderFrame: pick(".noodles-page-header-frame"),
                     mainPane: pick(".main-pane"),
+                    appShell: pick(".app-shell"),
                     checkbox: pick('.markdown-body input[type="checkbox"]'),
                     code: pick(".markdown-body code"),
-                    blockquote: {
-                        borderLeftWidth: window.getComputedStyle(document.querySelector(".markdown-body blockquote")).borderLeftWidth,
-                    },
+                    blockquote: (() => {
+                        const bq = document.querySelector(".markdown-body blockquote");
+                        const bqPs = bq.querySelectorAll("p");
+                        const bqStrong = bq.querySelector("strong");
+                        return {
+                            borderLeftWidth: window.getComputedStyle(bq).borderLeftWidth,
+                            color: window.getComputedStyle(bq).color,
+                            paragraphCount: bqPs.length,
+                            firstParagraphHasBr: Boolean(bqPs[0]?.querySelector("br")),
+                            secondParagraphMarginTop: bqPs[1] ? window.getComputedStyle(bqPs[1]).marginTop : null,
+                            strongColor: bqStrong ? window.getComputedStyle(bqStrong).color : null,
+                            bodyColor: window.getComputedStyle(document.querySelector(".markdown-body")).color,
+                        };
+                    })(),
+                    parity: (() => {
+                        const shortTitleEl = document.querySelector(\`[data-select-id="${shortLeafDocId}"] .nav-item-title\`);
+                        const longTitleEl = document.querySelector(\`[data-select-id="${longLeafDocId}"] .nav-item-title\`);
+                        const shortLabelEl = document.querySelector(\`[data-select-id="${shortLeafDocId}"] .nav-item-label\`);
+                        const parentLabelEl = document.querySelector(\`[data-select-id="${childDocId}"] .nav-item-label\`);
+                        const leafPseudo = window.getComputedStyle(shortLabelEl, "::before");
+                        const parentPseudo = window.getComputedStyle(parentLabelEl, "::before");
+                        const shortCs = window.getComputedStyle(shortTitleEl);
+                        const longCs = window.getComputedStyle(longTitleEl);
+                        const measureRange = document.createRange();
+                        measureRange.selectNodeContents(shortTitleEl);
+                        const shortTextGlyphWidth = measureRange.getBoundingClientRect().width;
+                        const bookmarkEl = document.querySelector(".nav-section-row .bookmark-dot");
+                        const toggleEl = document.querySelector(".nav-section-row .nav-section-toggle");
+                        const bookmarkRect = bookmarkEl.getBoundingClientRect();
+                        const toggleRect = toggleEl.getBoundingClientRect();
+                        const subtitleEl = document.querySelector(".nav-section-row .nav-section-subtitle");
+                        return {
+                            leafDotWidth: leafPseudo.width,
+                            leafDotHeight: leafPseudo.height,
+                            leafDotRadius: leafPseudo.borderRadius,
+                            leafDotLeft: leafPseudo.left,
+                            parentHasLeafClass: parentLabelEl.classList.contains("leaf-page-label"),
+                            parentPseudoContent: parentPseudo.content,
+                            shortClientWidth: shortTitleEl.clientWidth,
+                            shortTextGlyphWidth,
+                            shortUnclippedInOpaqueRegion: shortTextGlyphWidth < shortTitleEl.clientWidth - 24,
+                            longOverflows: longTitleEl.scrollWidth > longTitleEl.clientWidth,
+                            longTextOverflow: longCs.textOverflow,
+                            longMaskImage: longCs.maskImage || longCs.webkitMaskImage || "",
+                            shortTextOverflow: shortCs.textOverflow,
+                            sectionSubtitleText: subtitleEl?.textContent?.replace(/\\s+/g, " ").trim() || "",
+                            sectionSubtitleFontSize: subtitleEl ? window.getComputedStyle(subtitleEl).fontSize : null,
+                            bookmarkAtRestOpacity: window.getComputedStyle(bookmarkEl).opacity,
+                            toggleAtRestOpacity: window.getComputedStyle(toggleEl).opacity,
+                            toggleOverlaysBookmarkInPlace:
+                                Math.abs(bookmarkRect.left - toggleRect.left) <= 1 &&
+                                Math.abs(bookmarkRect.top - toggleRect.top) <= 1 &&
+                                Math.round(bookmarkRect.width) === 20 &&
+                                Math.round(toggleRect.width) === 20,
+                            homeSidebarPath: document.querySelector("#noodle-home-btn svg path")?.getAttribute("d") || "",
+                            headerOverviewPath: document.querySelector("#page-header-icon svg path")?.getAttribute("d") || "",
+                            updatesSidebarPath: document.querySelector("#nav-updates-btn svg path")?.getAttribute("d") || "",
+                        };
+                    })(),
                     link: pick(".markdown-body a"),
                     docRowIconExists: Boolean(document.querySelector('[data-select-kind="doc"] .nav-row-icon')),
                     sectionBookmarkSvgExists: Boolean(document.querySelector(".nav-section-header .bookmark-dot svg")),
                     syncStatusHidden: Boolean(document.getElementById("sync-status")?.hidden),
                     syncStatusDisplay: window.getComputedStyle(document.getElementById("sync-status")).display,
-                    clickBodyEntersEdit: (() => {
-                        const p = document.querySelector(".markdown-body p");
-                        p.click();
-                        const editing = Boolean(document.getElementById("wysiwyg-editor-surface"));
-                        document.getElementById("cancel-edit-btn")?.click();
-                        return editing;
-                    })(),
-                    clickTitleEntersEdit: (() => {
-                        const h1 = document.querySelector(".doc-title");
-                        h1.click();
-                        const editing = document.activeElement?.id === "edit-title-input";
-                        document.getElementById("cancel-edit-btn")?.click();
-                        return editing;
-                    })(),
                 };
             })()
         `,
@@ -2821,19 +3071,35 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
     assert.equal(evalRes.exceptionDetails, undefined);
     const computed = evalRes.result.value;
 
-    assert.equal(computed.frauncesLoaded, true);
-    assert.match(computed.docTitle.fontFamily, /^"?Fraunces"?/);
+    assert.equal(computed.hasEditDocBtn, false);
+    assert.equal(computed.pageHeaderActionsText, "");
+    assert.equal(computed.titleTabIndex, "0");
+    assert.equal(computed.bodyTabIndex, "0");
+
+    assert.match(computed.docTitle.fontFamily, /^"?Mona Sans"?/);
     assert.equal(computed.docTitle.fontSize, "36px");
-    assert.equal(computed.docTitle.fontWeight, "420");
-    assert.equal(computed.docTitle.lineHeight, "45px");
+    assert.equal(computed.docTitle.fontWeight, "500");
+    assert.equal(computed.docTitle.lineHeight, "49.5px");
 
+    assert.match(computed.markdownBody.fontFamily, /^"?Mona Sans"?/);
     assert.equal(computed.markdownBody.fontSize, "16px");
+    assert.equal(computed.markdownBody.fontWeight, "400");
     assert.equal(computed.markdownBody.lineHeight, "27.2px");
+    assert.equal(computed.strong.fontWeight, "550");
 
-    assert.match(computed.h2.fontFamily, /^"?Fraunces"?/);
-    assert.equal(computed.h2.fontSize, "25px");
-    assert.equal(computed.h2.fontWeight, "450");
-    assert.equal(computed.h2.borderBottomWidth, "0px");
+    for (const [key, expectedSize] of [
+        ["h1", "30px"],
+        ["h2", "26px"],
+        ["h3", "22px"],
+        ["h4", "18px"],
+        ["h5", "17px"],
+        ["h6", "17px"],
+    ]) {
+        assert.match(computed[key].fontFamily, /^"?Mona Sans"?/);
+        assert.equal(computed[key].fontSize, expectedSize);
+        assert.equal(computed[key].fontWeight, "500");
+        assert.equal(computed[key].borderBottomWidth, "0px");
+    }
 
     assert.equal(computed.contentContainer.maxWidth, "700px");
 
@@ -2845,15 +3111,14 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
     assert.equal(computed.navSectionHeader.borderRadius, "8px");
     assert.equal(computed.navSectionHeader.minHeight, "32px");
 
-    assert.equal(computed.sidebar.borderRightWidth, "1px");
-    assert.equal(computed.sidebar.backgroundColor, computed.mainPane.backgroundColor);
+    assert.equal(computed.sidebar.borderRightWidth, "0px");
+    assert.equal(computed.sidebar.backgroundColor, computed.appShell.backgroundColor);
+    assert.notEqual(computed.sidebar.backgroundColor, computed.mainPane.backgroundColor);
     assert.equal(computed.sidebarHeader.height, "44px");
     assert.equal(computed.pageHeaderFrame.height, "44px");
-    assert.equal(computed.mainPane.borderRadius, "0px");
+    assert.equal(computed.mainPane.borderRadius, "12px");
     assert.equal(computed.syncStatusHidden, true);
     assert.equal(computed.syncStatusDisplay, "none");
-    assert.equal(computed.clickBodyEntersEdit, true);
-    assert.equal(computed.clickTitleEntersEdit, true);
 
     assert.equal(computed.checkbox.width, "16px");
     assert.equal(computed.checkbox.height, "16px");
@@ -2863,10 +3128,256 @@ test("headless Chromium getComputedStyle verifies Fraunces font loading and dotc
     assert.equal(computed.code.fontSize, "14px");
     assert.equal(computed.code.borderRadius, "6px");
     assert.equal(computed.blockquote.borderLeftWidth, "4px");
+    assert.equal(computed.blockquote.paragraphCount, 2);
+    assert.equal(computed.blockquote.firstParagraphHasBr, true);
+    assert.equal(computed.blockquote.secondParagraphMarginTop, "16px");
+    assert.equal(computed.blockquote.strongColor, computed.blockquote.bodyColor);
+    assert.notEqual(computed.blockquote.strongColor, computed.blockquote.color);
     assert.equal(computed.link.textDecorationLine, "underline");
+
+    assert.equal(computed.parity.leafDotWidth, "7px");
+    assert.equal(computed.parity.leafDotHeight, "7px");
+    assert.equal(computed.parity.leafDotRadius, "9999px");
+    assert.equal(computed.parity.leafDotLeft, "-16px");
+    assert.equal(computed.parity.parentHasLeafClass, false);
+    assert.equal(computed.parity.parentPseudoContent, "none");
+    assert.equal(computed.parity.shortUnclippedInOpaqueRegion, true);
+    assert.equal(computed.parity.longOverflows, true);
+    assert.equal(computed.parity.longTextOverflow, "clip");
+    assert.equal(computed.parity.shortTextOverflow, "clip");
+    assert.match(computed.parity.longMaskImage, /linear-gradient/);
+    assert.equal(computed.parity.sectionSubtitleText, "In progress · Dec 15, 2026");
+    assert.equal(computed.parity.sectionSubtitleFontSize, "12px");
+    assert.equal(computed.parity.bookmarkAtRestOpacity, "1");
+    assert.equal(computed.parity.toggleAtRestOpacity, "0");
+    assert.equal(computed.parity.toggleOverlaysBookmarkInPlace, true);
+    assert.match(computed.parity.homeSidebarPath, /^M6\.906\.664a1\.749/);
+    assert.match(computed.parity.headerOverviewPath, /^M6\.906\.664a1\.749/);
+    assert.match(computed.parity.updatesSidebarPath, /^M6 2c\.306 0 \.582\.187/);
 
     assert.equal(computed.docRowIconExists, false);
     assert.equal(computed.sectionBookmarkSvgExists, true);
+
+    // Verify compact (<1024px) typography scale, keyboard + click-to-edit, App-matched Octicon toolbar, Rich/Raw mode switch, and Section overview editing
+    await sendCdp("Emulation.setDeviceMetricsOverride", {
+        width: 900,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: false,
+    }, sessionId);
+
+    const interactiveRes = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (pred, label = "condition") => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                };
+                await waitFor(() => window.innerWidth === 900, "compact viewport");
+                const compactScale = {
+                    docTitle: window.getComputedStyle(document.querySelector(".doc-title")).fontSize,
+                    h1: window.getComputedStyle(document.querySelector(".markdown-body h1")).fontSize,
+                    h2: window.getComputedStyle(document.querySelector(".markdown-body h2")).fontSize,
+                    h3: window.getComputedStyle(document.querySelector(".markdown-body h3")).fontSize,
+                    h4: window.getComputedStyle(document.querySelector(".markdown-body h4")).fontSize,
+                    h5: window.getComputedStyle(document.querySelector(".markdown-body h5")).fontSize,
+                    h6: window.getComputedStyle(document.querySelector(".markdown-body h6")).fontSize,
+                    body: window.getComputedStyle(document.querySelector(".markdown-body")).fontSize,
+                };
+
+                // Keyboard Enter on focused .doc-title enters edit mode cleanly
+                const readTitle = document.querySelector(".doc-title");
+                readTitle.focus();
+                readTitle.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                await waitFor(() => document.activeElement?.id === "edit-title-input", "keyboard Enter on title enters edit mode");
+                document.getElementById("cancel-edit-btn").click();
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "cancel after title Enter");
+
+                // Click directly into .markdown-body enters live editing seamlessly
+                document.querySelector(".markdown-body p").click();
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "click body enters edit mode");
+
+                const mainPane = document.getElementById("main-pane");
+                const toolbar = document.getElementById("wysiwyg-toolbar");
+                const surface = document.getElementById("wysiwyg-editor-surface");
+                const editTitle = document.getElementById("edit-title-input");
+                const toolbarCs = window.getComputedStyle(toolbar);
+                const surfaceCs = window.getComputedStyle(surface);
+                const editTitleCs = window.getComputedStyle(editTitle);
+                const mainPaneCs = window.getComputedStyle(mainPane);
+                const toolbarSnapshot = {
+                    minHeight: toolbarCs.minHeight,
+                    borderBottomWidth: toolbarCs.borderBottomWidth,
+                    backgroundColor: toolbarCs.backgroundColor,
+                    fullWidth: Math.abs(toolbar.getBoundingClientRect().width - mainPane.clientWidth) <= 2,
+                };
+                const surfaceSnapshot = {
+                    mainPaneBg: mainPaneCs.backgroundColor,
+                    surfaceBg: surfaceCs.backgroundColor,
+                    surfaceBorderTop: surfaceCs.borderTopWidth,
+                    editTitleBorderTop: editTitleCs.borderTopWidth,
+                    editTitleShadow: editTitleCs.boxShadow,
+                };
+
+                const toolButtons = [...toolbar.querySelectorAll(".toolbar-icon-btn")];
+                const allButtons28pxWithSvgOnly = toolButtons.length >= 12 && toolButtons.every((btn) => {
+                    const bcs = window.getComputedStyle(btn);
+                    return bcs.width === "28px" &&
+                        bcs.height === "28px" &&
+                        Boolean(btn.querySelector('svg[width="16"][height="16"]')) &&
+                        btn.textContent.trim() === "";
+                });
+
+                const headerButtons = [...document.querySelectorAll("#page-edit-actions button")].map((b) => b.textContent.trim());
+                const anyRevisionText = document.body.textContent.includes("Editing Revision");
+
+                // Open Heading menu, select Heading 3 on first paragraph, verify Escape closes menu without exiting edit mode
+                const firstP = surface.querySelector("p");
+                const sel = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(firstP);
+                range.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(range);
+
+                const headingTrigger = document.getElementById("toolbar-heading-trigger");
+                headingTrigger.click();
+                const headingMenu = document.getElementById("toolbar-heading-menu");
+                const menuOpened = !headingMenu.hidden && headingTrigger.getAttribute("aria-expanded") === "true";
+                headingMenu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                const escapeClosedMenuWithoutExitingEdit = headingMenu.hidden && Boolean(document.getElementById("wysiwyg-editor-surface"));
+
+                // Regression: multi-edit line-count change in Live mode must keep untouched trailing blocks intact when switching to Raw!
+                const insertedP = document.createElement("p");
+                insertedP.textContent = "Inserted paragraph shifting line offsets.";
+                insertedP.setAttribute("data-md-dirty", "true");
+                firstP.before(insertedP);
+                surface.dispatchEvent(new Event("input", { bubbles: true }));
+                firstP.setAttribute("data-md-dirty", "true");
+                firstP.append(" Extra inline text.");
+                surface.dispatchEvent(new Event("input", { bubbles: true }));
+
+                // Re-selecting Heading 2 on an existing H2 keeps it as H2 (idempotent radio item)
+                const existingH2 = surface.querySelector("h2");
+                const h2Range = document.createRange();
+                h2Range.selectNodeContents(existingH2);
+                h2Range.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(h2Range);
+                headingTrigger.click();
+                toolbar.querySelector('.toolbar-heading-menu-item[data-wysiwyg-cmd="h2"]').click();
+                const reselectingH2PreservedHeading = Boolean(surface.querySelector("h2")) &&
+                    surface.querySelector("h2").textContent === "Section Heading";
+
+                // Switch to Raw Markdown mode, edit raw markdown, switch back to Live, then Save!
+                const rawRadio = toolbar.querySelector('[data-editor-mode="raw"]');
+                rawRadio.click();
+                await waitFor(() => Boolean(document.getElementById("raw-markdown-textarea")), "switched to Raw mode");
+                const rawTextarea = document.getElementById("raw-markdown-textarea");
+                const rawPreservedUntouchedBlocksAfterShift =
+                    rawTextarea.value.includes("Inserted paragraph shifting line offsets.") &&
+                    rawTextarea.value.includes("Extra inline text.") &&
+                    rawTextarea.value.includes("- [ ] Open task") &&
+                    rawTextarea.value.includes("> **What problem does this solve for customers?**\\n> Noodles solves cross-team planning friction.\\n>\\n> Second callout paragraph.");
+                const rawCs = window.getComputedStyle(rawTextarea);
+                const rawSnapshot = {
+                    borderTopWidth: rawCs.borderTopWidth,
+                    backgroundColor: rawCs.backgroundColor,
+                };
+                const formattingHiddenInRaw = !document.querySelector("#wysiwyg-toolbar .markdown-toolbar-controls");
+
+                rawTextarea.value = rawTextarea.value + "\\n\\nAdded via Raw Markdown mode.";
+                rawTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+
+                // Switch back to Rich text editing and confirm the raw edit rendered live!
+                document.querySelector('[data-editor-mode="live"]').click();
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "switched back to Live mode");
+                const livePreservedRawEdit = document.getElementById("wysiwyg-editor-surface").textContent.includes("Added via Raw Markdown mode.");
+
+                // Save!
+                document.getElementById("save-edit-btn").click();
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface") && document.getElementById("sync-status")?.hidden, "saved doc edit");
+
+                // Navigate to Section overview and verify click-to-edit + Save preserves section metadata & child links
+                document.querySelector('#sidebar-pages-group [data-select-kind="section"]').click();
+                await waitFor(() => document.querySelector(".section-article") && document.getElementById("sync-status")?.hidden, "section loaded");
+                document.querySelector(".section-article .doc-title").click();
+                await waitFor(() => document.activeElement?.id === "edit-title-input", "section title click-to-edit");
+                const secTitleEl = document.getElementById("edit-title-input");
+                secTitleEl.textContent = "Updated Specs";
+                secTitleEl.dispatchEvent(new Event("input", { bubbles: true }));
+                document.getElementById("save-edit-btn").click();
+                await waitFor(() => document.querySelector(".section-article .doc-title")?.textContent === "Updated Specs" && document.getElementById("sync-status")?.hidden, "saved section title");
+                const sectionPreservedChildren = document.querySelectorAll(".section-page-link").length === 1 &&
+                    Boolean(document.querySelector(".section-meta .status-badge"));
+
+                return {
+                    compactScale,
+                    toolbarMinHeight: toolbarSnapshot.minHeight,
+                    toolbarBorderBottom: toolbarSnapshot.borderBottomWidth,
+                    toolbarBg: toolbarSnapshot.backgroundColor,
+                    toolbarFullWidth: toolbarSnapshot.fullWidth,
+                    mainPaneBg: surfaceSnapshot.mainPaneBg,
+                    surfaceBg: surfaceSnapshot.surfaceBg,
+                    surfaceBorderTop: surfaceSnapshot.surfaceBorderTop,
+                    editTitleBorderTop: surfaceSnapshot.editTitleBorderTop,
+                    editTitleShadow: surfaceSnapshot.editTitleShadow,
+                    allButtons28pxWithSvgOnly,
+                    headerButtons,
+                    anyRevisionText,
+                    menuOpened,
+                    escapeClosedMenuWithoutExitingEdit,
+                    reselectingH2PreservedHeading,
+                    rawPreservedUntouchedBlocksAfterShift,
+                    rawBorderTop: rawSnapshot.borderTopWidth,
+                    rawBg: rawSnapshot.backgroundColor,
+                    formattingHiddenInRaw,
+                    livePreservedRawEdit,
+                    sectionPreservedChildren,
+                };
+            })()
+        `,
+    }, sessionId);
+
+    assert.equal(interactiveRes.exceptionDetails, undefined);
+    const ui = interactiveRes.result.value;
+    assert.deepEqual(ui.compactScale, {
+        docTitle: "32px",
+        h1: "26px",
+        h2: "22px",
+        h3: "18px",
+        h4: "16px",
+        h5: "15px",
+        h6: "15px",
+        body: "16px",
+    });
+    assert.equal(ui.toolbarMinHeight, "37px");
+    assert.equal(ui.toolbarBorderBottom, "1px");
+    assert.equal(ui.toolbarBg, ui.mainPaneBg);
+    assert.equal(ui.toolbarFullWidth, true);
+    assert.equal(ui.surfaceBg, ui.mainPaneBg);
+    assert.equal(ui.surfaceBorderTop, "0px");
+    assert.equal(ui.editTitleBorderTop, "0px");
+    assert.equal(ui.editTitleShadow, "none");
+    assert.equal(ui.allButtons28pxWithSvgOnly, true);
+    assert.deepEqual(ui.headerButtons, ["Cancel", "Save"]);
+    assert.equal(ui.anyRevisionText, false);
+    assert.equal(ui.menuOpened, true);
+    assert.equal(ui.escapeClosedMenuWithoutExitingEdit, true);
+    assert.equal(ui.reselectingH2PreservedHeading, true);
+    assert.equal(ui.rawPreservedUntouchedBlocksAfterShift, true);
+    assert.equal(ui.rawBorderTop, "0px");
+    assert.equal(ui.rawBg, ui.mainPaneBg);
+    assert.equal(ui.formattingHiddenInRaw, true);
+    assert.equal(ui.livePreservedRawEdit, true);
+    assert.equal(ui.sectionPreservedChildren, true);
+    assert.ok(savedPatches.some((p) => p.kind === "markdown" && p.id === docId));
+    assert.ok(savedPatches.some((p) => p.kind === "title" && p.id === sectionUuid && p.title === "Updated Specs"));
 });
 
 test("rehydrateSavedPanels restores exact loopback port, token, and activeSelection across extension restarts and falls back on EADDRINUSE", async (t) => {
@@ -3184,10 +3695,18 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
         { id: "00000000-0000-0000-0000-000000000001", selectKind: "overview", pageType: "document", title: "Org Roadmap" },
     ]);
 
-    // Sidebar renders Starred above Pages, hides all type/status chips, and indents pages with calc(32px + depth * 12px).
+    // Sidebar renders Starred above Pages, hides all type/status chips, defaults parent Pages to collapsed, and indents pages with calc(32px + depth * 12px).
+    const defaultSectionSidebar = renderSidebarNavHtml({
+        overview,
+        selected: { kind: "section", id: "sec-1" },
+    });
+    assert.match(defaultSectionSidebar, /data-toggle-doc-children="doc-doodle" aria-expanded="false"/);
+    assert.doesNotMatch(defaultSectionSidebar, /data-page-row-id="doc-child"/);
+
     const sidebarHtml = renderSidebarNavHtml({
         overview,
         selected: { kind: "section", id: "sec-1" },
+        expandedDocIds: new Set(["doc-doodle"]),
     });
     const starredIdx = sidebarHtml.indexOf('id="sidebar-starred-group"');
     const pagesIdx = sidebarHtml.indexOf('id="sidebar-pages-group"');
@@ -3202,7 +3721,15 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
     assert.match(sidebarHtml, /data-create-doc-parent="sec-1"/);
     assert.match(sidebarHtml, /data-create-doc-parent="doc-doodle"/);
 
-    // Section main-pane view renders title, status/target-date in main pane header, Markdown body, and clickable direct child pages.
+    // Empty editable section renders compact .section-empty-overview body target + doc-edit-hint aria-describedby
+    const emptyEditableSectionHtml = renderSectionViewHtml({
+        section: { id: "sec-empty", title: "Empty Sec", markdown: "" },
+        overview: { docs: [] },
+        editable: true,
+    });
+    assert.match(emptyEditableSectionHtml, /class="doc-title doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"/);
+    assert.match(emptyEditableSectionHtml, /class="markdown-body doc-editable-target section-empty-overview" tabindex="0"[^>]*aria-describedby="doc-edit-hint"/);
+    assert.match(emptyEditableSectionHtml, /Add a description/);
     const sectionRes = await client.fetchDoc(target, "sec-1", "section");
     assert.equal(sectionRes.kind, "section");
     const sectionHtml = renderSectionViewHtml({ section: sectionRes.document, overview });
@@ -3497,7 +4024,14 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
 
                 await waitFor(() => document.getElementById("sync-status")?.hidden && document.querySelector(".doc-title"));
 
-                // 1. Check dotcom sidebar indentation and zero sidebar chips.
+                // 1. Check dotcom sidebar indentation, zero sidebar chips, and parent Pages defaulting to collapsed while Sections start expanded.
+                const parentPageToggle = document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`);
+                const parentPageStartsCollapsed = parentPageToggle?.getAttribute("aria-expanded") === "false" &&
+                    !document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
+
+                // Clicking parent Page chevron expands it and preserves expansion across background refresh.
+                parentPageToggle.click();
+                await waitFor(() => Boolean(document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`)), "expand parent page");
                 const rootBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${rootDocId}"]\`);
                 const secChildBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${sectionDocId}"]\`);
                 const nestedBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
@@ -3506,6 +4040,15 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
                     sectionChild: window.getComputedStyle(secChildBtn).paddingLeft,
                     nestedSubpage: window.getComputedStyle(nestedBtn).paddingLeft,
                 };
+                document.getElementById("refresh-btn").click();
+                await waitFor(() => document.getElementById("sync-status")?.hidden, "refresh settled");
+                const refreshPreservedExpandedParentPage =
+                    document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`)?.getAttribute("aria-expanded") === "true" &&
+                    Boolean(document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`));
+
+                // Collapse parent Page again before later subpage creation check.
+                document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`).click();
+                const parentPageReCollapsed = !document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
                 const sidebarChipCount = document.querySelectorAll("#sidebar .type-tag, #sidebar .status-badge").length;
 
                 // 2. Check Starred group renders above Pages and star/unstar toggle updates it live.
@@ -3568,8 +4111,20 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
                     document.querySelector('#sidebar-pages-group [data-select-id="99999999-9999-9999-9999-999999999992"]'),
                 ).paddingLeft;
 
+                // Clicking + on collapsed parent Page auto-expands that parent Page and selects the new subpage.
+                const addSubpageBtn = document.querySelector(\`[data-create-doc-parent="${sectionDocId}"]\`);
+                addSubpageBtn.click();
+                await waitFor(() => document.querySelector('[data-select-id="99999999-9999-9999-9999-999999999993"].active') && document.getElementById("sync-status")?.hidden);
+                const parentPageAutoExpandedOnCreate =
+                    document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`)?.getAttribute("aria-expanded") === "true" &&
+                    Boolean(document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`));
+
                 return {
                     indents,
+                    parentPageStartsCollapsed,
+                    refreshPreservedExpandedParentPage,
+                    parentPageReCollapsed,
+                    parentPageAutoExpandedOnCreate,
                     sidebarChipCount,
                     starredAbovePages,
                     initialStarredIds,
@@ -3596,6 +4151,10 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
         sectionChild: "44px",
         nestedSubpage: "56px",
     });
+    assert.equal(res.parentPageStartsCollapsed, true);
+    assert.equal(res.refreshPreservedExpandedParentPage, true);
+    assert.equal(res.parentPageReCollapsed, true);
+    assert.equal(res.parentPageAutoExpandedOnCreate, true);
     assert.equal(res.sidebarChipCount, 0);
     assert.equal(res.starredAbovePages, true);
     assert.deepEqual(res.initialStarredIds, [sectionDocId]);
@@ -3667,7 +4226,7 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.equal(raceEval.result.value.syncHiddenAfter, true);
     assert.deepEqual(raceEval.result.value.starredIdsAfterRace, [
         sectionDocId,
-        "99999999-9999-9999-9999-999999999992",
+        "99999999-9999-9999-9999-999999999993",
     ]);
 
     // 7. Verify viewer sends expectedTargetUrl on + page creation so a server target switch before SSE arrives rejects with 409.
@@ -3702,6 +4261,41 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.equal(conflictEval.exceptionDetails, undefined);
     assert.equal(conflictEval.result.value.expectedTargetUrl, noodleUrl);
     assert.equal(createdCounter, countBeforeConflict + 1);
+
+    // 8. Collapse parent Page, then verify SSE target_updated to nested subpage auto-expands ancestor parent Page.
+    await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                document.getElementById("sidebar-expand-btn")?.click();
+                document.querySelector('[data-toggle-doc-children="${sectionDocId}"]').click();
+            })()
+        `,
+    }, cdpSession);
+    server.updateTarget(resolveDocContext(`${noodleUrl}/documents/${subDocId}`));
+    const sseAutoExpandRes = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const deadline = performance.now() + 5000;
+                while (!document.querySelector('#sidebar-pages-group [data-select-id="${subDocId}"].active')) {
+                    if (performance.now() > deadline) throw new Error("Timed out waiting for SSE nested subpage auto-expand");
+                    await new Promise((resolve) => requestAnimationFrame(resolve));
+                }
+                return {
+                    parentAriaExpanded: document.querySelector('[data-toggle-doc-children="${sectionDocId}"]')?.getAttribute("aria-expanded"),
+                    nestedActive: Boolean(document.querySelector('#sidebar-pages-group [data-select-id="${subDocId}"].active')),
+                };
+            })()
+        `,
+    }, cdpSession);
+    assert.equal(sseAutoExpandRes.exceptionDetails, undefined);
+    assert.deepEqual(sseAutoExpandRes.result.value, {
+        parentAriaExpanded: "true",
+        nestedActive: true,
+    });
 });
 
 test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards mode, render loopback /api/html-preview src safely without srcdoc, and support Preview/Code modes", () => {
@@ -3995,9 +4589,57 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
         { status: 400 },
     );
 
-    // End-to-end HTTP POST /api/select + get_source + onUserPromptSubmitted + rehydrateSavedPanels + clear
+    // Verify formatPassageAttachmentTitle sanitizes control characters and caps at <= 60 chars, and resolvePassageRangeInContainer disambiguates duplicate quotes via prefix/suffix
+    const formattedTitle = formatPassageAttachmentTitle(
+        "Very\nLong\tArchitecture Specification Document Title",
+        "First line\r\nSecond line with lots of extra context beyond sixty characters",
+        60,
+    );
+    assert.ok(formattedTitle.length <= 60, `Expected <= 60 chars, got ${formattedTitle.length}: ${formattedTitle}`);
+    assert.doesNotMatch(formattedTitle, /[\r\n\t]/);
+
+    const dupTree = parseHtmlToNodeTree("<p>First copy of target phrase in intro.</p><p>Second copy of target phrase in outro.</p>");
+    const fakeRangeDoc = {
+        createRange() {
+            return {
+                startContainer: null,
+                startOffset: 0,
+                endContainer: null,
+                endOffset: 0,
+                collapsed: false,
+                setStart(n, o) { this.startContainer = n; this.startOffset = o; },
+                setEnd(n, o) { this.endContainer = n; this.endOffset = o; },
+            };
+        },
+    };
+    const resolvedSecond = resolvePassageRangeInContainer(dupTree, {
+        quote: "target phrase",
+        prefix: "Second copy of ",
+        suffix: " in outro.",
+    }, fakeRangeDoc);
+    assert.ok(resolvedSecond);
+    assert.equal(resolvedSecond.startContainer, dupTree.children[1].childNodes[0]);
+    assert.equal(
+        resolvedSecond.startContainer.nodeValue.slice(resolvedSecond.startOffset, resolvedSecond.endOffset),
+        "target phrase",
+    );
+
+    // End-to-end HTTP POST /api/select + sendAttachmentsToMessage + get_source + onUserPromptSubmitted + rehydrateSavedPanels + clear
     const workspaceDir = await workspace(t);
-    const session = { sessionId: "session-passage", workspacePath: workspaceDir };
+    const pushedAttachments = [];
+    let throwOnPush = false;
+    const session = {
+        sessionId: "session-passage",
+        workspacePath: workspaceDir,
+        rpc: {
+            extensions: {
+                sendAttachmentsToMessage: async (params) => {
+                    if (throwOnPush) throw new Error("RPC unsupported in CLI host");
+                    pushedAttachments.push(params);
+                },
+            },
+        },
+    };
     const docId = "12345678-1234-1234-1234-123456789abc";
     const fakeApiClient = {
         fetchNoodleOverview: async () => ({
@@ -4050,6 +4692,110 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
         }),
     });
     assert.equal(attachRes.status, 200);
+    assert.equal(pushedAttachments.length, 1);
+    assert.equal(pushedAttachments[0].instanceId, "panel-sel");
+    assert.equal(pushedAttachments[0].attachments.length, 1);
+    assert.equal(pushedAttachments[0].attachments[0].type, "extension_context");
+    assert.equal(pushedAttachments[0].attachments[0].title, 'Spec Doc: "enforce opaque-origin sandboxing"');
+    assert.deepEqual(pushedAttachments[0].attachments[0].payload, {
+        url: `https://github.com/planning-tracking/noodles/example-org/42/documents/${docId}`,
+        noodleUrl,
+        document_id: docId,
+        title: "Spec Doc",
+        selectedPassage: passagePayload,
+    });
+
+    // Re-reporting the identical passage on background refresh (pushAttachment: false) does not push a duplicate pill
+    const repeatRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+            pushAttachment: false,
+        }),
+    });
+    assert.equal(repeatRes.status, 200);
+    assert.equal(pushedAttachments.length, 1);
+
+    // Explicit "Add to chat" click (pushAttachment: true) re-pushes the composer pill even for the same passage
+    const explicitReattachRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+            pushAttachment: true,
+        }),
+    });
+    assert.equal(explicitReattachRes.status, 200);
+    assert.equal(pushedAttachments.length, 2);
+
+    // Attaching a passage on a Decision labels its payload with decision_id rather than document_id
+    const decisionPassageRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "decision",
+            id: "dec-99",
+            title: "Auth Policy",
+            selectedPassage: passagePayload,
+            pushAttachment: true,
+        }),
+    });
+    assert.equal(decisionPassageRes.status, 200);
+    assert.equal(pushedAttachments.length, 3);
+    assert.equal(pushedAttachments[2].attachments[0].payload.decision_id, "dec-99");
+    assert.equal(pushedAttachments[2].attachments[0].payload.document_id, undefined);
+
+    // Throwing sendAttachmentsToMessage never fails POST /api/select
+    throwOnPush = true;
+    const secondPassageRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: { ...passagePayload, quote: "allowing inline scripts" },
+        }),
+    });
+    assert.equal(secondPassageRes.status, 200);
+    throwOnPush = false;
+    // Restore original passagePayload for downstream assertions
+    await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+        }),
+    });
 
     const sourceWithPassage = app.source("panel-sel");
     assert.deepEqual(sourceWithPassage.selectedPassage, passagePayload);
@@ -4690,8 +5436,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 const strongRect = strong.getBoundingClientRect();
                 const pillVisibleAboveOrNearSelection = pillRect.width > 60 && pillRect.height > 20 && Math.abs(pillRect.bottom - strongRect.top) < 40;
 
-                // Verify entering edit mode hides the selection pill and selecting inside .is-editing never shows it.
-                document.getElementById("edit-doc-btn").click();
+                // Verify entering edit mode via seamless click-to-edit hides the selection pill and selecting inside .is-editing never shows it.
+                document.querySelector(".doc-title").click();
                 await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter edit mode");
                 const editSurface = document.getElementById("wysiwyg-editor-surface");
                 const editStrong = editSurface.querySelector("strong");
@@ -4735,6 +5481,20 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 const chip = document.getElementById("header-selection-chip");
                 await waitFor(() => chip && !chip.hidden && document.getElementById("sync-status")?.hidden, "header chip attached");
 
+                // Ensure native selection is collapsed/cleared and CSS Custom Highlight persists!
+                sel.removeAllRanges();
+                const readHighlightText = () => {
+                    const hl = window.CSS?.highlights?.get?.("noodle-selected-passage");
+                    if (!hl || hl.size === 0) return null;
+                    return [...hl].map((r) => r.toString()).join("");
+                };
+                const highlightAfterAttach = readHighlightText();
+
+                // Verify highlight persists across background refresh!
+                document.getElementById("refresh-btn").click();
+                await waitFor(() => document.getElementById("sync-status")?.hidden, "refresh after attach");
+                const highlightAfterRefresh = readHighlightText();
+
                 return {
                     restoredMaxWidth: containerCs.maxWidth,
                     pillVisibleAboveOrNearSelection,
@@ -4742,6 +5502,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     fallbackCopyPreservedPillAndRange,
                     pillHiddenAfterAttach: pill.hidden,
                     chipLabel: document.getElementById("header-selection-chip-label")?.textContent,
+                    highlightAfterAttach,
+                    highlightAfterRefresh,
                 };
             })()
         `,
@@ -4755,6 +5517,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     assert.equal(s1.fallbackCopyPreservedPillAndRange, true);
     assert.equal(s1.pillHiddenAfterAttach, true);
     assert.equal(s1.chipLabel, 'Selected: "auto-populate the chat context"');
+    assert.equal(s1.highlightAfterAttach, "auto-populate the chat context");
+    assert.equal(s1.highlightAfterRefresh, "auto-populate the chat context");
 
     const targetAfterAttach = await waitForServerTarget((tgt) => Boolean(tgt?.selectedPassage));
     assert.deepEqual(targetAfterAttach.selectedPassage, {
@@ -4763,7 +5527,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         suffix: " and suffix context after.",
     });
 
-    // Click the header chip clear button (×) and verify both UI chip and server selectedPassage clear!
+    // Click the header chip clear button (×) and verify UI chip, CSS.highlights, and server selectedPassage all clear!
     const clearedServerPromise = waitForServerTarget((tgt) => tgt?.locator?.document_id === specDocId && !tgt?.selectedPassage);
     const selectionStep2 = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
@@ -4777,13 +5541,17 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     if (performance.now() > deadline) throw new Error("Timed out waiting for chip clear");
                     await new Promise((resolve) => requestAnimationFrame(resolve));
                 }
-                return { chipHidden: chip.hidden };
+                return {
+                    chipHidden: chip.hidden,
+                    hasHighlight: Boolean(window.CSS?.highlights?.has?.("noodle-selected-passage")),
+                };
             })()
         `,
     }, cdpSession);
 
     assert.equal(selectionStep2.exceptionDetails, undefined);
     assert.equal(selectionStep2.result.value.chipHidden, true);
+    assert.equal(selectionStep2.result.value.hasHighlight, false);
     const clearedTarget = await clearedServerPromise;
     assert.equal(clearedTarget.selectedPassage, undefined);
     assert.equal(clearedTarget.locator.document_id, specDocId);
