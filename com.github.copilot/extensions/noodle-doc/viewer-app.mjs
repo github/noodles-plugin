@@ -437,7 +437,7 @@ export function renderDecisionDetailHtml(decision, entries = []) {
 
     let timelineHtml = "";
     if (sortedEntries.length > 0) {
-        const itemsHtml = sortedEntries.map((entry) => {
+        const itemsHtml = sortedEntries.map((entry, entryIndex) => {
             const transition = formatDecisionEntryTransition(entry.kind);
             const authorLogin = entry.author?.login || entry.user?.login || "ghost";
             const safeAvatar = safeImageSrc(entry.author?.avatar_url || entry.user?.avatar_url || "");
@@ -448,7 +448,9 @@ export function renderDecisionDetailHtml(decision, entries = []) {
                 rawTitle && !(transition.kind === "update" && rawTitle.toLowerCase() === "untitled update"),
             );
             const entryMarkdown = entry.markdown ?? entry.body ?? "";
-            const renderedBody = renderMarkdownToHtml(String(entryMarkdown));
+            const renderedBody = renderMarkdownToHtml(String(entryMarkdown), {
+                idPrefix: `decision-entry-${entryIndex}-task`,
+            });
             const badgeHtml = `<span class="status-badge${transition.statusClass ? ` ${transition.statusClass}` : ""}">${esc(transition.badgeLabel)}</span>`;
             const avatarHtml = safeAvatar
                 ? `<img class="decision-entry-avatar" src="${safeAvatar}" alt="" aria-hidden="true">`
@@ -4383,6 +4385,45 @@ function initViewerApp() {
         return id ? `${baseNoodleWeb}/documents/${encodeURIComponent(id)}` : baseNoodleWeb;
     }
 
+    function getSidebarElementSelector(el) {
+        const target = el?.closest?.(
+            "[data-create-doc-root], [data-row-menu-id], [data-create-doc-parent], [data-toggle-section-id], [data-toggle-doc-children], [data-select-kind]",
+        ) || el;
+        if (!target || typeof target.getAttribute !== "function") return null;
+        if (target.hasAttribute("data-create-doc-root")) return "[data-create-doc-root]";
+        const rowMenuId = target.getAttribute("data-row-menu-id");
+        if (rowMenuId) return `[data-row-menu-id="${escapeAttrSelectorValue(rowMenuId)}"]`;
+        const createParentId = target.getAttribute("data-create-doc-parent");
+        if (createParentId !== null) return `[data-create-doc-parent="${escapeAttrSelectorValue(createParentId)}"]`;
+        const toggleSecId = target.getAttribute("data-toggle-section-id");
+        if (toggleSecId) return `[data-toggle-section-id="${escapeAttrSelectorValue(toggleSecId)}"]`;
+        const toggleDocId = target.getAttribute("data-toggle-doc-children");
+        if (toggleDocId) return `[data-toggle-doc-children="${escapeAttrSelectorValue(toggleDocId)}"]`;
+        const selectKind = target.getAttribute("data-select-kind");
+        if (selectKind) {
+            const selectId = target.getAttribute("data-select-id");
+            if (!selectId) return `[data-select-kind="${escapeAttrSelectorValue(selectKind)}"]`;
+            return target.hasAttribute("data-starred-item")
+                ? `[data-starred-item][data-select-id="${escapeAttrSelectorValue(selectId)}"]`
+                : `[data-select-id="${escapeAttrSelectorValue(selectId)}"]:not([data-starred-item])`;
+        }
+        return null;
+    }
+
+    function restoreSidebarMenuFocus(menuCtx) {
+        if (!menuCtx) return;
+        if (menuCtx.triggerEl?.isConnected && typeof menuCtx.triggerEl.focus === "function") {
+            menuCtx.triggerEl.focus({ preventScroll: true });
+            return;
+        }
+        const matched = menuCtx.triggerSelector ? els.sidebarNav?.querySelector(menuCtx.triggerSelector) : null;
+        if (matched && typeof matched.focus === "function") {
+            matched.focus({ preventScroll: true });
+            return;
+        }
+        focusSidebarRowById(menuCtx.id, "pages");
+    }
+
     function closeSidebarContextMenu({ restoreFocus = false } = {}) {
         if (els.sidebarNav) {
             for (const row of els.sidebarNav.querySelectorAll(".has-open-menu")) {
@@ -4398,8 +4439,8 @@ function initViewerApp() {
             els.sidebarContextMenu.hidden = true;
             els.sidebarContextMenu.innerHTML = "";
         }
-        if (restoreFocus && prevMenu?.triggerEl?.isConnected && typeof prevMenu.triggerEl.focus === "function") {
-            prevMenu.triggerEl.focus({ preventScroll: true });
+        if (restoreFocus) {
+            restoreSidebarMenuFocus(prevMenu);
         }
     }
 
@@ -4419,14 +4460,26 @@ function initViewerApp() {
         focusFirst = false,
     }) {
         if (!els.sidebarContextMenu || !state.overview || !id) return;
+        const anchorSelector = getSidebarElementSelector(anchorEl);
+        const triggerSelector = getSidebarElementSelector(triggerEl);
         closeSidebarContextMenu();
         cancelInlineRename({ restoreFocus: false });
+        const resolvedAnchorEl = anchorEl?.isConnected
+            ? anchorEl
+            : anchorSelector
+                ? els.sidebarNav?.querySelector(anchorSelector)
+                : null;
+        const resolvedTriggerEl = triggerEl?.isConnected
+            ? triggerEl
+            : triggerSelector
+                ? els.sidebarNav?.querySelector(triggerSelector)
+                : null;
 
-        state.contextMenu = { kind, id, pageType, title, source, triggerEl };
-        if (anchorEl?.classList.contains("nav-row-more-btn")) {
-            anchorEl.setAttribute("aria-expanded", "true");
+        state.contextMenu = { kind, id, pageType, title, source, triggerEl: resolvedTriggerEl, triggerSelector };
+        if (resolvedAnchorEl?.classList.contains("nav-row-more-btn")) {
+            resolvedAnchorEl.setAttribute("aria-expanded", "true");
         }
-        triggerEl?.closest?.(".nav-tree-row, .nav-section-row")?.classList.add("has-open-menu");
+        resolvedTriggerEl?.closest?.(".nav-tree-row, .nav-section-row")?.classList.add("has-open-menu");
 
         const mutating = isMutatingSidebar();
         if (kind === "section") {
@@ -4454,7 +4507,7 @@ function initViewerApp() {
         els.sidebarContextMenu.hidden = false;
         els.sidebarContextMenu.style.left = "0px";
         els.sidebarContextMenu.style.top = "0px";
-        const anchorRect = !anchorPoint && anchorEl ? anchorEl.getBoundingClientRect() : null;
+        const anchorRect = !anchorPoint && resolvedAnchorEl ? resolvedAnchorEl.getBoundingClientRect() : null;
         const targetX = anchorPoint ? anchorPoint.x : anchorRect ? anchorRect.left : 24;
         const targetY = anchorPoint ? anchorPoint.y : anchorRect ? anchorRect.bottom + 4 : 80;
         const menuRect = els.sidebarContextMenu.getBoundingClientRect();
@@ -4659,7 +4712,20 @@ function initViewerApp() {
         });
     }
 
+    let pointerDownInSidebarNav = false;
+    els.sidebarNav.addEventListener("pointerdown", (event) => {
+        pointerDownInSidebarNav = !event.target.closest("#sidebar-inline-rename-input");
+    });
+    const clearSidebarPointerFlag = () => {
+        queueMicrotask(() => {
+            pointerDownInSidebarNav = false;
+        });
+    };
+    window.addEventListener("pointerup", clearSidebarPointerFlag);
+    window.addEventListener("pointercancel", clearSidebarPointerFlag);
+
     els.sidebarNav.addEventListener("click", (event) => {
+        pointerDownInSidebarNav = false;
         if (event.target.closest("#sidebar-inline-rename-input")) {
             return;
         }
@@ -4670,6 +4736,8 @@ function initViewerApp() {
             event.stopPropagation();
             const rowKind = moreBtn.getAttribute("data-row-menu-kind");
             const rowId = moreBtn.getAttribute("data-row-menu-id");
+            const rowPageType = moreBtn.getAttribute("data-row-menu-type") || (rowKind === "section" ? "section" : "document");
+            const rowTitle = moreBtn.getAttribute("data-row-menu-title") || "";
             if (
                 state.contextMenu &&
                 !els.sidebarContextMenu?.hidden &&
@@ -4681,8 +4749,8 @@ function initViewerApp() {
             openSidebarContextMenu({
                 kind: rowKind,
                 id: rowId,
-                pageType: moreBtn.getAttribute("data-row-menu-type") || (rowKind === "section" ? "section" : "document"),
-                title: moreBtn.getAttribute("data-row-menu-title") || "",
+                pageType: rowPageType,
+                title: rowTitle,
                 source: "pages",
                 anchorEl: moreBtn,
                 triggerEl: moreBtn,
@@ -4694,6 +4762,7 @@ function initViewerApp() {
         const createRootBtn = event.target.closest("[data-create-doc-root]");
         if (createRootBtn) {
             event.preventDefault();
+            cancelInlineRename({ restoreFocus: false });
             closeSidebarContextMenu();
             handleCreateDoc(null);
             return;
@@ -4702,16 +4771,18 @@ function initViewerApp() {
         const createChildBtn = event.target.closest("[data-create-doc-parent]");
         if (createChildBtn) {
             event.preventDefault();
-            closeSidebarContextMenu();
             const parentId = createChildBtn.getAttribute("data-create-doc-parent") || null;
+            cancelInlineRename({ restoreFocus: false });
+            closeSidebarContextMenu();
             handleCreateDoc(parentId);
             return;
         }
 
         const sectionToggle = event.target.closest("[data-toggle-section-id]");
         if (sectionToggle) {
-            closeSidebarContextMenu();
             const sectionId = sectionToggle.getAttribute("data-toggle-section-id");
+            cancelInlineRename({ restoreFocus: false });
+            closeSidebarContextMenu();
             if (sectionId) {
                 if (state.collapsedSectionIds.has(sectionId)) {
                     state.collapsedSectionIds.delete(sectionId);
@@ -4726,10 +4797,11 @@ function initViewerApp() {
 
         const docToggle = event.target.closest("[data-toggle-doc-children]");
         if (docToggle) {
-            closeSidebarContextMenu();
             const docId = docToggle.getAttribute("data-toggle-doc-children");
+            const currentlyExpanded = docToggle.getAttribute("aria-expanded") === "true";
+            cancelInlineRename({ restoreFocus: false });
+            closeSidebarContextMenu();
             if (docId) {
-                const currentlyExpanded = docToggle.getAttribute("aria-expanded") === "true";
                 if (currentlyExpanded) {
                     state.expandedDocIds.delete(docId);
                     state.collapsedDocIds.add(docId);
@@ -4744,8 +4816,10 @@ function initViewerApp() {
         }
 
         const button = event.target.closest("[data-select-kind]");
-        if (!button) return;
-        closeSidebarContextMenu();
+        if (!button) {
+            cancelInlineRename({ restoreFocus: false });
+            return;
+        }
         const kind = button.getAttribute("data-select-kind");
         const id = button.getAttribute("data-select-id") || null;
         const pageType = button.getAttribute("data-select-type") || (kind === "section" ? "section" : "document");
@@ -4755,6 +4829,8 @@ function initViewerApp() {
             : button.closest("#sidebar-pages-group")
                 ? "pages"
                 : undefined;
+        cancelInlineRename({ restoreFocus: false });
+        closeSidebarContextMenu();
         handleSelectItem({ kind, id, pageType, title, source });
     });
 
@@ -4807,7 +4883,14 @@ function initViewerApp() {
 
     els.sidebarNav.addEventListener("focusout", (event) => {
         if (event.target?.id === "sidebar-inline-rename-input" && state.renamingRow && !state.renamingRow.saving && !state.renamingRow.cancelled) {
+            if (pointerDownInSidebarNav) return;
+            const nextFocusSelector = event.relatedTarget && els.sidebarNav.contains(event.relatedTarget)
+                ? getSidebarElementSelector(event.relatedTarget)
+                : null;
             cancelInlineRename({ restoreFocus: false });
+            if (nextFocusSelector) {
+                els.sidebarNav.querySelector(nextFocusSelector)?.focus({ preventScroll: true });
+            }
         }
     });
 
@@ -4825,10 +4908,12 @@ function initViewerApp() {
             event.stopPropagation();
             const ctx = { ...state.contextMenu };
             const action = actionBtn.getAttribute("data-menu-action");
-            closeSidebarContextMenu();
+            const restoreTriggerImmediately = action === "copy-link" || action === "open-browser";
+            closeSidebarContextMenu({ restoreFocus: restoreTriggerImmediately });
 
             if (action === "toggle-star") {
                 await handleToggleStar(ctx.id);
+                restoreSidebarMenuFocus(ctx);
             } else if (action === "rename") {
                 startInlineRename(ctx);
             } else if (action === "add-subpage" || action === "add-page") {

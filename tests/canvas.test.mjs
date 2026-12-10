@@ -5672,11 +5672,17 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
         { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z" },
         { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z" },
     ]), true);
-    const camelSortedHtml = renderDecisionDetailHtml(result.decision, [
-        { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z", markdown: "Later" },
-        { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z", markdown: "Earlier" },
-    ]);
+    const camelSortedHtml = renderDecisionDetailHtml(
+        { ...result.decision, markdown: "- [ ] Opening task" },
+        [
+            { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z", markdown: "- [x] Later task" },
+            { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z", markdown: "- [ ] Earlier task" },
+        ],
+    );
     assert.ok(camelSortedHtml.indexOf('data-entry-id="older"') < camelSortedHtml.indexOf('data-entry-id="newest"'));
+    assert.match(camelSortedHtml, /id="task-item-label-0"/);
+    assert.match(camelSortedHtml, /id="decision-entry-0-task-0"/);
+    assert.match(camelSortedHtml, /id="decision-entry-1-task-0"/);
     assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: "entry-reopen" } }), true);
     assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: decisionId } }), false);
     assert.equal(normalizeDecisionEntryKind("resolution"), "resolution");
@@ -6084,7 +6090,31 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 menu.querySelector('[data-menu-action="add-page"]').click();
                 await waitFor(() => document.querySelector('#sidebar-pages-group [data-select-id="77777777-7777-4777-8777-777777777777"]') && document.getElementById("sync-status")?.hidden, "child page created in section");
 
-                return { pageActions, sectionActions, titleAfterCancel };
+                // 4. Copy link restores focus to trigger; pointer-clicking another sidebar action while renaming succeeds on first click
+                const secMoreBtn = document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secId}"]\`);
+                secMoreBtn.click();
+                await waitFor(() => !menu.hidden, "section menu for copy link");
+                menu.querySelector('[data-menu-action="copy-link"]').click();
+                await waitFor(() => menu.hidden, "copy-link closed menu");
+                const copyLinkRestoredTrigger = document.activeElement?.getAttribute("data-row-menu-id") === "${secId}";
+
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "page menu before intra-sidebar click");
+                menu.querySelector('[data-menu-action="rename"]').click();
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "rename input active");
+                const activeRenameInput = document.getElementById("sidebar-inline-rename-input");
+                const targetSectionMore = document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secId}"]\`);
+                targetSectionMore.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+                activeRenameInput.blur();
+                targetSectionMore.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+                targetSectionMore.click();
+                await waitFor(() => !menu.hidden && !document.getElementById("sidebar-inline-rename-input"), "first click opened section menu while cancelling rename");
+                closeMenu: {
+                    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                }
+                await waitFor(() => menu.hidden, "section menu closed");
+
+                return { pageActions, sectionActions, titleAfterCancel, copyLinkRestoredTrigger };
             })()
         `,
     }, sessionId);
@@ -6094,6 +6124,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
         pageActions: ["Remove from Starred", "Rename", "Add subpage", "Copy link", "Open in browser"],
         sectionActions: ["Rename", "Add page", "Copy link", "Open in browser"],
         titleAfterCancel: "API Spec",
+        copyLinkRestoredTrigger: true,
     });
     assert.deepEqual(recordedMutations, [
         { op: "unstar", id: pageDocId },
