@@ -11,6 +11,7 @@
     --fg-muted: var(--text-color-muted, #656d76);
     --fg-accent: var(--true-color-blue, #0969da);
     --bg-accent-subtle: var(--true-color-blue-muted, rgba(9, 105, 218, 0.1));
+    --bg-accent-muted: var(--true-color-blue-muted, rgba(9, 105, 218, 0.2));
     --fg-success: #1a7f37;
     --bg-success-subtle: rgba(26, 127, 55, 0.12);
     --fg-attention: #9a6700;
@@ -38,6 +39,7 @@
         --fg-muted: var(--text-color-muted, #8b949e);
         --fg-accent: var(--true-color-blue, #4493f8);
         --bg-accent-subtle: var(--true-color-blue-muted, rgba(56, 139, 253, 0.15));
+        --bg-accent-muted: var(--true-color-blue-muted, rgba(56, 139, 253, 0.25));
         --fg-success: #3fb950;
         --bg-success-subtle: rgba(46, 160, 67, 0.15);
         --fg-attention: #d29922;
@@ -61,6 +63,7 @@ html[data-theme-tone="dark"] {
     --fg-muted: var(--text-color-muted, #8b949e);
     --fg-accent: var(--true-color-blue, #4493f8);
     --bg-accent-subtle: var(--true-color-blue-muted, rgba(56, 139, 253, 0.15));
+    --bg-accent-muted: var(--true-color-blue-muted, rgba(56, 139, 253, 0.25));
     --fg-success: #3fb950;
     --bg-success-subtle: rgba(46, 160, 67, 0.15);
     --fg-attention: #d29922;
@@ -1016,6 +1019,18 @@ html[data-theme-tone="dark"] .nav-section-row.active {
     min-height: 120px;
 }
 
+.markdown-body.section-empty-overview {
+    min-height: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--fg-muted);
+}
+
+::highlight(noodle-selected-passage) {
+    background-color: var(--bg-accent-muted, rgba(9, 105, 218, 0.2));
+    color: inherit;
+}
+
 .doc-editable-target:focus-visible {
     outline: 2px solid var(--color-focus-outline, var(--fg-accent));
     outline-offset: 4px;
@@ -1417,6 +1432,11 @@ button.feed-card:hover {
 .markdown-body b {
     font-weight: 550;
     color: var(--fg-default);
+}
+
+.wysiwyg-editor-surface strong,
+.wysiwyg-editor-surface b {
+    font-weight: 600;
 }
 
 .doc-title, .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 {

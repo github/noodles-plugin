@@ -1307,47 +1307,52 @@ export function executeWysiwygCommand(cmd, {
         return true;
     }
 
-    if (normalizedCmd === "p") {
-        const block = initialBlock;
-        markBlockDirty(block, surfaceEl, win);
-        if (block && block.tagName !== "P") {
-            doc?.execCommand?.("formatBlock", false, "P");
-            const afterBlock = getActiveBlockInSurface(surfaceEl, win);
-            if ((!afterBlock || afterBlock.tagName !== "P") && /^H[1-6]$/.test(block.tagName) && typeof block.replaceWith === "function") {
-                const p = doc.createElement("p");
-                moveInlineChildren(block, p, doc);
-                block.replaceWith(p);
-                markBlockDirty(p, surfaceEl, win);
-                placeCaretAtStart(p, doc, win);
+    if (normalizedCmd === "p" || normalizedCmd === "h1" || normalizedCmd === "h2" || normalizedCmd === "h3") {
+        const targetTag = normalizedCmd.toUpperCase();
+        const convertibleTags = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6"]);
+        const selectedBlocks = [];
+        const sel = win?.getSelection?.();
+        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+        if (range && !range.collapsed && typeof surfaceEl.querySelectorAll === "function" && typeof range.intersectsNode === "function") {
+            for (const candidate of surfaceEl.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, pre, blockquote")) {
+                if (range.intersectsNode(candidate)) {
+                    selectedBlocks.push(candidate);
+                }
             }
         }
-        markBlockDirty(getActiveBlockInSurface(surfaceEl, win) || block, surfaceEl, win);
-        onMutated?.();
-        return true;
-    }
-
-    if (normalizedCmd === "h1" || normalizedCmd === "h2" || normalizedCmd === "h3") {
-        const targetTag = normalizedCmd.toUpperCase();
-        const block = initialBlock;
-        if (block && block.tagName === targetTag) {
+        if (selectedBlocks.length === 0 && initialBlock) {
+            selectedBlocks.push(initialBlock);
+        }
+        if (selectedBlocks.length > 0 && selectedBlocks.every((b) => String(b.tagName || "").toUpperCase() === targetTag)) {
             return true;
         }
-        markBlockDirty(block, surfaceEl, win);
+        for (const b of selectedBlocks) {
+            markBlockDirty(b, surfaceEl, win);
+        }
         doc?.execCommand?.("formatBlock", false, targetTag);
+        let replacedLast = null;
+        for (const b of selectedBlocks) {
+            const currentTag = String(b.tagName || "").toUpperCase();
+            if (
+                (b.isConnected !== false) &&
+                currentTag !== targetTag &&
+                convertibleTags.has(currentTag) &&
+                typeof b.replaceWith === "function"
+            ) {
+                const replacement = doc.createElement(targetTag.toLowerCase());
+                moveInlineChildren(b, replacement, doc);
+                b.replaceWith(replacement);
+                markBlockDirty(replacement, surfaceEl, win);
+                replacedLast = replacement;
+            } else {
+                markBlockDirty(b, surfaceEl, win);
+            }
+        }
         const afterBlock = getActiveBlockInSurface(surfaceEl, win);
-        if (
-            block &&
-            (!afterBlock || afterBlock.tagName !== targetTag) &&
-            ["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6"].includes(block.tagName) &&
-            typeof block.replaceWith === "function"
-        ) {
-            const replacement = doc.createElement(targetTag.toLowerCase());
-            moveInlineChildren(block, replacement, doc);
-            block.replaceWith(replacement);
-            markBlockDirty(replacement, surfaceEl, win);
-            placeCaretAtStart(replacement, doc, win);
-        } else {
-            markBlockDirty(afterBlock || block, surfaceEl, win);
+        if (replacedLast && selectedBlocks.length === 1) {
+            placeCaretAtStart(replacedLast, doc, win);
+        } else if (afterBlock) {
+            markBlockDirty(afterBlock, surfaceEl, win);
         }
         onMutated?.();
         return true;

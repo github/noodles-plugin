@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { resolveDocContext, describeOpenTargets } from "../com.github.copilot/extensions/noodle-doc/doc-context.mjs";
 import { createTargetStore, isValidCanvasToken, isValidInstanceId } from "../com.github.copilot/extensions/noodle-doc/target-store.mjs";
-import { createDocCanvas, isNoodleWriteTool } from "../com.github.copilot/extensions/noodle-doc/canvas.mjs";
+import { createDocCanvas, formatPassageAttachmentTitle, isNoodleWriteTool } from "../com.github.copilot/extensions/noodle-doc/canvas.mjs";
 import { createGitHubAuthResolver, filterCredentialEnv, validateOpaqueToken } from "../com.github.copilot/extensions/noodle-doc/github-auth.mjs";
 import {
     buildActiveTarget,
@@ -81,6 +81,7 @@ import {
     renderSectionViewHtml,
     renderSidebarNavHtml,
     renderUpdatesListHtml,
+    resolvePassageRangeInContainer,
     resolveStarredItems,
     stepDoodleZoom,
     syncSidebarCollapsedDom,
@@ -3720,7 +3721,15 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
     assert.match(sidebarHtml, /data-create-doc-parent="sec-1"/);
     assert.match(sidebarHtml, /data-create-doc-parent="doc-doodle"/);
 
-    // Section main-pane view renders title, status/target-date in main pane header, Markdown body, and clickable direct child pages.
+    // Empty editable section renders compact .section-empty-overview body target + doc-edit-hint aria-describedby
+    const emptyEditableSectionHtml = renderSectionViewHtml({
+        section: { id: "sec-empty", title: "Empty Sec", markdown: "" },
+        overview: { docs: [] },
+        editable: true,
+    });
+    assert.match(emptyEditableSectionHtml, /class="doc-title doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"/);
+    assert.match(emptyEditableSectionHtml, /class="markdown-body doc-editable-target section-empty-overview" tabindex="0"[^>]*aria-describedby="doc-edit-hint"/);
+    assert.match(emptyEditableSectionHtml, /Add a description/);
     const sectionRes = await client.fetchDoc(target, "sec-1", "section");
     assert.equal(sectionRes.kind, "section");
     const sectionHtml = renderSectionViewHtml({ section: sectionRes.document, overview });
@@ -4580,9 +4589,57 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
         { status: 400 },
     );
 
-    // End-to-end HTTP POST /api/select + get_source + onUserPromptSubmitted + rehydrateSavedPanels + clear
+    // Verify formatPassageAttachmentTitle sanitizes control characters and caps at <= 60 chars, and resolvePassageRangeInContainer disambiguates duplicate quotes via prefix/suffix
+    const formattedTitle = formatPassageAttachmentTitle(
+        "Very\nLong\tArchitecture Specification Document Title",
+        "First line\r\nSecond line with lots of extra context beyond sixty characters",
+        60,
+    );
+    assert.ok(formattedTitle.length <= 60, `Expected <= 60 chars, got ${formattedTitle.length}: ${formattedTitle}`);
+    assert.doesNotMatch(formattedTitle, /[\r\n\t]/);
+
+    const dupTree = parseHtmlToNodeTree("<p>First copy of target phrase in intro.</p><p>Second copy of target phrase in outro.</p>");
+    const fakeRangeDoc = {
+        createRange() {
+            return {
+                startContainer: null,
+                startOffset: 0,
+                endContainer: null,
+                endOffset: 0,
+                collapsed: false,
+                setStart(n, o) { this.startContainer = n; this.startOffset = o; },
+                setEnd(n, o) { this.endContainer = n; this.endOffset = o; },
+            };
+        },
+    };
+    const resolvedSecond = resolvePassageRangeInContainer(dupTree, {
+        quote: "target phrase",
+        prefix: "Second copy of ",
+        suffix: " in outro.",
+    }, fakeRangeDoc);
+    assert.ok(resolvedSecond);
+    assert.equal(resolvedSecond.startContainer, dupTree.children[1].childNodes[0]);
+    assert.equal(
+        resolvedSecond.startContainer.nodeValue.slice(resolvedSecond.startOffset, resolvedSecond.endOffset),
+        "target phrase",
+    );
+
+    // End-to-end HTTP POST /api/select + sendAttachmentsToMessage + get_source + onUserPromptSubmitted + rehydrateSavedPanels + clear
     const workspaceDir = await workspace(t);
-    const session = { sessionId: "session-passage", workspacePath: workspaceDir };
+    const pushedAttachments = [];
+    let throwOnPush = false;
+    const session = {
+        sessionId: "session-passage",
+        workspacePath: workspaceDir,
+        rpc: {
+            extensions: {
+                sendAttachmentsToMessage: async (params) => {
+                    if (throwOnPush) throw new Error("RPC unsupported in CLI host");
+                    pushedAttachments.push(params);
+                },
+            },
+        },
+    };
     const docId = "12345678-1234-1234-1234-123456789abc";
     const fakeApiClient = {
         fetchNoodleOverview: async () => ({
@@ -4635,6 +4692,70 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
         }),
     });
     assert.equal(attachRes.status, 200);
+    assert.equal(pushedAttachments.length, 1);
+    assert.equal(pushedAttachments[0].instanceId, "panel-sel");
+    assert.equal(pushedAttachments[0].attachments.length, 1);
+    assert.equal(pushedAttachments[0].attachments[0].type, "extension_context");
+    assert.equal(pushedAttachments[0].attachments[0].title, 'Spec Doc: "enforce opaque-origin sandboxing"');
+    assert.deepEqual(pushedAttachments[0].attachments[0].payload, {
+        url: `https://github.com/planning-tracking/noodles/example-org/42/documents/${docId}`,
+        noodleUrl,
+        document_id: docId,
+        title: "Spec Doc",
+        selectedPassage: passagePayload,
+    });
+
+    // Re-reporting the identical passage on background refresh does not push a duplicate pill
+    const repeatRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+        }),
+    });
+    assert.equal(repeatRes.status, 200);
+    assert.equal(pushedAttachments.length, 1);
+
+    // Throwing sendAttachmentsToMessage never fails POST /api/select
+    throwOnPush = true;
+    const secondPassageRes = await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: { ...passagePayload, quote: "allowing inline scripts" },
+        }),
+    });
+    assert.equal(secondPassageRes.status, 200);
+    throwOnPush = false;
+    // Restore original passagePayload for downstream assertions
+    await fetch(`${origin}/api/select`, {
+        method: "POST",
+        headers: {
+            [canvasTokenHeader]: token,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+            kind: "doc",
+            id: docId,
+            pageType: "document",
+            title: "Spec Doc",
+            selectedPassage: passagePayload,
+        }),
+    });
 
     const sourceWithPassage = app.source("panel-sel");
     assert.deepEqual(sourceWithPassage.selectedPassage, passagePayload);
@@ -5320,6 +5441,20 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 const chip = document.getElementById("header-selection-chip");
                 await waitFor(() => chip && !chip.hidden && document.getElementById("sync-status")?.hidden, "header chip attached");
 
+                // Ensure native selection is collapsed/cleared and CSS Custom Highlight persists!
+                sel.removeAllRanges();
+                const readHighlightText = () => {
+                    const hl = window.CSS?.highlights?.get?.("noodle-selected-passage");
+                    if (!hl || hl.size === 0) return null;
+                    return [...hl].map((r) => r.toString()).join("");
+                };
+                const highlightAfterAttach = readHighlightText();
+
+                // Verify highlight persists across background refresh!
+                document.getElementById("refresh-btn").click();
+                await waitFor(() => document.getElementById("sync-status")?.hidden, "refresh after attach");
+                const highlightAfterRefresh = readHighlightText();
+
                 return {
                     restoredMaxWidth: containerCs.maxWidth,
                     pillVisibleAboveOrNearSelection,
@@ -5327,6 +5462,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     fallbackCopyPreservedPillAndRange,
                     pillHiddenAfterAttach: pill.hidden,
                     chipLabel: document.getElementById("header-selection-chip-label")?.textContent,
+                    highlightAfterAttach,
+                    highlightAfterRefresh,
                 };
             })()
         `,
@@ -5340,6 +5477,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     assert.equal(s1.fallbackCopyPreservedPillAndRange, true);
     assert.equal(s1.pillHiddenAfterAttach, true);
     assert.equal(s1.chipLabel, 'Selected: "auto-populate the chat context"');
+    assert.equal(s1.highlightAfterAttach, "auto-populate the chat context");
+    assert.equal(s1.highlightAfterRefresh, "auto-populate the chat context");
 
     const targetAfterAttach = await waitForServerTarget((tgt) => Boolean(tgt?.selectedPassage));
     assert.deepEqual(targetAfterAttach.selectedPassage, {
@@ -5348,7 +5487,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         suffix: " and suffix context after.",
     });
 
-    // Click the header chip clear button (×) and verify both UI chip and server selectedPassage clear!
+    // Click the header chip clear button (×) and verify UI chip, CSS.highlights, and server selectedPassage all clear!
     const clearedServerPromise = waitForServerTarget((tgt) => tgt?.locator?.document_id === specDocId && !tgt?.selectedPassage);
     const selectionStep2 = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
@@ -5362,13 +5501,17 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                     if (performance.now() > deadline) throw new Error("Timed out waiting for chip clear");
                     await new Promise((resolve) => requestAnimationFrame(resolve));
                 }
-                return { chipHidden: chip.hidden };
+                return {
+                    chipHidden: chip.hidden,
+                    hasHighlight: Boolean(window.CSS?.highlights?.has?.("noodle-selected-passage")),
+                };
             })()
         `,
     }, cdpSession);
 
     assert.equal(selectionStep2.exceptionDetails, undefined);
     assert.equal(selectionStep2.result.value.chipHidden, true);
+    assert.equal(selectionStep2.result.value.hasHighlight, false);
     const clearedTarget = await clearedServerPromise;
     assert.equal(clearedTarget.selectedPassage, undefined);
     assert.equal(clearedTarget.locator.document_id, specDocId);

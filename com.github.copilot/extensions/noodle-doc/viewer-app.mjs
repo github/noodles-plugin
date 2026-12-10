@@ -663,11 +663,17 @@ export function renderSectionViewHtml({ section, overview, editable = false }) {
         `;
     }
 
-    const titleAttrs = editable ? ' class="doc-title doc-editable-target" tabindex="0"' : ' class="doc-title"';
-    const bodyAttrs = editable ? ' class="markdown-body doc-editable-target" tabindex="0"' : ' class="markdown-body"';
+    const titleAttrs = editable
+        ? ' class="doc-title doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+        : ' class="doc-title"';
+    const bodyAttrs = editable
+        ? ' class="markdown-body doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+        : ' class="markdown-body"';
     const bodyHtml = hasMarkdown
         ? `<div${bodyAttrs}>${renderMarkdownToHtml(markdown, { interactiveTasks: editable && hasBaseSequence })}</div>`
-        : "";
+        : editable
+            ? '<div class="markdown-body doc-editable-target section-empty-overview" tabindex="0" aria-label="Section overview" aria-describedby="doc-edit-hint"><span class="section-empty-placeholder" aria-hidden="true">Add a description</span></div>'
+            : "";
 
     return `
         <article class="section-article" data-section-id="${esc(sectionId)}">
@@ -1184,17 +1190,16 @@ const passageInterBlockContainers = new Set([
     "DIV", "ARTICLE", "SECTION", "UL", "OL", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR",
 ]);
 
-export function extractPassageFromRange(containerEl, range, {
-    contextChars = 32,
-    maxQuoteChars = 4000,
-} = {}) {
-    if (!containerEl || !range || range.collapsed) return null;
-    const { startContainer, startOffset, endContainer, endOffset } = range;
-    if (!startContainer || !endContainer) return null;
+function buildContainerPassageMap(containerEl, range = null) {
+    const startContainer = range?.startContainer ?? null;
+    const startOffset = range?.startOffset ?? 0;
+    const endContainer = range?.endContainer ?? null;
+    const endOffset = range?.endOffset ?? 0;
 
     let buf = "";
     let selStart = null;
     let selEnd = null;
+    const segments = [];
 
     function ensureTrailingNewlines(count) {
         if (!buf) return;
@@ -1223,16 +1228,37 @@ export function extractPassageFromRange(containerEl, range, {
                 if (node === endContainer) selEnd = buf.length;
                 return;
             }
-            const norm = rawVal.replace(/\r\n/g, "\n");
+            const rawOffsets = [];
+            let norm = "";
+            for (let r = 0; r < rawVal.length; r++) {
+                if (rawVal[r] === "\r" && rawVal[r + 1] === "\n") {
+                    rawOffsets.push(r);
+                    norm += "\n";
+                    r++;
+                } else {
+                    rawOffsets.push(r);
+                    norm += rawVal[r];
+                }
+            }
+            rawOffsets.push(rawVal.length);
+            const bufStart = buf.length;
             if (node === startContainer) {
                 const clamped = Math.max(0, Math.min(rawVal.length, Number(startOffset) || 0));
-                selStart = buf.length + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
+                selStart = bufStart + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
             }
             if (node === endContainer) {
                 const clamped = Math.max(0, Math.min(rawVal.length, Number(endOffset) || 0));
-                selEnd = buf.length + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
+                selEnd = bufStart + rawVal.slice(0, clamped).replace(/\r\n/g, "\n").length;
             }
             buf += norm;
+            if (norm.length > 0) {
+                segments.push({
+                    node,
+                    bufStart,
+                    bufEnd: buf.length,
+                    rawOffsets,
+                });
+            }
             return;
         }
         if (node.nodeType !== 1) return;
@@ -1273,6 +1299,18 @@ export function extractPassageFromRange(containerEl, range, {
     }
 
     visit(containerEl, false);
+    return { buf, selStart, selEnd, segments };
+}
+
+export function extractPassageFromRange(containerEl, range, {
+    contextChars = 32,
+    maxQuoteChars = 4000,
+} = {}) {
+    if (!containerEl || !range || range.collapsed) return null;
+    const { startContainer, endContainer } = range;
+    if (!startContainer || !endContainer) return null;
+
+    const { buf, selStart, selEnd } = buildContainerPassageMap(containerEl, range);
     if (selStart === null || selEnd === null || selEnd <= selStart) {
         return null;
     }
@@ -1302,6 +1340,77 @@ export function extractPassageFromRange(containerEl, range, {
         suffix: contextChars > 0 ? afterFull.slice(0, contextChars) : "",
         ...(exceedsLimit ? { fullQuote: trimmedQuote, exceedsLimit: true } : {}),
     };
+}
+
+export function resolvePassageRangeInContainer(containerEl, passage, doc = globalThis.document) {
+    if (!containerEl || !passage || typeof doc?.createRange !== "function") return null;
+    const quote = String(passage.quote ?? "").replace(/\r\n/g, "\n");
+    if (!quote.trim()) return null;
+    const prefix = String(passage.prefix ?? "").replace(/\r\n/g, "\n");
+    const suffix = String(passage.suffix ?? "").replace(/\r\n/g, "\n");
+
+    const { buf, segments } = buildContainerPassageMap(containerEl);
+    if (!buf || segments.length === 0) return null;
+
+    let bestIdx = -1;
+    let bestScore = -1;
+    let searchPos = 0;
+    while ((searchPos = buf.indexOf(quote, searchPos)) !== -1) {
+        let score = 0;
+        if (prefix) {
+            const actualBefore = buf.slice(Math.max(0, searchPos - prefix.length), searchPos);
+            let p = 0;
+            while (
+                p < actualBefore.length &&
+                p < prefix.length &&
+                actualBefore[actualBefore.length - 1 - p] === prefix[prefix.length - 1 - p]
+            ) {
+                p++;
+            }
+            score += p;
+            if (actualBefore === prefix) score += 1000;
+        }
+        if (suffix) {
+            const afterPos = searchPos + quote.length;
+            const actualAfter = buf.slice(afterPos, afterPos + suffix.length);
+            let s = 0;
+            while (s < actualAfter.length && s < suffix.length && actualAfter[s] === suffix[s]) {
+                s++;
+            }
+            score += s;
+            if (actualAfter === suffix) score += 1000;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestIdx = searchPos;
+        }
+        searchPos += 1;
+    }
+
+    if (bestIdx === -1) return null;
+    const matchStart = bestIdx;
+    const matchEnd = bestIdx + quote.length;
+
+    const startSeg = segments.find((seg) => seg.bufEnd > matchStart);
+    let endSeg = null;
+    for (let i = segments.length - 1; i >= 0; i--) {
+        if (segments[i].bufStart < matchEnd) {
+            endSeg = segments[i];
+            break;
+        }
+    }
+    if (!startSeg || !endSeg) return null;
+
+    const startNormIdx = Math.max(0, Math.min(startSeg.rawOffsets.length - 1, matchStart - startSeg.bufStart));
+    const endNormIdx = Math.max(0, Math.min(endSeg.rawOffsets.length - 1, matchEnd - endSeg.bufStart));
+    try {
+        const range = doc.createRange();
+        range.setStart(startSeg.node, startSeg.rawOffsets[startNormIdx]);
+        range.setEnd(endSeg.node, endSeg.rawOffsets[endNormIdx]);
+        return range.collapsed ? null : range;
+    } catch {
+        return null;
+    }
 }
 
 export function formatSelectionChipLabel(quote, maxChars = 32) {
@@ -1546,13 +1655,60 @@ function initViewerApp() {
         els.contentContainer?.classList.toggle("is-full-bleed", fullBleed);
     }
 
+    const persistentHighlightKey = "noodle-selected-passage";
+
+    function clearPersistentPassageHighlight() {
+        try {
+            globalThis.CSS?.highlights?.delete?.(persistentHighlightKey);
+        } catch {
+            // ignore unsupported Highlight API environments
+        }
+    }
+
+    function syncPersistentPassageHighlight(explicitRange = null) {
+        const passage = state.confirmedPassage;
+        const pendingWithoutPassage = state.pendingSelectionSync && !state.selected?.selectedPassage;
+        if (
+            state.isEditing ||
+            pendingWithoutPassage ||
+            (!explicitRange && (!passage || typeof passage.quote !== "string" || !passage.quote.trim())) ||
+            !els.contentContainer
+        ) {
+            clearPersistentPassageHighlight();
+            return;
+        }
+        if (!globalThis.CSS?.highlights || typeof globalThis.Highlight !== "function") {
+            return;
+        }
+        try {
+            let range = explicitRange;
+            if (!range) {
+                const bodyEl = els.contentContainer.querySelector(
+                    ".markdown-body:not(.wysiwyg-editor-surface):not(.section-empty-overview)",
+                );
+                range = bodyEl ? resolvePassageRangeInContainer(bodyEl, passage, document) : null;
+            }
+            if (range && !range.collapsed) {
+                globalThis.CSS.highlights.set(persistentHighlightKey, new globalThis.Highlight(range));
+            } else {
+                clearPersistentPassageHighlight();
+            }
+        } catch {
+            clearPersistentPassageHighlight();
+        }
+    }
+
     function syncHeaderSelectionChip() {
-        if (!els.headerSelectionChip || !els.headerSelectionChipLabel) return;
+        if (!els.headerSelectionChip || !els.headerSelectionChipLabel) {
+            syncPersistentPassageHighlight();
+            return;
+        }
         const passage = state.confirmedPassage;
         if (!passage || typeof passage.quote !== "string" || !passage.quote.trim()) {
             els.headerSelectionChip.hidden = true;
             els.headerSelectionChipLabel.textContent = "";
             els.headerSelectionChip.removeAttribute("title");
+            clearPersistentPassageHighlight();
             return;
         }
         const label = formatSelectionChipLabel(passage.quote, 32);
@@ -1560,6 +1716,7 @@ function initViewerApp() {
         els.headerSelectionChipLabel.textContent = label;
         els.headerSelectionChip.setAttribute("title", `${tooltipPreview} — queued for your next chat message`);
         els.headerSelectionChip.hidden = false;
+        syncPersistentPassageHighlight();
     }
 
     function hideSelectionPill() {
@@ -1613,7 +1770,11 @@ function initViewerApp() {
         if (!startBody || startBody !== endBody || !els.contentContainer.contains(startBody)) {
             return null;
         }
-        if (startBody.closest(".is-editing") || startBody.classList.contains("wysiwyg-editor-surface")) {
+        if (
+            startBody.closest(".is-editing") ||
+            startBody.classList.contains("wysiwyg-editor-surface") ||
+            startBody.classList.contains("section-empty-overview")
+        ) {
             return null;
         }
         const passage = extractPassageFromRange(startBody, range);
@@ -2367,8 +2528,12 @@ function initViewerApp() {
             starrableDocId: docId || null,
         });
 
-        const titleAttrs = isInteractiveDoc ? ' class="doc-title doc-editable-target" tabindex="0"' : ' class="doc-title"';
-        const bodyAttrs = isInteractiveDoc ? ' class="markdown-body doc-editable-target" tabindex="0"' : ' class="markdown-body"';
+        const titleAttrs = isInteractiveDoc
+            ? ' class="doc-title doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+            : ' class="doc-title"';
+        const bodyAttrs = isInteractiveDoc
+            ? ' class="markdown-body doc-editable-target" tabindex="0" aria-describedby="doc-edit-hint"'
+            : ' class="markdown-body"';
         const bodyHtml = `<div${bodyAttrs}>${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
 
         els.contentContainer.innerHTML = `
@@ -2380,6 +2545,7 @@ function initViewerApp() {
                 ${bodyHtml}
             </article>
         `;
+        syncPersistentPassageHighlight();
     }
 
     function renderSectionArticle(section) {
@@ -2408,6 +2574,7 @@ function initViewerApp() {
             overview: state.overview,
             editable: isEditableSection,
         });
+        syncPersistentPassageHighlight();
     }
 
     function updateEditModeBanners() {
@@ -2444,9 +2611,13 @@ function initViewerApp() {
 
     function autoResizeRawTextarea(textareaEl) {
         if (!textareaEl) return;
+        const prevScrollTop = els.mainPane ? els.mainPane.scrollTop : 0;
         textareaEl.style.height = "auto";
         const nextHeight = Math.max(360, textareaEl.scrollHeight || 0);
         textareaEl.style.height = `${nextHeight}px`;
+        if (els.mainPane) {
+            els.mainPane.scrollTop = prevScrollTop;
+        }
     }
 
     function closeHeadingMenu({ restoreFocus = false } = {}) {
@@ -2516,7 +2687,10 @@ function initViewerApp() {
         if (state.editSession.mode === "raw") {
             const rawEl = document.getElementById("raw-markdown-textarea");
             if (rawEl && state.editSession.rawDirty) {
-                state.editSession.markdown = rawEl.value;
+                const rawVal = rawEl.value;
+                state.editSession.markdown = state.editSession.initialMarkdown.includes("\r\n")
+                    ? rawVal.replace(/\r?\n/g, "\r\n")
+                    : rawVal;
                 state.editSession.bodyDirty = true;
                 state.editSession.rawDirty = false;
             }
@@ -2527,8 +2701,11 @@ function initViewerApp() {
                     ? surfaceEl._sourceMarkdown
                     : state.editSession.initialMarkdown;
                 const serialized = serializeEditableDomToMarkdown(surfaceEl, { sourceMarkdown: baselineMd });
-                const trailingNewline = baselineMd.endsWith("\n") && !serialized.endsWith("\n") ? "\n" : "";
-                state.editSession.markdown = serialized ? serialized + trailingNewline : "";
+                const eol = state.editSession.initialMarkdown.includes("\r\n") ? "\r\n" : "\n";
+                const normalizedSerialized = eol === "\r\n" ? serialized.replace(/\r?\n/g, "\r\n") : serialized;
+                const endsWithNewline = baselineMd.endsWith("\r\n") || baselineMd.endsWith("\n");
+                const trailingNewline = endsWithNewline && !normalizedSerialized.endsWith("\n") ? eol : "";
+                state.editSession.markdown = normalizedSerialized ? normalizedSerialized + trailingNewline : "";
                 state.editSession.bodyDirty = true;
                 state.editSession.liveDomDirty = false;
             }
@@ -2788,7 +2965,7 @@ function initViewerApp() {
         const docKind = submittedSession.docKind || "document";
         const submittedMarkdown = submittedSession.markdown;
         const markdownChanged = submittedSession.bodyDirty &&
-            submittedMarkdown.replace(/\r\n/g, "\n").trimEnd() !== submittedSession.initialMarkdown.replace(/\r\n/g, "\n").trimEnd();
+            submittedMarkdown !== submittedSession.initialMarkdown;
         const titleChanged = nextTitle !== submittedSession.initialTitle;
 
         if (!markdownChanged && !titleChanged) {
@@ -3179,6 +3356,7 @@ function initViewerApp() {
                     <div class="markdown-body">${renderMarkdownToHtml(upd.markdown ?? upd.body ?? "")}</div>
                 </article>
             `;
+            syncPersistentPassageHighlight();
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -3216,6 +3394,7 @@ function initViewerApp() {
                     <div class="markdown-body">${renderMarkdownToHtml(dec.markdown || "")}</div>
                 </article>
             `;
+            syncPersistentPassageHighlight();
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -3786,7 +3965,9 @@ function initViewerApp() {
     }
 
     async function handleAttachSelectionToChat() {
-        const passage = state.pendingPassage || resolveActiveReadableSelection()?.passage;
+        const resolved = resolveActiveReadableSelection();
+        const passage = state.pendingPassage || resolved?.passage;
+        const liveRange = (state.pendingSelectionRange || resolved?.range)?.cloneRange?.() ?? null;
         if (!passage || passage.exceedsLimit || !state.selected || !state.activeTargetUrl) return;
         const originEpoch = targetEpoch;
         state.selected = {
@@ -3798,6 +3979,9 @@ function initViewerApp() {
             },
         };
         hideSelectionPill();
+        if (liveRange) {
+            syncPersistentPassageHighlight(liveRange);
+        }
         if (typeof window.getSelection === "function") {
             window.getSelection()?.removeAllRanges();
         }
@@ -3808,6 +3992,7 @@ function initViewerApp() {
             setSyncState("", "Live");
         } catch {
             if (originEpoch !== targetEpoch) return;
+            syncPersistentPassageHighlight();
             setSyncState("error", "Error");
         }
     }
@@ -3923,10 +4108,12 @@ function initViewerApp() {
     }
 
     if (els.selectionHandoffPill) {
-        els.selectionHandoffPill.addEventListener("pointerdown", (event) => {
+        const preserveSelectionOnPress = (event) => {
             // Keep the active DOM text selection alive while clicking pill actions.
             event.preventDefault();
-        });
+        };
+        els.selectionHandoffPill.addEventListener("pointerdown", preserveSelectionOnPress);
+        els.selectionHandoffPill.addEventListener("mousedown", preserveSelectionOnPress);
     }
 
     els.contentContainer.addEventListener("pointerdown", (event) => {

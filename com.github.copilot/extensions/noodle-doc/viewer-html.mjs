@@ -84,6 +84,7 @@ export function renderViewerHtml({
             </div>
         </header>
         <div class="editor-toolbar-host" id="editor-toolbar-host" hidden></div>
+        <span id="doc-edit-hint" hidden>Press Enter to edit</span>
         <div class="content-container" id="content-container">
             <div class="empty-state">Loading Noodle&hellip;</div>
         </div>

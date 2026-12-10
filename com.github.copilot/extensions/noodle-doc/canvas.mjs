@@ -11,6 +11,39 @@ export function isNoodleWriteTool(toolName) {
     return typeof toolName === "string" && noodleWriteToolPattern.test(toolName);
 }
 
+function sanitizeSingleLineLabel(value) {
+    return String(value ?? "")
+        .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+export function formatPassageAttachmentTitle(rawDocTitle, rawQuote, maxLength = 60) {
+    const cleanTitle = sanitizeSingleLineLabel(rawDocTitle) || "Noodle";
+    const cleanQuote = sanitizeSingleLineLabel(rawQuote);
+    if (!cleanQuote) {
+        return cleanTitle.length > maxLength
+            ? `${cleanTitle.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`
+            : cleanTitle;
+    }
+    const maxTitleBudget = Math.min(24, Math.max(8, maxLength - 16));
+    const shortTitle = cleanTitle.length > maxTitleBudget
+        ? `${cleanTitle.slice(0, maxTitleBudget - 1).trimEnd()}…`
+        : cleanTitle;
+    const snippetBudget = Math.max(4, maxLength - (shortTitle.length + 4));
+    const shortSnippet = cleanQuote.length > snippetBudget
+        ? `${cleanQuote.slice(0, snippetBudget - 1).trimEnd()}…`
+        : cleanQuote;
+    return `${shortTitle}: "${shortSnippet}"`;
+}
+
+function isSameSelectedPassage(a, b) {
+    if (!a || !b) return false;
+    return a.quote === b.quote &&
+        (a.prefix ?? "") === (b.prefix ?? "") &&
+        (a.suffix ?? "") === (b.suffix ?? "");
+}
+
 function extractServerEndpoint(serverEntry) {
     let port = Number.isInteger(serverEntry?.port) && serverEntry.port > 0 ? serverEntry.port : null;
     let token = typeof serverEntry?.token === "string" && serverEntry.token ? serverEntry.token : null;
@@ -115,6 +148,88 @@ export function createDocCanvas({
         }).catch(() => {}));
     }
 
+    function pushPassageAttachmentToComposer(instanceId, updatedTarget, nextSelection) {
+        const nextPassage = nextSelection?.selectedPassage ?? updatedTarget?.selectedPassage ?? null;
+        if (!nextPassage || typeof nextPassage.quote !== "string" || !nextPassage.quote.trim()) {
+            return Promise.resolve();
+        }
+        const session = getSession();
+        const sendFn = session?.rpc?.extensions?.sendAttachmentsToMessage;
+        if (typeof sendFn !== "function") {
+            return Promise.resolve();
+        }
+        const docTitle = sanitizeSingleLineLabel(
+            nextSelection?.title || updatedTarget?.activeSelection?.title || "",
+        );
+        const pillTitle = formatPassageAttachmentTitle(
+            docTitle || updatedTarget?.displayTitle || "Noodle",
+            nextPassage.quote,
+            60,
+        );
+        const selectionId = nextSelection?.id || updatedTarget?.locator?.document_id || undefined;
+        const payload = {
+            url: updatedTarget.url,
+            noodleUrl: updatedTarget.noodleUrl,
+            ...(selectionId ? { document_id: selectionId } : {}),
+            ...(docTitle ? { title: docTitle } : {}),
+            selectedPassage: nextPassage,
+        };
+        const call = (async () => {
+            try {
+                await sendFn({
+                    instanceId,
+                    attachments: [{
+                        type: "extension_context",
+                        title: pillTitle,
+                        payload,
+                    }],
+                });
+            } catch {
+                // Non-fatal on CLI hosts or older SDKs without sendAttachmentsToMessage.
+            }
+        })();
+        return trackWork(call);
+    }
+
+    function handleActiveTargetChanged({
+        ts,
+        instanceId,
+        serverEntry,
+        fallbackUrl,
+        updatedTarget,
+        hasExplicit,
+        nextSelection,
+    }) {
+        if (panelServers.get(instanceId) !== serverEntry || !openTargets.has(instanceId)) {
+            return undefined;
+        }
+        const prevTarget = openTargets.get(instanceId);
+        openTargets.set(instanceId, updatedTarget);
+        const persistPromise = persistPanelState(
+            ts,
+            instanceId,
+            serverEntry,
+            fallbackUrl,
+            hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
+        );
+        const nextPassage = nextSelection?.selectedPassage ?? updatedTarget?.selectedPassage ?? null;
+        const prevPassage = prevTarget?.selectedPassage ?? null;
+        const shouldPushAttachment = Boolean(
+            hasExplicit &&
+            nextPassage &&
+            typeof nextPassage.quote === "string" &&
+            nextPassage.quote.trim() &&
+            !isSameSelectedPassage(prevPassage, nextPassage),
+        );
+        if (!shouldPushAttachment) {
+            return persistPromise;
+        }
+        return Promise.all([
+            persistPromise,
+            pushPassageAttachmentToComposer(instanceId, updatedTarget, nextSelection),
+        ]).then(() => {});
+    }
+
     async function resolveInitialPanelTitle(effectiveTarget) {
         const activeTitle = typeof effectiveTarget?.activeSelection?.title === "string"
             ? effectiveTarget.activeSelection.title.trim()
@@ -198,19 +313,16 @@ export function createDocCanvas({
                         onNoodleMutated: (mutatedTarget) => {
                             broadcastPeerPanelsForNoodle(instanceId, mutatedTarget);
                         },
-                        onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
-                            if (panelServers.get(instanceId) === createdServer && openTargets.has(instanceId)) {
-                                openTargets.set(instanceId, updatedTarget);
-                                return persistPanelState(
-                                    ts,
-                                    instanceId,
-                                    createdServer,
-                                    saved.url,
-                                    hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
-                                );
-                            }
-                            return undefined;
-                        },
+                        onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) =>
+                            handleActiveTargetChanged({
+                                ts,
+                                instanceId,
+                                serverEntry: createdServer,
+                                fallbackUrl: saved.url,
+                                updatedTarget,
+                                hasExplicit,
+                                nextSelection,
+                            }),
                     });
 
                     if (
@@ -360,19 +472,16 @@ export function createDocCanvas({
                             onNoodleMutated: (mutatedTarget) => {
                                 broadcastPeerPanelsForNoodle(ctx.instanceId, mutatedTarget);
                             },
-                            onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
-                                if (panelServers.get(ctx.instanceId) === createdServer && openTargets.has(ctx.instanceId)) {
-                                    openTargets.set(ctx.instanceId, updatedTarget);
-                                    return persistPanelState(
-                                        ts,
-                                        ctx.instanceId,
-                                        createdServer,
-                                        target.url,
-                                        hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
-                                    );
-                                }
-                                return undefined;
-                            },
+                            onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) =>
+                                handleActiveTargetChanged({
+                                    ts,
+                                    instanceId: ctx.instanceId,
+                                    serverEntry: createdServer,
+                                    fallbackUrl: target.url,
+                                    updatedTarget,
+                                    hasExplicit,
+                                    nextSelection,
+                                }),
                         });
                         if (pendingOpens.get(ctx.instanceId) !== token) {
                             await createdServer.close().catch(() => {});
