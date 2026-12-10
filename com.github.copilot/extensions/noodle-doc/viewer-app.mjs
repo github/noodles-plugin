@@ -5,6 +5,7 @@ import {
     executeWysiwygCommand,
     getActiveBlockInSurface,
     markBlockDirty,
+    queryActiveToolbarState,
     renderWysiwygToolbarHtml,
     resolveEditorKeyShortcut,
     sanitizeLinkUrl,
@@ -542,7 +543,7 @@ export function renderUpdatesListHtml(overview) {
     `;
 }
 
-export function renderSectionViewHtml({ section, overview }) {
+export function renderSectionViewHtml({ section, overview, editable = false }) {
     const docs = Array.isArray(overview?.docs) ? overview.docs : [];
     const sectionId = section?.id || "";
     const displayTitle = section?.title || "Section";
@@ -550,6 +551,9 @@ export function renderSectionViewHtml({ section, overview }) {
     const targetDate = section?.target_date || section?.targetDate || null;
     const markdown = typeof section?.markdown === "string" ? section.markdown : "";
     const hasMarkdown = Boolean(markdown.trim());
+    const hasBaseSequence = section?.base_sequence !== undefined && section?.base_sequence !== null
+        ? true
+        : (section?.baseSequence !== undefined && section?.baseSequence !== null);
 
     const directChildren = docs
         .filter((d) => d && d.type !== "section" && (d.parent_id === sectionId || (!d.parent_id && d.section_id === sectionId)))
@@ -597,13 +601,20 @@ export function renderSectionViewHtml({ section, overview }) {
         `;
     }
 
+    const titleAttrs = editable ? ' class="doc-title doc-editable-target" tabindex="0"' : ' class="doc-title"';
+    const bodyAttrs = editable ? ' class="markdown-body doc-editable-target" tabindex="0"' : ' class="markdown-body"';
+    const bodyHtml = hasMarkdown
+        ? `<div${bodyAttrs}>${renderMarkdownToHtml(markdown, { interactiveTasks: editable && hasBaseSequence })}</div>`
+        : "";
+
     return `
         <article class="section-article" data-section-id="${esc(sectionId)}">
             <header class="doc-header">
-                <h1 class="doc-title">${esc(displayTitle)}</h1>
+                <h1${titleAttrs}>${esc(displayTitle)}</h1>
                 ${metaParts.length > 0 ? `<div class="doc-meta section-meta">${metaParts.join("")}</div>` : ""}
             </header>
-            ${hasMarkdown ? `<div class="markdown-body">${renderMarkdownToHtml(markdown)}</div>` : ""}
+            <div id="doc-inline-banner"></div>
+            ${bodyHtml}
             ${pagesSectionHtml}
         </article>
     `;
@@ -1316,6 +1327,7 @@ function initViewerApp() {
         clearSelectionChipBtn: document.getElementById("clear-selection-chip-btn"),
         pageEditActions: document.getElementById("page-edit-actions"),
         starPageBtn: document.getElementById("star-page-btn"),
+        editorToolbarHost: document.getElementById("editor-toolbar-host"),
         contentContainer: document.getElementById("content-container"),
         selectionHandoffPill: document.getElementById("selection-handoff-pill"),
         selectionAddToChatBtn: document.getElementById("selection-add-to-chat-btn"),
@@ -1615,9 +1627,15 @@ function initViewerApp() {
         title = "",
         kind = "overview",
         pageType = "document",
-        isEditableMarkdown = false,
         starrableDocId = null,
     } = {}) {
+        if (els.mainPane) {
+            els.mainPane.classList.toggle("is-editing", Boolean(state.isEditing));
+        }
+        if (!state.isEditing && els.editorToolbarHost) {
+            els.editorToolbarHost.hidden = true;
+            els.editorToolbarHost.innerHTML = "";
+        }
         if (els.pageHeaderIcon) {
             els.pageHeaderIcon.innerHTML = renderPageHeaderIcon(kind, pageType);
         }
@@ -1638,8 +1656,6 @@ function initViewerApp() {
                         <button type="button" class="segmented-control-btn${!isPreview ? " active" : ""}" data-html-view-mode="code" aria-pressed="${String(!isPreview)}">Code</button>
                     </div>
                 `;
-            } else if (isEditableMarkdown) {
-                els.pageEditActions.innerHTML = '<button type="button" class="btn" id="edit-doc-btn">Edit</button>';
             } else {
                 els.pageEditActions.innerHTML = "";
             }
@@ -2219,6 +2235,7 @@ function initViewerApp() {
         if (isInteractiveDoc) {
             state.doc = {
                 id: docId,
+                kind: "document",
                 title: displayTitle,
                 markdown: String(doc.markdown ?? ""),
                 baseSequence: doc.base_sequence ?? doc.baseSequence ?? null,
@@ -2260,17 +2277,47 @@ function initViewerApp() {
             starrableDocId: docId || null,
         });
 
-        const bodyHtml = `<div class="markdown-body">${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
+        const titleAttrs = isInteractiveDoc ? ' class="doc-title doc-editable-target" tabindex="0"' : ' class="doc-title"';
+        const bodyAttrs = isInteractiveDoc ? ' class="markdown-body doc-editable-target" tabindex="0"' : ' class="markdown-body"';
+        const bodyHtml = `<div${bodyAttrs}>${renderMarkdownToHtml(doc.markdown || "", { interactiveTasks: isInteractiveDoc })}</div>`;
 
         els.contentContainer.innerHTML = `
             <article>
                 <header class="doc-header">
-                    <h1 class="doc-title">${esc(displayTitle)}</h1>
+                    <h1${titleAttrs}>${esc(displayTitle)}</h1>
                 </header>
                 <div id="doc-inline-banner"></div>
                 ${bodyHtml}
             </article>
         `;
+    }
+
+    function renderSectionArticle(section) {
+        hideSelectionPill();
+        setMainPaneFullBleed(false);
+        const sectionId = section?.id || "";
+        const displayTitle = section?.title || "Section";
+        const isEditableSection = /^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/.test(sectionId);
+        state.htmlDoc = null;
+        state.doc = isEditableSection ? {
+            id: sectionId,
+            kind: "section",
+            title: displayTitle,
+            markdown: String(section?.markdown ?? ""),
+            baseSequence: section?.base_sequence ?? section?.baseSequence ?? null,
+            raw: section,
+        } : null;
+        updatePageHeaderFrame({
+            title: displayTitle,
+            kind: "section",
+            pageType: "section",
+            starrableDocId: null,
+        });
+        els.contentContainer.innerHTML = renderSectionViewHtml({
+            section,
+            overview: state.overview,
+            editable: isEditableSection,
+        });
     }
 
     function updateEditModeBanners() {
@@ -2305,20 +2352,98 @@ function initViewerApp() {
         }
     }
 
+    function autoResizeRawTextarea(textareaEl) {
+        if (!textareaEl) return;
+        textareaEl.style.height = "auto";
+        const nextHeight = Math.max(360, textareaEl.scrollHeight || 0);
+        textareaEl.style.height = `${nextHeight}px`;
+    }
+
+    function closeHeadingMenu({ restoreFocus = false } = {}) {
+        const menu = document.getElementById("toolbar-heading-menu");
+        const trigger = document.getElementById("toolbar-heading-trigger");
+        if (!menu || menu.hidden) return false;
+        menu.hidden = true;
+        if (trigger) trigger.setAttribute("aria-expanded", "false");
+        if (restoreFocus) {
+            const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+            if (surfaceEl) surfaceEl.focus();
+            else trigger?.focus();
+        }
+        return true;
+    }
+
+    function closeLinkPopover({ restoreFocus = false } = {}) {
+        const linkBar = document.getElementById("wysiwyg-link-bar");
+        if (!linkBar || linkBar.hidden) return false;
+        linkBar.hidden = true;
+        if (restoreFocus) {
+            document.getElementById("wysiwyg-editor-surface")?.focus();
+        }
+        return true;
+    }
+
+    function syncToolbarActiveState() {
+        if (!state.isEditing || !state.editSession || state.editSession.mode !== "live" || !els.editorToolbarHost) return;
+        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const active = queryActiveToolbarState(surfaceEl);
+        const headingTrigger = document.getElementById("toolbar-heading-trigger");
+        if (headingTrigger) {
+            headingTrigger.setAttribute("aria-pressed", String(/^H[1-6]$/.test(active.blockTag)));
+        }
+        const normalizedBlock = /^H[1-3]$/.test(active.blockTag) ? active.blockTag : "P";
+        for (const itemEl of els.editorToolbarHost.querySelectorAll(".toolbar-heading-menu-item")) {
+            const cmd = String(itemEl.getAttribute("data-wysiwyg-cmd") || "").toUpperCase();
+            itemEl.setAttribute("aria-checked", String(cmd === normalizedBlock));
+        }
+        for (const btn of els.editorToolbarHost.querySelectorAll(".wysiwyg-tool-btn[data-wysiwyg-cmd]")) {
+            if (!btn.hasAttribute("aria-pressed")) continue;
+            const cmd = btn.getAttribute("data-wysiwyg-cmd");
+            if (cmd && cmd in active) {
+                btn.setAttribute("aria-pressed", String(Boolean(active[cmd])));
+            }
+        }
+    }
+
+    function renderActiveEditorToolbar() {
+        if (!els.editorToolbarHost || !state.isEditing || !state.editSession) return;
+        els.editorToolbarHost.innerHTML = renderWysiwygToolbarHtml({
+            mode: state.editSession.mode || "live",
+        });
+        els.editorToolbarHost.hidden = false;
+        syncToolbarActiveState();
+    }
+
     function syncActiveEditorToSession() {
         if (!state.isEditing || !state.editSession) return;
         const titleEl = document.getElementById("edit-title-input");
-        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
         if (titleEl && state.editSession.titleDirty) {
             const rawTitle = "value" in titleEl && typeof titleEl.value === "string"
                 ? titleEl.value
                 : titleEl.textContent;
             state.editSession.title = String(rawTitle ?? "").replace(/[\r\n]+/g, " ").trim();
         }
-        if (surfaceEl && state.editSession.bodyDirty) {
-            const serialized = serializeEditableDomToMarkdown(surfaceEl, { sourceMarkdown: state.editSession.initialMarkdown });
-            const trailingNewline = state.editSession.initialMarkdown.endsWith("\n") && !serialized.endsWith("\n") ? "\n" : "";
-            state.editSession.markdown = serialized ? serialized + trailingNewline : "";
+        if (state.editSession.mode === "raw") {
+            const rawEl = document.getElementById("raw-markdown-textarea");
+            if (rawEl && state.editSession.rawDirty) {
+                state.editSession.markdown = rawEl.value;
+                state.editSession.bodyDirty = true;
+                state.editSession.rawDirty = false;
+            }
+        } else {
+            const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+            if (surfaceEl && state.editSession.liveDomDirty) {
+                const baselineMd = typeof surfaceEl._sourceMarkdown === "string"
+                    ? surfaceEl._sourceMarkdown
+                    : state.editSession.initialMarkdown;
+                const serialized = serializeEditableDomToMarkdown(surfaceEl, { sourceMarkdown: baselineMd });
+                const trailingNewline = baselineMd.endsWith("\n") && !serialized.endsWith("\n") ? "\n" : "";
+                state.editSession.markdown = serialized ? serialized + trailingNewline : "";
+                state.editSession.bodyDirty = true;
+                surfaceEl._sourceMarkdown = state.editSession.markdown;
+                baselineEditorSurfaceBlocks(surfaceEl, state.editSession.markdown);
+                state.editSession.liveDomDirty = false;
+            }
         }
     }
 
@@ -2328,7 +2453,12 @@ function initViewerApp() {
         const isDirty = state.editSession.title !== state.editSession.initialTitle ||
             state.editSession.markdown !== state.editSession.initialMarkdown;
         if (isDirty) {
-            state.unsavedDrafts.set(state.editSession.docId, { ...state.editSession, saving: false });
+            state.unsavedDrafts.set(state.editSession.docId, {
+                ...state.editSession,
+                liveDomDirty: false,
+                rawDirty: false,
+                saving: false,
+            });
         } else {
             state.unsavedDrafts.delete(state.editSession.docId);
         }
@@ -2340,7 +2470,58 @@ function initViewerApp() {
         for (const block of Array.from(surfaceEl.children || surfaceEl.childNodes || [])) {
             if (block?.nodeType === 1 && typeof block.setAttribute === "function") {
                 block.setAttribute("data-md-clean-sig", block.innerHTML);
+                block.removeAttribute?.("data-md-dirty");
             }
+        }
+    }
+
+    function renderEditorBodyMount(mode) {
+        const mountEl = document.getElementById("edit-body-mount");
+        if (!mountEl || !state.editSession) return null;
+        if (mode === "raw") {
+            mountEl.innerHTML = '<textarea class="raw-markdown-editor" id="raw-markdown-textarea" aria-label="Raw Markdown content" spellcheck="false"></textarea>';
+            const rawEl = document.getElementById("raw-markdown-textarea");
+            if (rawEl) {
+                rawEl.value = state.editSession.markdown;
+                state.editSession.rawDirty = false;
+                autoResizeRawTextarea(rawEl);
+            }
+            return rawEl;
+        }
+        const renderedBody = renderMarkdownToHtml(state.editSession.markdown, {
+            interactiveTasks: true,
+            includeBlockLines: true,
+            includeSourceSpans: true,
+        }) || "<p><br></p>";
+        mountEl.innerHTML = `<div class="markdown-body wysiwyg-editor-surface" id="wysiwyg-editor-surface" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document content" spellcheck="true">${renderedBody}</div>`;
+        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        state.editSession.liveDomDirty = false;
+        if (surfaceEl) {
+            baselineEditorSurfaceBlocks(surfaceEl, state.editSession.markdown);
+        }
+        return surfaceEl;
+    }
+
+    function switchEditorMode(nextMode, { focusEditor = true } = {}) {
+        if (!state.isEditing || !state.editSession || state.editSession.saving) return;
+        const normalizedMode = nextMode === "raw" ? "raw" : "live";
+        if (state.editSession.mode === normalizedMode) {
+            if (focusEditor) {
+                const currentBodyEl = normalizedMode === "raw"
+                    ? document.getElementById("raw-markdown-textarea")
+                    : document.getElementById("wysiwyg-editor-surface");
+                currentBodyEl?.focus();
+            }
+            return;
+        }
+        syncActiveEditorToSession();
+        state.savedLinkRange = null;
+        state.editSession.mode = normalizedMode;
+        persistActiveDraftIfDirty();
+        renderActiveEditorToolbar();
+        const bodyEl = renderEditorBodyMount(normalizedMode);
+        if (focusEditor && bodyEl) {
+            bodyEl.focus();
         }
     }
 
@@ -2352,9 +2533,14 @@ function initViewerApp() {
         }
         setMainPaneFullBleed(false);
         const savedDraft = existingDraft || state.unsavedDrafts.get(state.doc.id);
+        const docKind = state.doc.kind || (state.selected?.kind === "section" ? "section" : "document");
         state.isEditing = true;
         state.editSession = savedDraft ? {
             ...savedDraft,
+            docKind: savedDraft.docKind || docKind,
+            mode: savedDraft.mode === "raw" ? "raw" : "live",
+            liveDomDirty: false,
+            rawDirty: false,
             saving: false,
             remoteUpdatedSequence: (state.doc.baseSequence !== undefined &&
                 state.doc.baseSequence !== null &&
@@ -2363,12 +2549,16 @@ function initViewerApp() {
                 : savedDraft.remoteUpdatedSequence,
         } : {
             docId: state.doc.id,
+            docKind,
+            mode: "live",
             initialTitle: state.doc.title,
             initialMarkdown: state.doc.markdown,
             title: state.doc.title,
             titleDirty: false,
             markdown: state.doc.markdown,
             bodyDirty: false,
+            liveDomDirty: false,
+            rawDirty: false,
             baseSequence: state.doc.baseSequence,
             remoteUpdatedSequence: null,
             error: null,
@@ -2377,13 +2567,11 @@ function initViewerApp() {
 
         updatePageHeaderFrame({
             title: state.editSession.title,
-            kind: state.selected?.kind || "doc",
-            pageType: "document",
-            isEditableMarkdown: true,
-            starrableDocId: state.editSession.docId || null,
+            kind: docKind === "section" ? "section" : (state.selected?.kind || "doc"),
+            pageType: docKind === "section" ? "section" : "document",
+            starrableDocId: docKind === "section" ? null : (state.editSession.docId || null),
         });
-
-        const renderedBody = renderMarkdownToHtml(state.editSession.markdown, { interactiveTasks: true, includeBlockLines: true, includeSourceSpans: true }) || "<p><br></p>";
+        renderActiveEditorToolbar();
 
         els.contentContainer.innerHTML = `
             <article class="doc-article is-editing" id="edit-container">
@@ -2392,19 +2580,15 @@ function initViewerApp() {
                 </header>
                 <div id="edit-notice-slot"></div>
                 <div id="edit-error-slot"></div>
-                ${renderWysiwygToolbarHtml({ baseSequence: state.editSession.baseSequence })}
-                <div class="markdown-body wysiwyg-editor-surface" id="wysiwyg-editor-surface" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document content" spellcheck="true">${renderedBody}</div>
+                <div id="edit-body-mount"></div>
             </article>
         `;
 
         updateEditModeBanners();
-        const surfaceEl = document.getElementById("wysiwyg-editor-surface");
-        if (surfaceEl) {
-            baselineEditorSurfaceBlocks(surfaceEl, state.editSession.markdown);
-        }
+        const bodyEl = renderEditorBodyMount(state.editSession.mode);
         const targetEl = focusTarget === "title"
             ? document.getElementById("edit-title-input")
-            : surfaceEl;
+            : bodyEl;
         if (targetEl) {
             targetEl.focus();
         }
@@ -2413,6 +2597,7 @@ function initViewerApp() {
     function cancelEditMode() {
         if (state.editSession?.saving) return;
         const hadRemoteUpdate = Boolean(state.editSession?.remoteUpdatedSequence);
+        const docKind = state.editSession?.docKind || state.doc?.kind || "document";
         if (state.editSession?.docId) {
             state.unsavedDrafts.delete(state.editSession.docId);
         }
@@ -2425,13 +2610,18 @@ function initViewerApp() {
             return;
         }
         if (state.doc) {
-            renderDocumentArticle({
+            const restoredDoc = {
                 ...(state.doc.raw || {}),
                 id: state.doc.id,
                 title: state.doc.title,
                 markdown: state.doc.markdown,
                 base_sequence: state.doc.baseSequence,
-            }, state.doc.id, "document");
+            };
+            if (docKind === "section") {
+                renderSectionArticle(restoredDoc);
+            } else {
+                renderDocumentArticle(restoredDoc, state.doc.id, "document");
+            }
         }
     }
 
@@ -2461,6 +2651,7 @@ function initViewerApp() {
     function setEditorBusy(busy) {
         const titleEl = document.getElementById("edit-title-input");
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const rawEl = document.getElementById("raw-markdown-textarea");
         const saveBtn = document.getElementById("save-edit-btn");
         const cancelBtn = document.getElementById("cancel-edit-btn");
         const linkInput = document.getElementById("wysiwyg-link-input");
@@ -2471,6 +2662,7 @@ function initViewerApp() {
         if (linkInput) linkInput.disabled = busy;
         if (linkApply) linkApply.disabled = busy;
         if (linkCancel) linkCancel.disabled = busy;
+        if (rawEl) rawEl.disabled = busy;
         if (titleEl) titleEl.setAttribute("contenteditable", String(!busy));
         if (surfaceEl) {
             surfaceEl.setAttribute("contenteditable", String(!busy));
@@ -2478,13 +2670,15 @@ function initViewerApp() {
                 inputEl.disabled = busy;
             }
         }
-        for (const btn of document.querySelectorAll(".wysiwyg-tool-btn")) {
+        for (const btn of document.querySelectorAll(".wysiwyg-tool-btn, .segmented-radio-item")) {
             btn.disabled = busy;
         }
     }
 
     async function saveEditMode() {
         if (!state.isEditing || !state.editSession || state.editSession.saving) return;
+        closeHeadingMenu();
+        closeLinkPopover();
         syncActiveEditorToSession();
 
         const submittedSession = state.editSession;
@@ -2503,6 +2697,7 @@ function initViewerApp() {
         }
 
         const docId = submittedSession.docId;
+        const docKind = submittedSession.docKind || "document";
         const submittedMarkdown = submittedSession.markdown;
         const markdownChanged = submittedSession.bodyDirty &&
             submittedMarkdown.replace(/\r\n/g, "\n").trimEnd() !== submittedSession.initialMarkdown.replace(/\r\n/g, "\n").trimEnd();
@@ -2511,6 +2706,16 @@ function initViewerApp() {
         if (!markdownChanged && !titleChanged) {
             state.unsavedDrafts.delete(docId);
             cancelEditMode();
+            return;
+        }
+
+        if (
+            markdownChanged &&
+            (submittedSession.baseSequence === undefined || submittedSession.baseSequence === null || String(submittedSession.baseSequence).trim() === "")
+        ) {
+            submittedSession.error = "Document revision is unavailable. Reload before saving markdown changes.";
+            updateEditModeBanners();
+            setSyncState("error", "Error");
             return;
         }
 
@@ -2559,25 +2764,13 @@ function initViewerApp() {
                 submittedSession.initialMarkdown = String(updatedDoc.markdown ?? submittedMarkdown);
                 submittedSession.markdown = submittedSession.initialMarkdown;
                 submittedSession.bodyDirty = false;
+                submittedSession.liveDomDirty = false;
+                submittedSession.rawDirty = false;
                 if (state.editSession === submittedSession) {
-                    const activeSurfaceEl = document.getElementById("wysiwyg-editor-surface");
-                    if (activeSurfaceEl) {
-                        activeSurfaceEl.innerHTML = renderMarkdownToHtml(submittedSession.initialMarkdown, {
-                            interactiveTasks: true,
-                            includeBlockLines: true,
-                            includeSourceSpans: true,
-                        }) || "<p><br></p>";
-                        baselineEditorSurfaceBlocks(activeSurfaceEl, submittedSession.initialMarkdown);
-                    }
+                    renderEditorBodyMount(submittedSession.mode);
                 }
                 if (updatedDoc.base_sequence !== undefined && updatedDoc.base_sequence !== null) {
                     submittedSession.baseSequence = updatedDoc.base_sequence;
-                    if (state.editSession === submittedSession) {
-                        const baseRevEl = document.getElementById("edit-base-rev-label");
-                        if (baseRevEl) {
-                            baseRevEl.textContent = `Editing Revision ${updatedDoc.base_sequence}`;
-                        }
-                    }
                 }
                 const cachedDraft = state.unsavedDrafts.get(docId);
                 if (cachedDraft) {
@@ -2633,8 +2826,16 @@ function initViewerApp() {
             state.isEditing = false;
             state.editSession = null;
             state.savedLinkRange = null;
-            state.loadedContentKey = `document:${JSON.stringify(updatedDoc)}`;
-            renderDocumentArticle(updatedDoc, docId, "document");
+            if (docKind === "section") {
+                const directChildren = Array.isArray(state.overview?.docs)
+                    ? state.overview.docs.filter((d) => d && d.type !== "section" && (d.parent_id === docId || (!d.parent_id && d.section_id === docId)))
+                    : [];
+                state.loadedContentKey = `section:${JSON.stringify(updatedDoc)}:${JSON.stringify(directChildren)}`;
+                renderSectionArticle(updatedDoc);
+            } else {
+                state.loadedContentKey = `document:${JSON.stringify(updatedDoc)}`;
+                renderDocumentArticle(updatedDoc, docId, "document");
+            }
             setSyncState("", "Live");
             saveSucceeded = true;
         } catch (error) {
@@ -2661,13 +2862,14 @@ function initViewerApp() {
     }
 
     function handleToolbarCommand(cmd) {
-        if (!state.isEditing || !state.editSession || state.editSession.saving) return;
+        if (!state.isEditing || !state.editSession || state.editSession.saving || state.editSession.mode === "raw") return;
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
         if (!surfaceEl) return;
 
         executeWysiwygCommand(cmd, {
             surfaceEl,
             onOpenLinkBar(savedRange) {
+                closeHeadingMenu();
                 state.savedLinkRange = savedRange;
                 const linkBar = document.getElementById("wysiwyg-link-bar");
                 const linkInput = document.getElementById("wysiwyg-link-input");
@@ -2680,8 +2882,10 @@ function initViewerApp() {
                 }
             },
             onMutated() {
+                state.editSession.liveDomDirty = true;
                 state.editSession.bodyDirty = true;
                 persistActiveDraftIfDirty();
+                syncToolbarActiveState();
             },
         });
     }
@@ -2721,8 +2925,10 @@ function initViewerApp() {
         }
         markBlockDirty(a, surfaceEl);
         state.savedLinkRange = null;
+        state.editSession.liveDomDirty = true;
         state.editSession.bodyDirty = true;
         persistActiveDraftIfDirty();
+        syncToolbarActiveState();
     }
 
     function renderDecisionsListView(overview) {
@@ -2822,29 +3028,31 @@ function initViewerApp() {
                 target_date: fetchedSection.target_date ?? sectionMeta.target_date ?? null,
                 color: fetchedSection.color ?? sectionMeta.color ?? null,
             };
+            if (state.isEditing && state.editSession && state.editSession.docId === selected.id) {
+                const incomingBaseSeq = mergedSection.base_sequence ?? mergedSection.baseSequence;
+                if (
+                    incomingBaseSeq !== undefined &&
+                    incomingBaseSeq !== null &&
+                    String(incomingBaseSeq) !== String(state.editSession.baseSequence)
+                ) {
+                    state.editSession.remoteUpdatedSequence = String(incomingBaseSeq);
+                    updateEditModeBanners();
+                }
+                return true;
+            }
             const directChildren = docs.filter(
                 (d) => d && d.type !== "section" && (d.parent_id === selected.id || (!d.parent_id && d.section_id === selected.id)),
             );
             const payloadKey = `section:${JSON.stringify(mergedSection)}:${JSON.stringify(directChildren)}`;
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
-            hideSelectionPill();
-            setMainPaneFullBleed(false);
-            state.doc = null;
-            state.htmlDoc = null;
 
             const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
             els.externalLink.href = `${baseNoodleWeb}/documents/${encodeURIComponent(selected.id)}`;
-            updatePageHeaderFrame({
-                title: mergedSection.title,
-                kind: "section",
-                pageType: "section",
-                isEditableMarkdown: false,
-            });
-            els.contentContainer.innerHTML = renderSectionViewHtml({
-                section: mergedSection,
-                overview,
-            });
+            renderSectionArticle(mergedSection);
+            if (state.doc && state.unsavedDrafts.has(selected.id)) {
+                enterEditMode(state.unsavedDrafts.get(selected.id));
+            }
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -3710,9 +3918,31 @@ function initViewerApp() {
             handleSelectItem({ kind, id, pageType, title });
             return;
         }
+        const modeRadio = event.target.closest("[data-editor-mode]");
+        if (modeRadio) {
+            event.preventDefault();
+            switchEditorMode(modeRadio.getAttribute("data-editor-mode"));
+            return;
+        }
+        const headingTrigger = event.target.closest("#toolbar-heading-trigger");
+        if (headingTrigger) {
+            event.preventDefault();
+            closeLinkPopover();
+            const menu = document.getElementById("toolbar-heading-menu");
+            if (menu) {
+                const nextOpen = menu.hidden;
+                menu.hidden = !nextOpen;
+                headingTrigger.setAttribute("aria-expanded", String(nextOpen));
+                if (nextOpen) {
+                    syncToolbarActiveState();
+                }
+            }
+            return;
+        }
         const toolBtn = event.target.closest("[data-wysiwyg-cmd]");
         if (toolBtn) {
             event.preventDefault();
+            closeHeadingMenu();
             handleToolbarCommand(toolBtn.getAttribute("data-wysiwyg-cmd"));
             return;
         }
@@ -3723,12 +3953,7 @@ function initViewerApp() {
         }
         if (event.target.closest("#wysiwyg-link-cancel")) {
             event.preventDefault();
-            const linkBar = document.getElementById("wysiwyg-link-bar");
-            if (linkBar) linkBar.hidden = true;
-            return;
-        }
-        if (event.target.closest("#edit-doc-btn")) {
-            enterEditMode();
+            closeLinkPopover({ restoreFocus: true });
             return;
         }
         if (
@@ -3736,16 +3961,24 @@ function initViewerApp() {
             state.doc &&
             state.doc.id &&
             !state.savingTask &&
-            !event.target.closest("a, input, button, select, textarea, label") &&
-            !(window.getSelection && window.getSelection()?.toString())
+            !event.target.closest("a, input, button, select, textarea, label")
         ) {
-            if (event.target.closest(".doc-title")) {
-                enterEditMode(null, { focusTarget: "title" });
-                return;
-            }
-            if (event.target.closest(".markdown-body")) {
-                enterEditMode(null, { focusTarget: "body" });
-                return;
+            const titleTarget = event.target.closest(".doc-title");
+            const bodyTarget = event.target.closest(".markdown-body");
+            const containerTarget = titleTarget || bodyTarget;
+            if (containerTarget) {
+                const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+                const hasSelectionInsideTarget = Boolean(
+                    sel &&
+                    !sel.isCollapsed &&
+                    sel.toString() &&
+                    sel.anchorNode &&
+                    containerTarget.contains(sel.anchorNode),
+                );
+                if (!hasSelectionInsideTarget) {
+                    enterEditMode(null, { focusTarget: titleTarget ? "title" : "body" });
+                    return;
+                }
             }
         }
         if (event.target.closest("#cancel-edit-btn")) {
@@ -3768,15 +4001,130 @@ function initViewerApp() {
         }
     });
 
+    if (els.editorToolbarHost) {
+        els.editorToolbarHost.addEventListener("mousedown", (event) => {
+            if (event.target.closest("[data-wysiwyg-cmd], #toolbar-heading-trigger")) {
+                event.preventDefault();
+            }
+        });
+
+        els.editorToolbarHost.addEventListener("keydown", (event) => {
+            if (!state.isEditing || !state.editSession) return;
+            const target = event.target;
+
+            if (target?.id === "wysiwyg-link-input") {
+                const shortcut = resolveEditorKeyShortcut(event, { inLinkInput: true });
+                if (shortcut?.action === "apply-link") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    applyLinkFromToolbar();
+                } else if (shortcut?.action === "cancel-link") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeLinkPopover({ restoreFocus: true });
+                } else if (shortcut?.action === "save") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    saveEditMode();
+                }
+                return;
+            }
+
+            const radioTarget = target?.closest?.('[role="radio"][data-editor-mode]');
+            if (radioTarget) {
+                const radios = Array.from(
+                    els.editorToolbarHost.querySelectorAll('[role="radio"][data-editor-mode]:not(:disabled)'),
+                );
+                const idx = radios.indexOf(radioTarget);
+                if (idx !== -1 && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    let nextIdx = idx;
+                    if (event.key === "Home") nextIdx = 0;
+                    else if (event.key === "End") nextIdx = radios.length - 1;
+                    else if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIdx = (idx + 1) % radios.length;
+                    else nextIdx = (idx - 1 + radios.length) % radios.length;
+                    const nextMode = radios[nextIdx].getAttribute("data-editor-mode");
+                    switchEditorMode(nextMode, { focusEditor: false });
+                    els.editorToolbarHost.querySelector(`[role="radio"][data-editor-mode="${nextMode}"]`)?.focus();
+                    return;
+                }
+            }
+
+            if (target?.id === "toolbar-heading-trigger" && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeLinkPopover();
+                const menu = document.getElementById("toolbar-heading-menu");
+                if (menu) {
+                    menu.hidden = false;
+                    target.setAttribute("aria-expanded", "true");
+                    syncToolbarActiveState();
+                    const items = Array.from(menu.querySelectorAll(".toolbar-heading-menu-item"));
+                    const checkedItem = items.find((el) => el.getAttribute("aria-checked") === "true");
+                    (checkedItem || items[0])?.focus();
+                }
+                return;
+            }
+
+            const menuEl = document.getElementById("toolbar-heading-menu");
+            if (menuEl && !menuEl.hidden && (target === menuEl || menuEl.contains(target) || target?.id === "toolbar-heading-trigger")) {
+                if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeHeadingMenu();
+                    document.getElementById("toolbar-heading-trigger")?.focus();
+                    return;
+                }
+                const items = Array.from(menuEl.querySelectorAll(".toolbar-heading-menu-item"));
+                const currIdx = items.indexOf(target);
+                if (items.length > 0 && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    let nextIdx = 0;
+                    if (event.key === "Home") nextIdx = 0;
+                    else if (event.key === "End") nextIdx = items.length - 1;
+                    else if (event.key === "ArrowDown") nextIdx = currIdx === -1 ? 0 : (currIdx + 1) % items.length;
+                    else nextIdx = currIdx <= 0 ? items.length - 1 : currIdx - 1;
+                    items[nextIdx]?.focus();
+                }
+            }
+        });
+    }
+
     els.contentContainer.addEventListener("keydown", (event) => {
-        if (!state.isEditing || !state.editSession) return;
+        if (!state.isEditing) {
+            if (
+                event.key === "Enter" &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.altKey &&
+                !event.shiftKey &&
+                state.doc &&
+                state.doc.id &&
+                !state.savingTask
+            ) {
+                if (event.target?.matches?.(".doc-title.doc-editable-target")) {
+                    event.preventDefault();
+                    enterEditMode(null, { focusTarget: "title" });
+                    return;
+                }
+                if (event.target?.matches?.(".markdown-body.doc-editable-target")) {
+                    event.preventDefault();
+                    enterEditMode(null, { focusTarget: "body" });
+                }
+            }
+            return;
+        }
+        if (!state.editSession) return;
         const target = event.target;
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const rawEl = document.getElementById("raw-markdown-textarea");
         const inTitle = target?.id === "edit-title-input";
-        const inLinkInput = target?.id === "wysiwyg-link-input";
+        const inRawEditor = Boolean(rawEl && target === rawEl);
         const inSurface = Boolean(surfaceEl && (target === surfaceEl || surfaceEl.contains(target)));
 
-        const shortcut = resolveEditorKeyShortcut(event, { inSurface, inTitle, inLinkInput });
+        const shortcut = resolveEditorKeyShortcut(event, { inSurface, inTitle, inRawEditor });
         if (!shortcut) return;
 
         if (shortcut.action === "save") {
@@ -3786,23 +4134,14 @@ function initViewerApp() {
         }
         if (shortcut.action === "focus-body") {
             event.preventDefault();
-            if (surfaceEl) surfaceEl.focus();
-            return;
-        }
-        if (shortcut.action === "apply-link") {
-            event.preventDefault();
-            applyLinkFromToolbar();
-            return;
-        }
-        if (shortcut.action === "cancel-link") {
-            event.preventDefault();
-            const linkBar = document.getElementById("wysiwyg-link-bar");
-            if (linkBar) linkBar.hidden = true;
-            if (surfaceEl) surfaceEl.focus();
+            if (rawEl) rawEl.focus();
+            else if (surfaceEl) surfaceEl.focus();
             return;
         }
         if (shortcut.action === "cancel-edit") {
             event.preventDefault();
+            if (closeHeadingMenu({ restoreFocus: true })) return;
+            if (closeLinkPopover({ restoreFocus: true })) return;
             cancelEditMode();
             return;
         }
@@ -3818,8 +4157,10 @@ function initViewerApp() {
                 markBlockDirty(block, surfaceEl);
                 document.execCommand(shortcut.action === "outdent-list" ? "outdent" : "indent", false, null);
                 markBlockDirty(getActiveBlockInSurface(surfaceEl) || block, surfaceEl);
+                state.editSession.liveDomDirty = true;
                 state.editSession.bodyDirty = true;
                 persistActiveDraftIfDirty();
+                syncToolbarActiveState();
             }
         }
     });
@@ -3827,19 +4168,27 @@ function initViewerApp() {
     els.contentContainer.addEventListener("input", (event) => {
         if (!state.isEditing || !state.editSession || state.editSession.saving) return;
         const surfaceEl = document.getElementById("wysiwyg-editor-surface");
+        const rawEl = document.getElementById("raw-markdown-textarea");
         if (event.target.id === "edit-title-input") {
             state.editSession.titleDirty = true;
+            persistActiveDraftIfDirty();
+        } else if (rawEl && event.target === rawEl) {
+            state.editSession.rawDirty = true;
+            state.editSession.bodyDirty = true;
+            autoResizeRawTextarea(rawEl);
             persistActiveDraftIfDirty();
         } else if (surfaceEl && (event.target === surfaceEl || surfaceEl.contains(event.target))) {
             if (event.target.closest?.("input.task-list-item-checkbox, input.task-checkbox")) {
                 return;
             }
+            state.editSession.liveDomDirty = true;
             state.editSession.bodyDirty = true;
             const targetNode = event.target !== surfaceEl ? event.target : getActiveBlockInSurface(surfaceEl);
             markBlockDirty(targetNode, surfaceEl);
             applyMarkdownInputRule(surfaceEl, { inputEvent: event });
             markBlockDirty(getActiveBlockInSurface(surfaceEl) || targetNode, surfaceEl);
             persistActiveDraftIfDirty();
+            syncToolbarActiveState();
         }
     });
 
@@ -3858,6 +4207,7 @@ function initViewerApp() {
             }
             const surfaceEl = document.getElementById("wysiwyg-editor-surface");
             markBlockDirty(checkbox, surfaceEl);
+            state.editSession.liveDomDirty = true;
             state.editSession.bodyDirty = true;
             persistActiveDraftIfDirty();
             return;
@@ -3937,8 +4287,16 @@ function initViewerApp() {
                 base_sequence: previousDoc.baseSequence,
                 ...(result?.doc || result?.document || {}),
             };
-            state.loadedContentKey = `document:${JSON.stringify(savedDoc)}`;
-            renderDocumentArticle(savedDoc, activeDocId, "document");
+            if (previousDoc.kind === "section") {
+                const directChildren = Array.isArray(state.overview?.docs)
+                    ? state.overview.docs.filter((d) => d && d.type !== "section" && (d.parent_id === activeDocId || (!d.parent_id && d.section_id === activeDocId)))
+                    : [];
+                state.loadedContentKey = `section:${JSON.stringify(savedDoc)}:${JSON.stringify(directChildren)}`;
+                renderSectionArticle(savedDoc);
+            } else {
+                state.loadedContentKey = `document:${JSON.stringify(savedDoc)}`;
+                renderDocumentArticle(savedDoc, activeDocId, "document");
+            }
             els.mainPane.scrollTop = scrollTop;
             if (shouldRestoreFocus && (!document.activeElement || document.activeElement === document.body || document.activeElement === els.contentContainer)) {
                 const replacementCheckbox = els.contentContainer.querySelector(
@@ -3985,6 +4343,23 @@ function initViewerApp() {
         }
     });
 
+    document.addEventListener("selectionchange", () => {
+        if (state.isEditing && state.editSession?.mode === "live") {
+            syncToolbarActiveState();
+        }
+    });
+
+    document.addEventListener("pointerdown", (event) => {
+        if (!state.isEditing) return;
+        const target = event.target;
+        if (!target?.closest?.(".toolbar-menu-anchor")) {
+            closeHeadingMenu();
+        }
+        if (!target?.closest?.(".toolbar-popover-anchor")) {
+            closeLinkPopover();
+        }
+    });
+
     document.addEventListener("keydown", (event) => {
         if (!state.isEditing && event.key === "Escape" && els.selectionHandoffPill && !els.selectionHandoffPill.hidden) {
             event.preventDefault();
@@ -4001,12 +4376,9 @@ function initViewerApp() {
             saveEditMode();
         } else if (shortcut?.action === "cancel-edit") {
             event.preventDefault();
-            const linkBar = document.getElementById("wysiwyg-link-bar");
-            if (linkBar && !linkBar.hidden) {
-                linkBar.hidden = true;
-            } else {
-                cancelEditMode();
-            }
+            if (closeHeadingMenu({ restoreFocus: true })) return;
+            if (closeLinkPopover({ restoreFocus: true })) return;
+            cancelEditMode();
         }
     });
 

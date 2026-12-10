@@ -83,6 +83,7 @@ export function renderViewerHtml({
                 </a>
             </div>
         </header>
+        <div class="editor-toolbar-host" id="editor-toolbar-host" hidden></div>
         <div class="content-container" id="content-container">
             <div class="empty-state">Loading Noodle&hellip;</div>
         </div>

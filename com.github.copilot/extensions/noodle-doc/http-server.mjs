@@ -38,10 +38,6 @@ const staticAssets = new Map([
         url: new URL("./viewer.css", import.meta.url),
         contentType: "text/css; charset=utf-8",
     }],
-    ["/assets/Fraunces-variable.woff2", {
-        url: new URL("./Fraunces-variable.woff2", import.meta.url),
-        contentType: "font/woff2",
-    }],
     ["/assets/viewer-app.mjs", {
         url: new URL("./viewer-app.mjs", import.meta.url),
         contentType: "text/javascript; charset=utf-8",
