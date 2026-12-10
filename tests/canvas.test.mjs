@@ -5965,7 +5965,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 await waitFor(() => document.querySelectorAll(".decision-timeline-entry").length === 2, "decision timeline");
                 const detailHeaderBadge = document.querySelector(".decision-article .doc-meta .status-badge")?.textContent;
                 const timelineBadges = [...document.querySelectorAll(".decision-entry-header .status-badge")].map((el) => el.textContent.trim());
-                const { resolveBestPassageRangeInContainers } = await import("/viewer-app.mjs");
+                const { resolveBestPassageRangeInContainers } = await import("/assets/viewer-app.mjs");
                 const bestTimelineRange = resolveBestPassageRangeInContainers(
                     document.querySelectorAll(".markdown-body"),
                     { quote: "scrollbar track", prefix: "verify ", suffix: " in dark mode." },
