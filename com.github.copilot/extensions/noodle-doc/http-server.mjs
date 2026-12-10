@@ -7,10 +7,13 @@ import {
     NoodleApiError,
     patchNoodleDoc,
     validateDocumentUuid,
+    validateIdSegment,
     validateSelectionInput,
 } from "./noodle-api.mjs";
+import { isValidCanvasToken } from "./target-store.mjs";
 import { renderViewerHtml } from "./viewer-html.mjs";
 
+export { isValidCanvasToken };
 export const canvasTokenHeader = "x-noodles-canvas-token";
 const maxRequestBodyBytes = 16384;
 const maxDocBodyBytes = 1048576;
@@ -39,8 +42,8 @@ const staticAssets = new Map([
 ]);
 
 export class CanvasAuthToken {
-    constructor(value = randomBytes(32).toString("hex")) {
-        this.value = value;
+    constructor(value) {
+        this.value = isValidCanvasToken(value) ? value : randomBytes(32).toString("hex");
         this.bytes = Buffer.from(this.value, "utf8");
     }
 
@@ -55,6 +58,27 @@ function checkOrigin(req, origin) {
     const expectedHost = new URL(origin).host;
     return req.headers.host === expectedHost &&
         (req.headers.origin === undefined || req.headers.origin === origin);
+}
+
+function checkApiFetchSite(req) {
+    const secFetchSite = req.headers["sec-fetch-site"];
+    return typeof secFetchSite !== "string" || secFetchSite === "same-origin" || secFetchSite === "none";
+}
+
+function listenOnLoopback(server, port) {
+    return new Promise((resolve, reject) => {
+        const onListening = () => {
+            server.removeListener("error", onError);
+            resolve();
+        };
+        const onError = (error) => {
+            server.removeListener("listening", onListening);
+            reject(error);
+        };
+        server.once("listening", onListening);
+        server.once("error", onError);
+        server.listen(port, "127.0.0.1");
+    });
 }
 
 function writeJson(res, status, payload) {
@@ -92,18 +116,39 @@ async function readJsonBody(req, maxBytes = maxRequestBodyBytes) {
 
 export async function startNoodleCanvasServer({
     initialTarget,
+    initialSelection,
+    preferredPort,
+    tokenValue,
     apiClient,
     onActiveTargetChanged,
+    onNoodleMutated,
 }) {
-    const token = new CanvasAuthToken();
     const sseClients = new Set();
     let currentTarget = initialTarget;
     let activeSelection = null;
     let hasExplicitSelection = false;
 
-    const coords = extractTargetCoordinates(initialTarget);
-    if (coords.documentId) {
-        activeSelection = { kind: "doc", id: coords.documentId };
+    if (initialSelection && typeof initialSelection === "object") {
+        try {
+            activeSelection = validateSelectionInput(initialSelection);
+            hasExplicitSelection = true;
+        } catch {
+            activeSelection = null;
+            hasExplicitSelection = false;
+        }
+    }
+
+    if (!activeSelection) {
+        const coords = extractTargetCoordinates(initialTarget);
+        if (coords.documentId) {
+            activeSelection = { kind: "doc", id: coords.documentId };
+        }
+    }
+
+    function getEffectiveTarget() {
+        return hasExplicitSelection && activeSelection
+            ? buildActiveTarget(currentTarget, activeSelection)
+            : currentTarget;
     }
 
     function broadcastEvent(event) {
@@ -127,10 +172,8 @@ export async function startNoodleCanvasServer({
                 ? { kind: "doc", id: nextCoords.documentId }
                 : { kind: "overview" };
         }
-        const effectiveTarget = hasExplicitSelection && activeSelection
-            ? buildActiveTarget(currentTarget, activeSelection)
-            : currentTarget;
-        onActiveTargetChanged?.(effectiveTarget, hasExplicitSelection);
+        const effectiveTarget = getEffectiveTarget();
+        onActiveTargetChanged?.(effectiveTarget, hasExplicitSelection, hasExplicitSelection ? activeSelection : null);
         broadcastEvent(sameTargetUrl
             ? { type: "refresh" }
             : { type: "target_updated", targetUrl: currentTarget.url });
@@ -138,6 +181,7 @@ export async function startNoodleCanvasServer({
     }
 
     let origin = "http://127.0.0.1";
+    let token = new CanvasAuthToken(tokenValue);
 
     const server = createServer(async (req, res) => {
         try {
@@ -205,6 +249,11 @@ export async function startNoodleCanvasServer({
             }
 
             if (pathname.startsWith("/api/")) {
+                if (!checkApiFetchSite(req)) {
+                    writeJson(res, 403, { error: "Forbidden: cross-site API request rejected." });
+                    return;
+                }
+
                 const bearerMatch = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "");
                 const headerToken = req.headers[canvasTokenHeader] ?? bearerMatch?.[1];
                 const suppliedToken = pathname === "/api/events"
@@ -302,13 +351,84 @@ export async function startNoodleCanvasServer({
                                 };
                                 hasExplicitSelection = true;
                                 const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
-                                onActiveTargetChanged?.(updatedTarget, true);
+                                await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
                             }
                         }
+                        onNoodleMutated?.(requestTarget);
                         writeJson(res, 200, result);
                         return;
                     }
                     writeJson(res, 405, { error: "Method not allowed." });
+                    return;
+                }
+
+                if (pathname === "/api/docs") {
+                    if (req.method !== "POST") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const requestTarget = currentTarget;
+                    const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+                    if (contentType !== "application/json") {
+                        writeJson(res, 415, { error: "Unsupported Media Type: expected application/json." });
+                        return;
+                    }
+                    if (typeof apiClient?.createDoc !== "function") {
+                        writeJson(res, 501, { error: "Document creation is not supported by this API client." });
+                        return;
+                    }
+                    const body = await readJsonBody(req);
+                    const expectedTargetUrl = body.expectedTargetUrl ?? body.expected_target_url;
+                    if (expectedTargetUrl !== undefined && expectedTargetUrl !== null && expectedTargetUrl !== "") {
+                        if (typeof expectedTargetUrl !== "string") {
+                            writeJson(res, 400, { error: "Invalid expectedTargetUrl." });
+                            return;
+                        }
+                        if (expectedTargetUrl !== currentTarget?.url || requestTarget?.url !== currentTarget?.url) {
+                            writeJson(res, 409, { error: "The Noodle Canvas target changed. Refresh before creating a page." });
+                            return;
+                        }
+                    }
+                    const created = await apiClient.createDoc(requestTarget, {
+                        title: body.title ?? "Untitled",
+                        type: body.type ?? "document",
+                        parent_document_id: body.parent_document_id ?? body.parentDocumentId ?? null,
+                        ...(body.markdown !== undefined ? { markdown: body.markdown } : {}),
+                    });
+                    onNoodleMutated?.(requestTarget);
+                    writeJson(res, 201, { document: created, doc: created });
+                    return;
+                }
+
+                if (pathname === "/api/starred-docs" || pathname.startsWith("/api/starred-docs/")) {
+                    if (req.method !== "PUT" && req.method !== "DELETE") {
+                        writeJson(res, 405, { error: "Method not allowed." });
+                        return;
+                    }
+                    const requestTarget = currentTarget;
+                    const rawSegment = pathname.startsWith("/api/starred-docs/")
+                        ? pathname.slice("/api/starred-docs/".length)
+                        : (searchParams.get("id") ?? "");
+                    let decodedId = "";
+                    try {
+                        decodedId = decodeURIComponent(rawSegment);
+                    } catch {
+                        writeJson(res, 400, { error: "Invalid document ID." });
+                        return;
+                    }
+                    if (!decodedId) {
+                        writeJson(res, 400, { error: "Missing document id." });
+                        return;
+                    }
+                    const safeDocId = validateIdSegment(decodedId, "document ID");
+                    const starMethod = req.method === "PUT" ? apiClient?.starDoc : apiClient?.unstarDoc;
+                    if (typeof starMethod !== "function") {
+                        writeJson(res, 501, { error: "Starred documents are not supported by this API client." });
+                        return;
+                    }
+                    const result = await starMethod.call(apiClient, requestTarget, safeDocId);
+                    onNoodleMutated?.(requestTarget);
+                    writeJson(res, 200, result);
                     return;
                 }
 
@@ -356,7 +476,7 @@ export async function startNoodleCanvasServer({
                     activeSelection = validateSelectionInput(body);
                     hasExplicitSelection = true;
                     const updatedTarget = buildActiveTarget(currentTarget, activeSelection);
-                    onActiveTargetChanged?.(updatedTarget, true);
+                    await onActiveTargetChanged?.(updatedTarget, true, activeSelection);
                     writeJson(res, 200, {
                         ok: true,
                         target: updatedTarget,
@@ -383,10 +503,25 @@ export async function startNoodleCanvasServer({
         }
     });
 
-    await new Promise((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", resolve);
-    });
+    const requestedPort = Number.isInteger(preferredPort) && preferredPort > 0 && preferredPort <= 65535
+        ? preferredPort
+        : 0;
+    let didFallbackPort = false;
+    if (requestedPort > 0) {
+        try {
+            await listenOnLoopback(server, requestedPort);
+        } catch (error) {
+            if (error && (error.code === "EADDRINUSE" || error.code === "EACCES")) {
+                didFallbackPort = true;
+                token = new CanvasAuthToken();
+                await listenOnLoopback(server, 0);
+            } else {
+                throw error;
+            }
+        }
+    } else {
+        await listenOnLoopback(server, 0);
+    }
 
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
@@ -396,9 +531,13 @@ export async function startNoodleCanvasServer({
     return {
         server,
         port,
+        didFallbackPort,
         origin,
         token: token.value,
         url,
+        getTargetUrl: () => currentTarget?.url,
+        getEffectiveTarget,
+        getActiveSelection: () => (hasExplicitSelection ? activeSelection : null),
         updateTarget,
         broadcastEvent,
         async close() {
@@ -410,6 +549,8 @@ export async function startNoodleCanvasServer({
                 }
             }
             sseClients.clear();
+            server.closeIdleConnections?.();
+            server.closeAllConnections?.();
             await new Promise((resolve) => server.close(() => resolve()));
         },
     };

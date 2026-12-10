@@ -2,13 +2,30 @@ import { isAbsolute, join } from "node:path";
 import { describeOpenTargets } from "./doc-context.mjs";
 import { createGitHubAuthResolver } from "./github-auth.mjs";
 import { startNoodleCanvasServer } from "./http-server.mjs";
-import { createNoodleApiClient } from "./noodle-api.mjs";
+import { createNoodleApiClient, extractTargetCoordinates } from "./noodle-api.mjs";
 import { createTargetStore } from "./target-store.mjs";
 
-const noodleWriteToolPattern = /^(?:[a-z0-9_-]+-)?noodle_(?:create|edit|update|replace|delete|add)_(?!agent_participation\b)[a-z0-9_]+$/;
+const noodleWriteToolPattern = /^(?:[a-z0-9_-]+-)?noodle_(?:create|edit|update|replace|delete|add|star|unstar|reorder)_(?!agent_participation\b)[a-z0-9_]+$/;
 
 export function isNoodleWriteTool(toolName) {
     return typeof toolName === "string" && noodleWriteToolPattern.test(toolName);
+}
+
+function extractServerEndpoint(serverEntry) {
+    let port = Number.isInteger(serverEntry?.port) && serverEntry.port > 0 ? serverEntry.port : null;
+    let token = typeof serverEntry?.token === "string" && serverEntry.token ? serverEntry.token : null;
+    if ((!port || !token) && typeof serverEntry?.url === "string") {
+        try {
+            const parsed = new URL(serverEntry.url);
+            if (!port && parsed.port) port = Number(parsed.port);
+            if (!token && parsed.hash) {
+                token = new URLSearchParams(parsed.hash.replace(/^#/, "")).get("token");
+            }
+        } catch {
+            // Ignore synthetic test URLs without ports/hashes.
+        }
+    }
+    return { port, token };
 }
 
 export function createDocCanvas({
@@ -22,7 +39,43 @@ export function createDocCanvas({
     const openTargets = new Map();
     const pendingOpens = new Map();
     const panelServers = new Map();
+    const closedInstances = new Set();
+    const pendingEarlyCloses = new Set();
+    const inFlightWork = new Set();
+    let pendingRehydration = null;
     let targetStore;
+
+    function trackWork(promise) {
+        const tracked = Promise.resolve(promise);
+        const settled = tracked.then(() => {}, () => {});
+        inFlightWork.add(settled);
+        settled.finally(() => {
+            inFlightWork.delete(settled);
+        });
+        return tracked;
+    }
+
+    function canonicalNoodleKey(target) {
+        if (!target) return "";
+        try {
+            const coords = extractTargetCoordinates(target);
+            return `${coords.owner.toLowerCase()}/${coords.number}`;
+        } catch {
+            return target.noodleUrl ?? "";
+        }
+    }
+
+    function broadcastPeerPanelsForNoodle(originInstanceId, mutatedTarget) {
+        const mutatedKey = canonicalNoodleKey(mutatedTarget);
+        for (const [peerId, peerServer] of panelServers.entries()) {
+            if (peerId === originInstanceId) continue;
+            const peerTarget = openTargets.get(peerId) ?? peerServer.getEffectiveTarget?.();
+            const peerKey = canonicalNoodleKey(peerTarget);
+            if (!mutatedKey || !peerKey || peerKey === mutatedKey) {
+                peerServer.broadcastEvent({ type: "refresh" });
+            }
+        }
+    }
 
     function store(sessionId) {
         const session = getSession();
@@ -48,6 +101,20 @@ export function createDocCanvas({
         await server.close().catch(() => {});
     }
 
+    function persistPanelState(ts, instanceId, serverEntry, fallbackUrl, activeSelection) {
+        const { port, token } = extractServerEndpoint(serverEntry);
+        const url = serverEntry?.getTargetUrl?.() ?? fallbackUrl;
+        if (!port || !token || typeof url !== "string") return Promise.resolve();
+        // Best-effort cache for post-restart rehydration: ts.select() already validates workspace
+        // writability on open(), and transient disk hiccups must not fail live in-panel navigation.
+        return trackWork(ts.savePanel(instanceId, {
+            url,
+            port,
+            token,
+            activeSelection: activeSelection ?? null,
+        }).catch(() => {}));
+    }
+
     async function resolveInitialPanelTitle(effectiveTarget) {
         const activeTitle = typeof effectiveTarget?.activeSelection?.title === "string"
             ? effectiveTarget.activeSelection.title.trim()
@@ -57,7 +124,7 @@ export function createDocCanvas({
         try {
             const docId = effectiveTarget?.locator?.document_id;
             if (docId && typeof apiClient?.fetchDoc === "function") {
-                const pageType = effectiveTarget?.activeSelection?.pageType || "document";
+                const pageType = effectiveTarget?.activeSelection?.page_type || effectiveTarget?.activeSelection?.pageType || "document";
                 const docRes = await apiClient.fetchDoc(effectiveTarget, docId, pageType);
                 const docTitle = typeof docRes?.document?.title === "string" ? docRes.document.title.trim() : "";
                 if (docTitle) return docTitle;
@@ -80,11 +147,137 @@ export function createDocCanvas({
         return effectiveTarget.displayTitle;
     }
 
+    async function drainPendingEarlyCloses(ts) {
+        if (pendingEarlyCloses.size === 0) return;
+        const ids = [...pendingEarlyCloses];
+        pendingEarlyCloses.clear();
+        for (const id of ids) {
+            await ts.removePanel(id).catch(() => {});
+        }
+    }
+
+    function rehydrateSavedPanels() {
+        if (pendingRehydration) return pendingRehydration;
+        const run = (async () => {
+            let ts;
+            try {
+                const session = getSession();
+                if (!session?.sessionId) return [];
+                ts = store(session.sessionId);
+            } catch {
+                return [];
+            }
+
+            await drainPendingEarlyCloses(ts);
+
+            let savedPanels;
+            try {
+                savedPanels = await ts.readPanels();
+            } catch {
+                return [];
+            }
+
+            const rehydrated = [];
+            for (const saved of savedPanels) {
+                const { instanceId } = saved;
+                if (
+                    panelServers.has(instanceId) ||
+                    pendingOpens.has(instanceId) ||
+                    closedInstances.has(instanceId)
+                ) {
+                    continue;
+                }
+                try {
+                    let createdServer;
+                    createdServer = await startServer({
+                        initialTarget: saved.target,
+                        initialSelection: saved.activeSelection ?? undefined,
+                        preferredPort: saved.port,
+                        tokenValue: saved.token,
+                        apiClient,
+                        onNoodleMutated: (mutatedTarget) => {
+                            broadcastPeerPanelsForNoodle(instanceId, mutatedTarget);
+                        },
+                        onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
+                            if (panelServers.get(instanceId) === createdServer && openTargets.has(instanceId)) {
+                                openTargets.set(instanceId, updatedTarget);
+                                return persistPanelState(
+                                    ts,
+                                    instanceId,
+                                    createdServer,
+                                    saved.url,
+                                    hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
+                                );
+                            }
+                            return undefined;
+                        },
+                    });
+
+                    if (
+                        panelServers.has(instanceId) ||
+                        pendingOpens.has(instanceId) ||
+                        closedInstances.has(instanceId)
+                    ) {
+                        await createdServer.close().catch(() => {});
+                        continue;
+                    }
+
+                    panelServers.set(instanceId, createdServer);
+                    const effectiveTarget = createdServer.getEffectiveTarget?.() ?? saved.target;
+                    openTargets.set(instanceId, effectiveTarget);
+
+                    const { port, token } = extractServerEndpoint(createdServer);
+                    if (createdServer.didFallbackPort && port && token) {
+                        // Once the preferred port was occupied by another process, the previous token may have
+                        // been sent to that listener by an open tab; durably rotate it so later restarts never revive it.
+                        const activeSelection = createdServer.getActiveSelection?.() ?? saved.activeSelection ?? null;
+                        await persistPanelState(ts, instanceId, createdServer, saved.url, activeSelection);
+                    }
+                    rehydrated.push({
+                        instanceId,
+                        url: createdServer.url,
+                        port,
+                        token,
+                        didFallbackPort: Boolean(createdServer.didFallbackPort),
+                        targetUrl: saved.url,
+                    });
+                } catch {
+                    // Non-fatal: stale or unbindable saved panel state must never crash extension startup.
+                }
+            }
+            return rehydrated;
+        })();
+        pendingRehydration = run;
+        void run.finally(() => {
+            if (pendingRehydration === run) {
+                pendingRehydration = null;
+            }
+        });
+        return trackWork(run).then(() => run);
+    }
+
+    async function flush() {
+        while (inFlightWork.size > 0) {
+            await Promise.all([...inFlightWork]);
+        }
+        if (targetStore?.flush) {
+            await targetStore.flush();
+        }
+    }
+
     return {
+        rehydrateSavedPanels,
+        flush,
         hooks: {
             onUserPromptSubmitted: () => {
-                const additionalContext = describeOpenTargets(openTargets);
-                return additionalContext ? { additionalContext } : undefined;
+                const buildContext = () => {
+                    const additionalContext = describeOpenTargets(openTargets);
+                    return additionalContext ? { additionalContext } : undefined;
+                };
+                if (pendingRehydration) {
+                    return pendingRehydration.then(buildContext, buildContext);
+                }
+                return buildContext();
             },
             onPostToolUse: (input) => {
                 if (!isNoodleWriteTool(input?.toolName)) return undefined;
@@ -114,22 +307,31 @@ export function createDocCanvas({
                 inputSchema: { type: "object", properties: {}, additionalProperties: false },
                 handler: (ctx) => {
                     store(ctx.sessionId);
-                    const target = openTargets.get(ctx.instanceId);
-                    if (!target) throw new CanvasError("target_not_open", "Open the Noodle Canvas before reading its target.");
-                    return {
-                        ...target,
-                        observation: target.activeSelection
-                            ? "Selected in the panel."
-                            : "Opened URL; no selection reported.",
+                    const readSource = () => {
+                        const target = openTargets.get(ctx.instanceId);
+                        if (!target) throw new CanvasError("target_not_open", "Open the Noodle Canvas before reading its target.");
+                        return {
+                            ...target,
+                            observation: target.activeSelection
+                                ? "Selected in the panel."
+                                : "Opened URL; no selection reported.",
+                        };
                     };
+                    if (pendingRehydration && !openTargets.has(ctx.instanceId)) {
+                        return pendingRehydration.then(readSource, readSource);
+                    }
+                    return readSource();
                 },
             }],
             open: async (ctx) => {
-                const targetStore = store(ctx.sessionId);
+                const ts = store(ctx.sessionId);
+                closedInstances.delete(ctx.instanceId);
+                pendingEarlyCloses.delete(ctx.instanceId);
                 const token = Symbol();
                 pendingOpens.set(ctx.instanceId, token);
                 try {
-                    const target = await targetStore.select(ctx.input?.url);
+                    await drainPendingEarlyCloses(ts);
+                    const target = await ts.select(ctx.input?.url);
                     if (pendingOpens.get(ctx.instanceId) !== token) {
                         throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
                     }
@@ -137,16 +339,37 @@ export function createDocCanvas({
                     let effectiveTarget = target;
                     let serverEntry = panelServers.get(ctx.instanceId);
                     if (serverEntry) {
+                        serverEntry.didFallbackPort = false;
                         effectiveTarget = serverEntry.updateTarget(target) ?? target;
                     } else {
+                        const savedPanels = await ts.readPanels().catch(() => []);
+                        const savedPanel = savedPanels.find((entry) => entry.instanceId === ctx.instanceId);
+                        if (pendingOpens.get(ctx.instanceId) !== token) {
+                            throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
+                        }
+
                         let createdServer;
                         createdServer = await startServer({
                             initialTarget: target,
+                            initialSelection: savedPanel?.url === target.url ? (savedPanel.activeSelection ?? undefined) : undefined,
+                            preferredPort: savedPanel?.port,
+                            tokenValue: savedPanel?.token,
                             apiClient,
-                            onActiveTargetChanged: (updatedTarget) => {
+                            onNoodleMutated: (mutatedTarget) => {
+                                broadcastPeerPanelsForNoodle(ctx.instanceId, mutatedTarget);
+                            },
+                            onActiveTargetChanged: (updatedTarget, hasExplicit, nextSelection) => {
                                 if (panelServers.get(ctx.instanceId) === createdServer && openTargets.has(ctx.instanceId)) {
                                     openTargets.set(ctx.instanceId, updatedTarget);
+                                    return persistPanelState(
+                                        ts,
+                                        ctx.instanceId,
+                                        createdServer,
+                                        target.url,
+                                        hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
+                                    );
                                 }
+                                return undefined;
                             },
                         });
                         if (pendingOpens.get(ctx.instanceId) !== token) {
@@ -155,6 +378,7 @@ export function createDocCanvas({
                         }
                         serverEntry = createdServer;
                         panelServers.set(ctx.instanceId, serverEntry);
+                        effectiveTarget = createdServer.getEffectiveTarget?.() ?? target;
                     }
 
                     const panelTitle = await resolveInitialPanelTitle(effectiveTarget);
@@ -162,7 +386,15 @@ export function createDocCanvas({
                         throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
                     }
 
-                    openTargets.set(ctx.instanceId, effectiveTarget);
+                    const latestTarget = serverEntry.getEffectiveTarget?.() ?? effectiveTarget;
+                    const persistedSelection = serverEntry.getActiveSelection?.() ?? latestTarget.activeSelection ?? null;
+                    await persistPanelState(ts, ctx.instanceId, serverEntry, target.url, persistedSelection);
+                    if (pendingOpens.get(ctx.instanceId) !== token) {
+                        throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
+                    }
+
+                    const finalTarget = serverEntry.getEffectiveTarget?.() ?? latestTarget;
+                    openTargets.set(ctx.instanceId, finalTarget);
                     return {
                         title: panelTitle,
                         url: serverEntry.url,
@@ -177,9 +409,21 @@ export function createDocCanvas({
                 }
             },
             onClose: (ctx) => {
+                closedInstances.add(ctx.instanceId);
                 pendingOpens.delete(ctx.instanceId);
                 openTargets.delete(ctx.instanceId);
-                void closePanelServer(ctx.instanceId);
+                let removePromise = Promise.resolve();
+                try {
+                    const session = getSession();
+                    if (session?.sessionId) {
+                        removePromise = store(session.sessionId).removePanel(ctx.instanceId).catch(() => {});
+                    } else {
+                        pendingEarlyCloses.add(ctx.instanceId);
+                    }
+                } catch {
+                    pendingEarlyCloses.add(ctx.instanceId);
+                }
+                return trackWork(Promise.all([closePanelServer(ctx.instanceId), removePromise]).then(() => {}));
             },
         })],
     };

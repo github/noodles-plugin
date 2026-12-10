@@ -191,6 +191,9 @@ const svgIcons = {
     bookmark: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2.75C3 1.784 3.784 1 4.75 1h6.5c.966 0 1.75.784 1.75 1.75v11.5a.75.75 0 0 1-1.227.579L8 11.722l-3.773 3.107A.751.751 0 0 1 3 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.91l3.023-2.489a.75.75 0 0 1 .954 0l3.023 2.49V2.75a.25.25 0 0 0-.25-.25Z"></path></svg>',
     chevronDown: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"></path></svg>',
     chevronRight: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"></path></svg>',
+    plus: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"></path></svg>',
+    starOutline: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Zm0 2.445L6.615 5.5a.75.75 0 0 1-.564.41l-3.097.45 2.24 2.184a.75.75 0 0 1 .216.664l-.528 3.084 2.769-1.456a.75.75 0 0 1 .698 0l2.77 1.456-.53-3.084a.75.75 0 0 1 .216-.664l2.24-2.183-3.096-.45a.75.75 0 0 1-.564-.41L8 2.694Z"></path></svg>',
+    starFill: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"></path></svg>',
 };
 
 function renderBadgeStatus(status) {
@@ -225,6 +228,56 @@ export function collectContainerChainForDoc(docs, targetDocId) {
     return result;
 }
 
+function getStarredDocumentIds(overview) {
+    const raw = overview?.starred_document_ids ?? overview?.starredDocumentIds;
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const ids = [];
+    for (const item of raw) {
+        if (typeof item === "string" && item && !seen.has(item)) {
+            seen.add(item);
+            ids.push(item);
+        }
+    }
+    return ids;
+}
+
+export function resolveStarredItems(overview) {
+    if (!overview) return [];
+    const starredIds = getStarredDocumentIds(overview);
+    if (starredIds.length === 0) return [];
+    const docs = Array.isArray(overview.docs) ? overview.docs : [];
+    const docsById = new Map();
+    for (const d of docs) {
+        if (d && d.id) docsById.set(d.id, d);
+    }
+    const overviewId = overview.noodle?.overview_document_id || null;
+    const noodleTitle = overview.noodle?.title || "Home";
+
+    const resolved = [];
+    for (const id of starredIds) {
+        if (overviewId && id === overviewId) {
+            resolved.push({
+                id: overviewId,
+                selectKind: "overview",
+                pageType: "document",
+                title: noodleTitle,
+            });
+            continue;
+        }
+        const doc = docsById.get(id);
+        // Only pages (never sections) can be starred on dotcom.
+        if (!doc || doc.type === "section") continue;
+        resolved.push({
+            id: doc.id,
+            selectKind: "doc",
+            pageType: doc.type || "document",
+            title: doc.title || "Untitled",
+        });
+    }
+    return resolved;
+}
+
 export function renderSidebarNavHtml({
     overview,
     selected: rawSelected,
@@ -246,7 +299,8 @@ export function renderSidebarNavHtml({
     const participationsByDoc = groupAgentParticipations(overview);
     const overviewId = overview.noodle?.overview_document_id || null;
     const noodleTitle = overview.noodle?.title || "Home";
-    const isHomeActive = selected.kind === "overview" || (selected.kind === "doc" && overviewId && selected.id === overviewId);
+    const isHomeSelected = selected.kind === "overview" || (selected.kind === "doc" && overviewId && selected.id === overviewId);
+    const isHomeActive = isHomeSelected && selected.source !== "starred";
     const isDecisionsActive = selected.kind === "decisions" || selected.kind === "decision";
     const isUpdatesActive = selected.kind === "updates" || selected.kind === "status_update";
 
@@ -259,14 +313,14 @@ export function renderSidebarNavHtml({
     const navParts = [];
     navParts.push(`
         <div class="workstream-top-nav">
-            <button type="button" class="nav-item${isHomeActive ? " active" : ""}${homePresenceHtml ? " has-trailing" : ""}" id="noodle-home-btn" data-select-kind="overview" data-select-id="${esc(overviewId || "")}" data-select-title="${esc(noodleTitle)}" title="${esc(noodleTitle)}">
+            <button type="button" class="nav-item${isHomeActive ? " active" : ""}${homePresenceHtml ? " has-trailing" : ""}" id="noodle-home-btn" data-select-kind="overview" data-select-id="${esc(overviewId || "")}" data-select-title="${esc(noodleTitle)}" title="${esc(noodleTitle)}"${isHomeActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
                     <span class="nav-row-icon noodle-book-icon" aria-hidden="true">${svgIcons.book}</span>
                     <span class="nav-item-title" id="header-title">${esc(noodleTitle)}</span>
                 </span>
                 <span class="nav-item-trailing" id="home-presence-slot">${homePresenceHtml}</span>
             </button>
-            <button type="button" class="nav-item has-trailing${isDecisionsActive ? " active" : ""}" id="nav-decisions-btn" data-select-kind="decisions" data-select-title="Decisions" title="Decisions">
+            <button type="button" class="nav-item has-trailing${isDecisionsActive ? " active" : ""}" id="nav-decisions-btn" data-select-kind="decisions" data-select-title="Decisions" title="Decisions"${isDecisionsActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
                     <span class="nav-row-icon" aria-hidden="true">${svgIcons.scale}</span>
                     <span class="nav-item-title">Decisions</span>
@@ -275,7 +329,7 @@ export function renderSidebarNavHtml({
                     <span class="count-badge" id="decisions-count">${decisions.length}</span>
                 </span>
             </button>
-            <button type="button" class="nav-item${statusUpdates.length > 0 ? " has-trailing" : ""}${isUpdatesActive ? " active" : ""}" id="nav-updates-btn" data-select-kind="updates" data-select-title="Updates" title="Updates">
+            <button type="button" class="nav-item${statusUpdates.length > 0 ? " has-trailing" : ""}${isUpdatesActive ? " active" : ""}" id="nav-updates-btn" data-select-kind="updates" data-select-title="Updates" title="Updates"${isUpdatesActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
                     <span class="nav-row-icon" aria-hidden="true">${svgIcons.activity}</span>
                     <span class="nav-item-title">Updates</span>
@@ -286,6 +340,34 @@ export function renderSidebarNavHtml({
             </button>
         </div>
     `);
+
+    const starredItems = resolveStarredItems(overview);
+    if (starredItems.length > 0) {
+        const starredRowsHtml = starredItems.map((item) => {
+            const matchesSelection = (item.selectKind === "overview" && isHomeSelected) ||
+                (item.selectKind === "doc" && selected.kind === "doc" && selected.id === item.id);
+            const isStarredRowActive = matchesSelection && (selected.source ? selected.source === "starred" : true);
+            const presenceHtml = item.selectKind === "overview"
+                ? homePresenceHtml
+                : renderPresencePills(participationsByDoc.get(item.id) || []);
+            return `
+                <button type="button" class="nav-item${isStarredRowActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:calc(32px + 0 * 12px)" data-starred-item="true" data-select-kind="${esc(item.selectKind)}" data-select-id="${esc(item.id)}" data-select-type="${esc(item.pageType)}" data-select-title="${esc(item.title)}" title="${esc(item.title)}"${isStarredRowActive ? ' aria-current="page"' : ""}>
+                    <span class="nav-item-label">
+                        <span class="nav-item-title">${esc(item.title)}</span>
+                    </span>
+                    <span class="nav-item-trailing">${presenceHtml}</span>
+                </button>
+            `;
+        }).join("");
+        navParts.push(`
+            <div class="nav-group nav-starred-group" id="sidebar-starred-group" role="group" aria-label="Starred">
+                <div class="nav-group-header">
+                    <span class="nav-group-label" title="Only you can see your stars">Starred</span>
+                </div>
+                ${starredRowsHtml}
+            </div>
+        `);
+    }
 
     const sections = docs.filter((d) => d.type === "section").sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     const knownContainerIds = new Set(docs.map((d) => d.id).filter(Boolean));
@@ -303,80 +385,208 @@ export function renderSidebarNavHtml({
         list.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     }
 
+    const pagesParts = [];
     const visited = new Set();
-    function renderDocTree(parentId, depth, inSection = false) {
+    function renderDocTree(parentId, depth) {
         const children = byParent.get(parentId) || [];
         for (const doc of children) {
             if (visited.has(doc.id)) continue;
             visited.add(doc.id);
-            const isActive = selected.kind === "doc" && selected.id === doc.id;
+            const isSelectedDoc = selected.kind === "doc" && selected.id === doc.id;
+            const isActive = isSelectedDoc && (selected.source ? selected.source === "pages" : true);
             const pageType = doc.type || "document";
-            const tag = pageType === "html" ? '<span class="type-tag">HTML</span>'
-                : ["corkboard", "doodle"].includes(pageType) ? '<span class="type-tag">Doodle</span>' : "";
             const presenceHtml = renderPresencePills(participationsByDoc.get(doc.id) || []);
-            const trailingHtml = `${presenceHtml}${tag}`;
             const hasSubPages = (byParent.get(doc.id) || []).length > 0;
             const isDocCollapsed = hasSubPages && collapsedDocIds.has(doc.id);
-            const isLeafChild = (depth > 0 || inSection) && !hasSubPages;
-            const indent = depth > 0 ? ` style="padding-left:${8 + depth * 14}px"` : "";
-            const buttonHtml = `
-                <button type="button" class="nav-item${isActive ? " active" : ""}${trailingHtml ? " has-trailing" : ""}"${hasSubPages ? "" : indent} data-select-kind="doc" data-select-id="${esc(doc.id)}" data-select-type="${esc(pageType)}" data-select-title="${esc(doc.title)}" title="${esc(doc.title)}">
-                    <span class="nav-item-label${isLeafChild ? " leaf-page-label" : ""}">
-                        <span class="nav-item-title">${esc(doc.title)}</span>
-                    </span>
-                    <span class="nav-item-trailing">${trailingHtml}</span>
-                </button>
-            `;
-            if (hasSubPages) {
-                const toggleActionLabel = `${isDocCollapsed ? "Expand" : "Collapse"} sub-pages for ${doc.title || "page"}`;
-                navParts.push(`
-                    <div class="nav-tree-row${isActive ? " active" : ""}"${indent}>
-                        <button type="button" class="nav-tree-toggle" data-toggle-doc-children="${esc(doc.id)}" aria-expanded="${String(!isDocCollapsed)}" aria-label="${esc(toggleActionLabel)}" title="${esc(toggleActionLabel)}">
+            const paddingLeftStyle = `calc(32px + ${depth} * 12px)`;
+            const toggleLeftStyle = `calc(6px + ${depth} * 12px)`;
+            const docTitle = doc.title || "Untitled";
+            const toggleActionLabel = `${isDocCollapsed ? "Expand" : "Collapse"} sub-pages for ${docTitle}`;
+            const addSubpageLabel = `New subpage under ${docTitle}`;
+
+            pagesParts.push(`
+                <div class="nav-tree-row${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">
+                    ${hasSubPages ? `
+                        <button type="button" class="nav-tree-toggle" style="left:${toggleLeftStyle}" data-toggle-doc-children="${esc(doc.id)}" aria-expanded="${String(!isDocCollapsed)}" aria-label="${esc(toggleActionLabel)}" title="${esc(toggleActionLabel)}">
                             ${isDocCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
                         </button>
-                        ${buttonHtml}
-                    </div>
-                `);
-            } else {
-                navParts.push(buttonHtml);
-            }
+                    ` : ""}
+                    <button type="button" class="nav-item${isActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:${paddingLeftStyle}" data-select-kind="doc" data-select-id="${esc(doc.id)}" data-select-type="${esc(pageType)}" data-select-title="${esc(docTitle)}" title="${esc(docTitle)}"${isActive ? ' aria-current="page"' : ""}>
+                        <span class="nav-item-label">
+                            <span class="nav-item-title">${esc(docTitle)}</span>
+                        </span>
+                        <span class="nav-item-trailing">${presenceHtml}</span>
+                    </button>
+                    <button type="button" class="nav-row-add-btn" data-create-doc-parent="${esc(doc.id)}" aria-label="${esc(addSubpageLabel)}" title="${esc(addSubpageLabel)}">
+                        ${svgIcons.plus}
+                    </button>
+                </div>
+            `);
             if (hasSubPages && !isDocCollapsed) {
-                renderDocTree(doc.id, depth + 1, inSection);
+                renderDocTree(doc.id, depth + 1);
             }
         }
     }
 
-    navParts.push('<div class="nav-group-label">Pages</div>');
     const rootDocs = byParent.get("__root__") || [];
     if (rootDocs.length > 0) {
-        renderDocTree("__root__", 0, false);
+        renderDocTree("__root__", 0);
     }
 
     for (const section of sections) {
         const safeColor = safeClassToken(section.color);
         const colorClass = safeColor ? ` bookmark-${safeColor}` : "";
-        const statusHtml = renderBadgeStatus(section.status);
         const isCollapsed = collapsedSectionIds.has(section.id);
-        navParts.push(`
-            <button type="button" class="nav-section-header${isCollapsed ? " is-collapsed" : ""}" data-toggle-section-id="${esc(section.id)}" aria-expanded="${String(!isCollapsed)}">
-                <span class="nav-section-left">
-                    <span class="nav-section-chevron" aria-hidden="true">${isCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}</span>
-                    <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
-                    <span class="nav-item-title">${esc(section.title)}</span>
-                </span>
-                <span class="nav-item-trailing">${statusHtml}</span>
-            </button>
+        const isSectionSelected = selected.kind === "section" && selected.id === section.id;
+        const isSectionActive = isSectionSelected && (selected.source ? selected.source === "pages" : true);
+        const sectionTitle = section.title || "Untitled section";
+        const sectionPresenceHtml = renderPresencePills(participationsByDoc.get(section.id) || []);
+        const toggleLabel = `${isCollapsed ? "Expand" : "Collapse"} ${sectionTitle}`;
+        const addInSectionLabel = `New page in ${sectionTitle}`;
+
+        pagesParts.push(`
+            <div class="nav-section-row${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">
+                <button type="button" class="nav-section-toggle" data-toggle-section-id="${esc(section.id)}" aria-expanded="${String(!isCollapsed)}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">
+                    ${isCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
+                </button>
+                <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
+                    <span class="nav-section-left">
+                        <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
+                        <span class="nav-item-title">${esc(sectionTitle)}</span>
+                    </span>
+                    <span class="nav-item-trailing">${sectionPresenceHtml}</span>
+                </button>
+                <button type="button" class="nav-row-add-btn" data-create-doc-parent="${esc(section.id)}" aria-label="${esc(addInSectionLabel)}" title="${esc(addInSectionLabel)}">
+                    ${svgIcons.plus}
+                </button>
+            </div>
         `);
         if (!isCollapsed) {
-            renderDocTree(section.id, 0, true);
+            renderDocTree(section.id, 1);
         }
     }
 
     if (rootDocs.length === 0 && sections.length === 0) {
-        navParts.push('<div class="empty-state">No additional pages in this Noodle.</div>');
+        pagesParts.push('<div class="empty-state">No additional pages in this Noodle.</div>');
     }
 
+    navParts.push(`
+        <div class="nav-group nav-pages-group" id="sidebar-pages-group" role="group" aria-label="Pages">
+            <div class="nav-group-header" id="sidebar-pages-header">
+                <span class="nav-group-label">Pages</span>
+                <button type="button" class="icon-btn nav-group-add-btn" id="create-root-page-btn" data-create-doc-root="true" aria-label="New page" title="New page">
+                    ${svgIcons.plus}
+                </button>
+            </div>
+            ${pagesParts.join("")}
+        </div>
+    `);
+
     return navParts.join("");
+}
+
+export function renderUpdatesListHtml(overview) {
+    const updatesUnavailable = overview?.statusUpdates === null && !Array.isArray(overview?.status_updates);
+    const statusUpdates = Array.isArray(overview?.statusUpdates)
+        ? overview.statusUpdates
+        : Array.isArray(overview?.status_updates)
+            ? overview.status_updates
+            : [];
+    const cardsHtml = updatesUnavailable
+        ? '<div class="error-banner" role="alert"><strong>Could not load status updates:</strong> Status updates are temporarily unavailable.</div>'
+        : statusUpdates.length === 0
+            ? '<div class="empty-state">No status updates posted in this Noodle yet.</div>'
+            : `<div class="feed-list">${statusUpdates.map((upd) => {
+                const dateLabel = upd.created_at || upd.updated_at || upd.target_date || "";
+                const authorLogin = upd.author?.login || upd.user?.login || "";
+                return `
+                    <button type="button" class="feed-card" data-select-kind="status_update" data-select-id="${esc(upd.id || "")}" data-select-title="${esc(upd.title || "Status Update")}">
+                        <div class="feed-card-header">
+                            <h3 class="feed-card-title">${esc(upd.title || "Status Update")}</h3>
+                            ${renderBadgeStatus(upd.status)}
+                        </div>
+                        <div class="doc-meta">
+                            ${authorLogin ? `<span>By @${esc(authorLogin)}</span>` : ""}
+                            ${dateLabel ? `<span>${esc(dateLabel)}</span>` : ""}
+                        </div>
+                    </button>
+                `;
+            }).join("")}</div>`;
+    return `
+        <article>
+            <header class="doc-header">
+                <h1 class="doc-title">Updates</h1>
+            </header>
+            ${cardsHtml}
+        </article>
+    `;
+}
+
+export function renderSectionViewHtml({ section, overview }) {
+    const docs = Array.isArray(overview?.docs) ? overview.docs : [];
+    const sectionId = section?.id || "";
+    const displayTitle = section?.title || "Section";
+    const status = section?.status || null;
+    const targetDate = section?.target_date || section?.targetDate || null;
+    const markdown = typeof section?.markdown === "string" ? section.markdown : "";
+    const hasMarkdown = Boolean(markdown.trim());
+
+    const directChildren = docs
+        .filter((d) => d && d.type !== "section" && (d.parent_id === sectionId || (!d.parent_id && d.section_id === sectionId)))
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+
+    const metaParts = [];
+    if (status) metaParts.push(renderBadgeStatus(status));
+    if (targetDate) metaParts.push(`<span class="section-target-date">Target: ${esc(targetDate)}</span>`);
+
+    const childRowsHtml = directChildren.map((child) => {
+        const childType = child.type || "document";
+        const childTitle = child.title || "Untitled";
+        const childIcon = childType === "html" || ["corkboard", "doodle"].includes(childType)
+            ? svgIcons.board
+            : svgIcons.doc;
+        return `
+            <li>
+                <button type="button" class="section-page-link" data-select-kind="doc" data-select-id="${esc(child.id)}" data-select-type="${esc(childType)}" data-select-title="${esc(childTitle)}">
+                    <span class="section-page-link-icon" aria-hidden="true">${childIcon}</span>
+                    <span>${esc(childTitle)}</span>
+                </button>
+            </li>
+        `;
+    }).join("");
+
+    let pagesSectionHtml = "";
+    if (directChildren.length > 0) {
+        pagesSectionHtml = `
+            <section class="section-pages-block" aria-label="Section pages">
+                <div class="section-pages-header">
+                    <h2 class="section-pages-heading">Pages</h2>
+                    <button type="button" class="btn" data-create-doc-parent="${esc(sectionId)}" aria-label="${esc(`New page in ${displayTitle}`)}">New page</button>
+                </div>
+                <ul class="section-pages-list" role="list">
+                    ${childRowsHtml}
+                </ul>
+            </section>
+        `;
+    } else if (!hasMarkdown) {
+        pagesSectionHtml = `
+            <section class="section-empty-pages" aria-label="Section pages">
+                <div>No pages in this section yet.</div>
+                <button type="button" class="btn btn-primary" data-create-doc-parent="${esc(sectionId)}" aria-label="${esc(`Create page in ${displayTitle}`)}">Create page</button>
+            </section>
+        `;
+    }
+
+    return `
+        <article class="section-article" data-section-id="${esc(sectionId)}">
+            <header class="doc-header">
+                <h1 class="doc-title">${esc(displayTitle)}</h1>
+                ${metaParts.length > 0 ? `<div class="doc-meta section-meta">${metaParts.join("")}</div>` : ""}
+            </header>
+            ${hasMarkdown ? `<div class="markdown-body">${renderMarkdownToHtml(markdown)}</div>` : ""}
+            ${pagesSectionHtml}
+        </article>
+    `;
 }
 
 export function syncSidebarCollapsedDom({ sidebar, sidebarCollapseBtn, sidebarExpandBtn }, collapsed) {
@@ -397,6 +607,7 @@ export function syncSidebarCollapsedDom({ sidebar, sidebarCollapseBtn, sidebarEx
 
 function renderPageHeaderIcon(kind, pageType) {
     if (kind === "overview") return svgIcons.book;
+    if (kind === "section") return svgIcons.bookmark;
     if (kind === "decision" || kind === "decisions") return svgIcons.scale;
     if (kind === "updates" || kind === "status_update") return svgIcons.activity;
     if (pageType === "html" || ["corkboard", "doodle"].includes(pageType)) return svgIcons.board;
@@ -506,6 +717,8 @@ function initViewerApp() {
         overviewGen: 0,
         contentGen: 0,
         loading: false,
+        creatingDoc: false,
+        togglingStar: false,
     };
 
     const els = {
@@ -519,6 +732,7 @@ function initViewerApp() {
         pageHeaderIcon: document.getElementById("page-header-icon"),
         pageHeaderTitle: document.getElementById("page-header-title"),
         pageEditActions: document.getElementById("page-edit-actions"),
+        starPageBtn: document.getElementById("star-page-btn"),
         contentContainer: document.getElementById("content-container"),
         syncStatus: document.getElementById("sync-status"),
         syncDot: document.getElementById("sync-dot"),
@@ -618,7 +832,49 @@ function initViewerApp() {
         els.syncLabel.textContent = label;
     }
 
-    function updatePageHeaderFrame({ title = "", kind = "overview", pageType = "document", isEditableMarkdown = false } = {}) {
+    function interruptInFlightOverviewRefresh() {
+        state.overviewGen++;
+        if (state.loading) {
+            state.loading = false;
+            state.pendingRefreshAfterSave = true;
+            return true;
+        }
+        return false;
+    }
+
+    function syncStarPageButton(docId, kind) {
+        if (!els.starPageBtn) return;
+        const canStar = Boolean(docId) && (kind === "doc" || kind === "overview");
+        if (!canStar) {
+            els.starPageBtn.hidden = true;
+            els.starPageBtn.removeAttribute("data-star-doc-id");
+            return;
+        }
+        const starsUnavailable = Boolean(state.overview && state.overview.starred_document_ids === null);
+        const starredIds = getStarredDocumentIds(state.overview);
+        const isStarred = !starsUnavailable && starredIds.includes(docId);
+        const label = starsUnavailable
+            ? "Starred pages temporarily unavailable"
+            : isStarred
+                ? "Unstar page"
+                : "Star page";
+        els.starPageBtn.hidden = false;
+        els.starPageBtn.disabled = state.togglingStar || starsUnavailable;
+        els.starPageBtn.setAttribute("data-star-doc-id", docId);
+        els.starPageBtn.setAttribute("aria-pressed", String(isStarred));
+        els.starPageBtn.setAttribute("aria-label", label);
+        els.starPageBtn.setAttribute("title", label);
+        els.starPageBtn.classList.toggle("is-starred", isStarred);
+        els.starPageBtn.innerHTML = isStarred ? svgIcons.starFill : svgIcons.starOutline;
+    }
+
+    function updatePageHeaderFrame({
+        title = "",
+        kind = "overview",
+        pageType = "document",
+        isEditableMarkdown = false,
+        starrableDocId = null,
+    } = {}) {
         if (els.pageHeaderIcon) {
             els.pageHeaderIcon.innerHTML = renderPageHeaderIcon(kind, pageType);
         }
@@ -637,6 +893,7 @@ function initViewerApp() {
                 els.pageEditActions.innerHTML = "";
             }
         }
+        syncStarPageButton(starrableDocId, kind);
     }
 
     function getNoodleStorageScope(overview = state.overview) {
@@ -719,14 +976,30 @@ function initViewerApp() {
         const navScrollTop = els.sidebarNav.scrollTop;
         const activeEl = document.activeElement;
         const focusedInNav = els.sidebarNav.contains(activeEl);
+        const focusedCreateRoot = focusedInNav ? activeEl.hasAttribute("data-create-doc-root") : false;
+        const focusedCreateParent = focusedInNav ? activeEl.getAttribute("data-create-doc-parent") : null;
         const focusedToggleSection = focusedInNav ? activeEl.getAttribute("data-toggle-section-id") : null;
         const focusedToggleDoc = focusedInNav ? activeEl.getAttribute("data-toggle-doc-children") : null;
         const focusedKind = focusedInNav ? activeEl.getAttribute("data-select-kind") : null;
         const focusedId = focusedInNav ? activeEl.getAttribute("data-select-id") : null;
+        const focusedStarred = focusedInNav ? activeEl.hasAttribute("data-starred-item") : false;
 
         state.sidebarSignature = nextHtml;
         els.sidebarNav.innerHTML = nextHtml;
         els.sidebarNav.scrollTop = navScrollTop;
+
+        if (focusedCreateRoot) {
+            els.sidebarNav.querySelector("[data-create-doc-root]")?.focus({ preventScroll: true });
+            return;
+        }
+        if (focusedCreateParent) {
+            for (const btn of els.sidebarNav.querySelectorAll("[data-create-doc-parent]")) {
+                if (btn.getAttribute("data-create-doc-parent") === focusedCreateParent) {
+                    btn.focus({ preventScroll: true });
+                    return;
+                }
+            }
+        }
 
         if (focusedToggleSection) {
             for (const btn of els.sidebarNav.querySelectorAll("[data-toggle-section-id]")) {
@@ -745,12 +1018,20 @@ function initViewerApp() {
             }
         }
         if (focusedKind) {
-            const buttons = els.sidebarNav.querySelectorAll("[data-select-kind]");
-            for (const btn of buttons) {
-                if (btn.getAttribute("data-select-kind") === focusedKind && (btn.getAttribute("data-select-id") || "") === (focusedId || "")) {
-                    btn.focus({ preventScroll: true });
-                    break;
-                }
+            const buttons = [...els.sidebarNav.querySelectorAll("[data-select-kind]")];
+            const exactMatch = buttons.find(
+                (btn) =>
+                    btn.getAttribute("data-select-kind") === focusedKind &&
+                    (btn.getAttribute("data-select-id") || "") === (focusedId || "") &&
+                    btn.hasAttribute("data-starred-item") === focusedStarred,
+            );
+            const fallbackMatch = exactMatch || buttons.find(
+                (btn) =>
+                    btn.getAttribute("data-select-kind") === focusedKind &&
+                    (btn.getAttribute("data-select-id") || "") === (focusedId || ""),
+            );
+            if (fallbackMatch) {
+                fallbackMatch.focus({ preventScroll: true });
             }
         }
     }
@@ -758,10 +1039,16 @@ function initViewerApp() {
     async function notifySelection(selection) {
         if (!selection) return;
         state.pendingSelectionSync = true;
+        const payload = {
+            kind: selection.kind,
+            ...(selection.id ? { id: selection.id } : {}),
+            ...(selection.kind === "doc" && selection.pageType ? { pageType: selection.pageType } : {}),
+            ...(selection.title ? { title: selection.title } : {}),
+        };
         await apiFetch("/api/select", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(selection),
+            body: JSON.stringify(payload),
         });
         state.pendingSelectionSync = false;
     }
@@ -772,20 +1059,36 @@ function initViewerApp() {
         }
         state.hydratedSelection = true;
         const active = overview.activeSelection;
-        if (active && typeof active === "object" && ["overview", "doc", "decision", "decisions", "updates", "status_update"].includes(active.kind)) {
+        if (
+            active &&
+            typeof active === "object" &&
+            ["overview", "doc", "section", "decision", "decisions", "updates", "status_update"].includes(active.kind)
+        ) {
             state.selected = {
                 kind: active.kind,
-                id: active.id || active.document_id || active.decision_id || active.status_update_id || null,
-                pageType: active.pageType || active.page_type || "document",
+                id: active.id || active.document_id || active.section_id || active.decision_id || active.status_update_id || null,
+                pageType: active.pageType || active.page_type || (active.kind === "section" ? "section" : "document"),
                 title: active.title || "",
             };
         } else if (overview.requestedDocumentId) {
-            state.selected = {
-                kind: "doc",
-                id: overview.requestedDocumentId,
-                pageType: "document",
-                title: "",
-            };
+            const matchedRequested = Array.isArray(overview.docs)
+                ? overview.docs.find((d) => d?.id === overview.requestedDocumentId)
+                : null;
+            if (matchedRequested?.type === "section") {
+                state.selected = {
+                    kind: "section",
+                    id: overview.requestedDocumentId,
+                    pageType: "section",
+                    title: matchedRequested.title || "",
+                };
+            } else {
+                state.selected = {
+                    kind: "doc",
+                    id: overview.requestedDocumentId,
+                    pageType: matchedRequested?.type || "document",
+                    title: matchedRequested?.title || "",
+                };
+            }
         } else {
             state.selected = {
                 kind: "overview",
@@ -822,6 +1125,7 @@ function initViewerApp() {
             kind: selectedKind,
             pageType: kind === "document" ? "document" : kind,
             isEditableMarkdown: isInteractiveDoc,
+            starrableDocId: docId || null,
         });
 
         let bodyHtml = "";
@@ -946,6 +1250,7 @@ function initViewerApp() {
             kind: state.selected?.kind || "doc",
             pageType: "document",
             isEditableMarkdown: true,
+            starrableDocId: state.editSession.docId || null,
         });
 
         const renderedBody = renderMarkdownToHtml(state.editSession.markdown, { interactiveTasks: true, includeBlockLines: true, includeSourceSpans: true }) || "<p><br></p>";
@@ -1081,7 +1386,7 @@ function initViewerApp() {
 
         submittedSession.saving = true;
         submittedSession.error = null;
-        state.overviewGen++;
+        interruptInFlightOverviewRefresh();
         const saveContentGen = ++state.contentGen;
         updateEditModeBanners();
         setEditorBusy(true);
@@ -1329,12 +1634,6 @@ function initViewerApp() {
 
     function renderUpdatesListView(overview) {
         state.doc = null;
-        const updatesUnavailable = overview?.statusUpdates === null && !Array.isArray(overview?.status_updates);
-        const statusUpdates = Array.isArray(overview?.statusUpdates)
-            ? overview.statusUpdates
-            : Array.isArray(overview?.status_updates)
-                ? overview.status_updates
-                : [];
         const webUrl = overview?.noodle?.html_url || overview?.noodleUrl || "https://noodles.github.com";
         els.externalLink.href = webUrl;
         updatePageHeaderFrame({
@@ -1342,39 +1641,7 @@ function initViewerApp() {
             kind: "updates",
             pageType: "updates",
         });
-
-        const cardsHtml = updatesUnavailable
-            ? '<div class="error-banner" role="alert"><strong>Could not load status updates:</strong> Status updates are temporarily unavailable.</div>'
-            : statusUpdates.length === 0
-                ? '<div class="empty-state">No status updates posted in this Noodle yet.</div>'
-                : `<div class="feed-list">${statusUpdates.map((upd, idx) => {
-                    const bodyMd = upd.markdown ?? upd.body ?? "";
-                    const dateLabel = upd.created_at || upd.updated_at || upd.target_date || "";
-                    const authorLogin = upd.author?.login || upd.user?.login || "";
-                    return `
-                        <section class="feed-card" data-status-update-id="${esc(upd.id || "")}">
-                            <div class="feed-card-header">
-                                <h3 class="feed-card-title">${esc(upd.title || "Status Update")}</h3>
-                                ${renderBadgeStatus(upd.status)}
-                            </div>
-                            <div class="doc-meta" style="margin-bottom:10px">
-                                ${authorLogin ? `<span>By @${esc(authorLogin)}</span>` : ""}
-                                ${dateLabel ? `<span>${esc(dateLabel)}</span>` : ""}
-                                ${upd.id ? `<button type="button" class="btn" data-select-kind="status_update" data-select-id="${esc(upd.id)}" data-select-title="${esc(upd.title || "Status Update")}">View update</button>` : ""}
-                            </div>
-                            ${bodyMd ? `<div class="markdown-body">${renderMarkdownToHtml(bodyMd, { idPrefix: `update-${idx}-task-label` })}</div>` : ""}
-                        </section>
-                    `;
-                }).join("")}</div>`;
-
-        els.contentContainer.innerHTML = `
-            <article>
-                <header class="doc-header">
-                    <h1 class="doc-title">Updates</h1>
-                </header>
-                ${cardsHtml}
-            </article>
-        `;
+        els.contentContainer.innerHTML = renderUpdatesListHtml(overview);
     }
 
     async function loadSelectedContent({ preserveScroll = true, gen = state.contentGen } = {}) {
@@ -1400,6 +1667,45 @@ function initViewerApp() {
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
             renderUpdatesListView(overview);
+            if (preserveScroll) els.mainPane.scrollTop = scrollTop;
+            return true;
+        }
+
+        if (selected.kind === "section" && selected.id) {
+            const docs = Array.isArray(overview.docs) ? overview.docs : [];
+            const sectionMeta = docs.find((d) => d?.id === selected.id) || {};
+            const data = await apiFetch(`/api/doc?id=${encodeURIComponent(selected.id)}&type=section`);
+            if (gen !== state.contentGen) return false;
+            const fetchedSection = data?.document || {};
+            const mergedSection = {
+                ...sectionMeta,
+                ...fetchedSection,
+                id: selected.id,
+                title: fetchedSection.title || sectionMeta.title || selected.title || "Section",
+                status: fetchedSection.status ?? sectionMeta.status ?? null,
+                target_date: fetchedSection.target_date ?? sectionMeta.target_date ?? null,
+                color: fetchedSection.color ?? sectionMeta.color ?? null,
+            };
+            const directChildren = docs.filter(
+                (d) => d && d.type !== "section" && (d.parent_id === selected.id || (!d.parent_id && d.section_id === selected.id)),
+            );
+            const payloadKey = `section:${JSON.stringify(mergedSection)}:${JSON.stringify(directChildren)}`;
+            if (preserveScroll && state.loadedContentKey === payloadKey) return true;
+            state.loadedContentKey = payloadKey;
+            state.doc = null;
+
+            const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
+            els.externalLink.href = `${baseNoodleWeb}/documents/${encodeURIComponent(selected.id)}`;
+            updatePageHeaderFrame({
+                title: mergedSection.title,
+                kind: "section",
+                pageType: "section",
+                isEditableMarkdown: false,
+            });
+            els.contentContainer.innerHTML = renderSectionViewHtml({
+                section: mergedSection,
+                overview,
+            });
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
             return true;
         }
@@ -1547,7 +1853,7 @@ function initViewerApp() {
     }
 
     async function refreshAll({ preserveScroll = true, announceSelection = false, forceRehydrateSelection = false } = {}) {
-        if ((state.savingTask || state.editSession?.saving) && !forceRehydrateSelection) {
+        if ((state.savingTask || state.editSession?.saving || state.togglingStar) && !forceRehydrateSelection) {
             state.pendingRefreshAfterSave = true;
             return;
         }
@@ -1563,6 +1869,20 @@ function initViewerApp() {
                 presencePoller?.invalidateInFlight();
             }
             const prevOverview = state.overview;
+            const targetUrlChanged = Boolean(
+                prevOverview?.targetUrl &&
+                overview.targetUrl &&
+                prevOverview.targetUrl !== overview.targetUrl,
+            );
+            const shouldRehydrateTarget = forceRehydrateSelection || targetUrlChanged;
+            if (targetUrlChanged) {
+                persistActiveDraftIfDirty();
+                state.isEditing = false;
+                state.editSession = null;
+                state.savedLinkRange = null;
+                state.doc = null;
+                state.loadedContentKey = null;
+            }
             if (prevOverview && prevOverview.noodle?.id && prevOverview.noodle.id === overview.noodle?.id) {
                 if (overview.statusUpdates === null && Array.isArray(prevOverview.statusUpdates)) {
                     overview.statusUpdates = prevOverview.statusUpdates;
@@ -1570,31 +1890,42 @@ function initViewerApp() {
                 if (overview.agentParticipations === null && Array.isArray(prevOverview.agentParticipations)) {
                     overview.agentParticipations = prevOverview.agentParticipations;
                 }
+                if (overview.starred_document_ids === null && Array.isArray(prevOverview.starred_document_ids)) {
+                    overview.starred_document_ids = prevOverview.starred_document_ids;
+                }
             }
             state.overview = overview;
             const noodleTitle = overview.noodle?.title || "Noodle / Doc";
             document.title = noodleTitle;
 
-            hydrateCollapsedTreeState(overview, forceRehydrateSelection);
-            hydrateSelectionFromOverview(overview, forceRehydrateSelection);
+            hydrateCollapsedTreeState(overview, shouldRehydrateTarget);
+            hydrateSelectionFromOverview(overview, shouldRehydrateTarget);
 
             if (state.selected.kind === "overview" && overview.noodle?.overview_document_id) {
                 state.selected.id = overview.noodle.overview_document_id;
                 state.selected.title = noodleTitle;
-            } else if (state.selected.kind === "doc" && state.selected.id) {
+            } else if ((state.selected.kind === "doc" || state.selected.kind === "section") && state.selected.id) {
                 const found = (overview.docs || []).find((d) => d.id === state.selected.id);
                 if (found) {
-                    state.selected.pageType = found.type || "document";
+                    if (found.type === "section") {
+                        state.selected.kind = "section";
+                        state.selected.pageType = "section";
+                    } else {
+                        state.selected.pageType = found.type || "document";
+                    }
                     state.selected.title = found.title || "";
                 }
             }
 
             buildSidebar();
+            if (state.selected && (state.selected.kind === "doc" || state.selected.kind === "overview")) {
+                syncStarPageButton(state.selected.id || null, state.selected.kind);
+            }
             if (contentGen !== state.contentGen) return;
             const committed = await loadSelectedContent({ preserveScroll, gen: contentGen });
             if (!committed || contentGen !== state.contentGen) return;
 
-            if (announceSelection || state.pendingSelectionSync) {
+            if (announceSelection || state.pendingSelectionSync || targetUrlChanged) {
                 await notifySelection(state.selected);
                 if (contentGen !== state.contentGen) return;
             }
@@ -1619,7 +1950,7 @@ function initViewerApp() {
         }
     }
 
-    async function handleSelectItem({ kind, id, pageType = "document", title = "" }) {
+    async function handleSelectItem({ kind, id, pageType = "document", title = "", source }) {
         if (!state.overview) return;
         const gen = ++state.contentGen;
         persistActiveDraftIfDirty();
@@ -1630,10 +1961,16 @@ function initViewerApp() {
         state.savingTask = false;
         state.pendingRefreshAfterSave = false;
         state.doc = null;
-        state.selected = { kind, id, pageType, title };
+        state.selected = { kind, id, pageType, title, ...(source ? { source } : {}) };
         state.pendingSelectionSync = true;
         state.loadedContentKey = null;
-        updatePageHeaderFrame({ title, kind, pageType, isEditableMarkdown: false });
+        updatePageHeaderFrame({
+            title,
+            kind,
+            pageType,
+            isEditableMarkdown: false,
+            starrableDocId: (kind === "doc" || kind === "overview") ? id : null,
+        });
         buildSidebar();
         try {
             setSyncState("syncing", "Loading");
@@ -1651,6 +1988,165 @@ function initViewerApp() {
                     <strong>Could not load page:</strong> ${esc(error.message || "Unknown error")}
                 </div>
             `;
+        }
+    }
+
+    async function handleCreateDoc(parentDocumentId = null) {
+        if (!state.overview || state.creatingDoc) return;
+        const originScope = getNoodleStorageScope(state.overview);
+        const expectedTargetUrl = state.overview?.targetUrl || null;
+        state.creatingDoc = true;
+        persistActiveDraftIfDirty();
+        setSyncState("syncing", "Creating");
+        try {
+            const response = await apiFetch("/api/docs", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    title: "Untitled",
+                    type: "document",
+                    parent_document_id: parentDocumentId || null,
+                    ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
+                }),
+            });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
+            const created = response?.document || response?.doc || response || {};
+            const createdId = created.id || null;
+            const createdTitle = created.title || "Untitled";
+            const createdType = created.type || "document";
+
+            if (parentDocumentId) {
+                const existingDocs = Array.isArray(state.overview?.docs) ? state.overview.docs : [];
+                const parentRecord = existingDocs.find((d) => d?.id === parentDocumentId);
+                let changedSections = false;
+                let changedDocs = false;
+                if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
+                if (state.collapsedDocIds.delete(parentDocumentId)) changedDocs = true;
+                if (parentRecord) {
+                    const chain = collectContainerChainForDoc(existingDocs, parentDocumentId);
+                    for (const secId of chain.sectionIds) {
+                        if (state.collapsedSectionIds.delete(secId)) changedSections = true;
+                    }
+                    for (const docId of chain.docIds) {
+                        if (state.collapsedDocIds.delete(docId)) changedDocs = true;
+                    }
+                }
+                if (changedSections) persistCollapsedSections();
+                if (changedDocs) persistCollapsedDocs();
+            }
+
+            if (createdId) {
+                persistActiveDraftIfDirty();
+                state.isEditing = false;
+                state.editSession = null;
+                state.savedLinkRange = null;
+                state.taskSaveId++;
+                state.savingTask = false;
+                state.pendingRefreshAfterSave = false;
+                state.doc = null;
+                state.selected = {
+                    kind: "doc",
+                    id: createdId,
+                    pageType: createdType,
+                    title: createdTitle,
+                    source: "pages",
+                };
+                state.hydratedSelection = true;
+                state.loadedContentKey = null;
+                state.pendingSelectionSync = true;
+            }
+
+            await refreshAll({ preserveScroll: false, announceSelection: Boolean(createdId) });
+        } catch (error) {
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                return;
+            }
+            setSyncState("error", "Error");
+            const bannerHost = document.getElementById("doc-inline-banner") || els.contentContainer;
+            if (bannerHost) {
+                const bannerHtml = `
+                    <div class="error-banner" role="alert">
+                        <strong>Could not create page:</strong> ${esc(error.message || "Unknown error")}
+                    </div>
+                `;
+                if (bannerHost.id === "doc-inline-banner") {
+                    bannerHost.innerHTML = bannerHtml;
+                } else {
+                    bannerHost.insertAdjacentHTML("afterbegin", bannerHtml);
+                }
+            }
+        } finally {
+            state.creatingDoc = false;
+        }
+    }
+
+    async function handleToggleStar() {
+        if (!state.overview || state.togglingStar || !els.starPageBtn) return;
+        const docId = els.starPageBtn.getAttribute("data-star-doc-id");
+        if (!docId) return;
+        const originScope = getNoodleStorageScope(state.overview);
+        const currentlyStarred = getStarredDocumentIds(state.overview).includes(docId);
+        const interruptedRefresh = interruptInFlightOverviewRefresh();
+        state.togglingStar = true;
+        els.starPageBtn.disabled = true;
+        let starSucceeded = false;
+        let scopeChanged = false;
+        try {
+            const response = await apiFetch(`/api/starred-docs/${encodeURIComponent(docId)}`, {
+                method: currentlyStarred ? "DELETE" : "PUT",
+            });
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                scopeChanged = true;
+                return;
+            }
+            const nextStarredIds = Array.isArray(response?.starred_document_ids)
+                ? response.starred_document_ids
+                : Array.isArray(response?.starredDocumentIds)
+                    ? response.starredDocumentIds
+                    : currentlyStarred
+                        ? getStarredDocumentIds(state.overview).filter((id) => id !== docId)
+                        : [...getStarredDocumentIds(state.overview), docId];
+            state.overview.starred_document_ids = nextStarredIds;
+            if ("starredDocumentIds" in state.overview) {
+                state.overview.starredDocumentIds = nextStarredIds;
+            }
+            if (currentlyStarred && state.selected?.source === "starred" && state.selected?.id === docId) {
+                state.selected.source = "pages";
+            }
+            buildSidebar();
+            if (interruptedRefresh && !state.pendingRefreshAfterSave) {
+                setSyncState("", "Live");
+            }
+            starSucceeded = true;
+        } catch (error) {
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                scopeChanged = true;
+                return;
+            }
+            setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
+            const bannerEl = document.getElementById("doc-inline-banner");
+            if (bannerEl) {
+                bannerEl.innerHTML = `
+                    <div class="error-banner" role="alert">
+                        <strong>Could not update star:</strong> ${esc(error.message || "Unknown error")}
+                    </div>
+                `;
+            }
+        } finally {
+            state.togglingStar = false;
+            const currentKind = state.selected?.kind || "overview";
+            const currentDocId = (currentKind === "doc" || currentKind === "overview")
+                ? (state.selected?.id || null)
+                : null;
+            syncStarPageButton(currentDocId, currentKind);
+            if (!scopeChanged && state.pendingRefreshAfterSave && !state.savingTask && !state.editSession?.saving) {
+                state.pendingRefreshAfterSave = false;
+                if (starSucceeded) {
+                    refreshAll({ preserveScroll: true });
+                }
+            }
         }
     }
 
@@ -1728,6 +2224,21 @@ function initViewerApp() {
     }
 
     els.sidebarNav.addEventListener("click", (event) => {
+        const createRootBtn = event.target.closest("[data-create-doc-root]");
+        if (createRootBtn) {
+            event.preventDefault();
+            handleCreateDoc(null);
+            return;
+        }
+
+        const createChildBtn = event.target.closest("[data-create-doc-parent]");
+        if (createChildBtn) {
+            event.preventDefault();
+            const parentId = createChildBtn.getAttribute("data-create-doc-parent") || null;
+            handleCreateDoc(parentId);
+            return;
+        }
+
         const sectionToggle = event.target.closest("[data-toggle-section-id]");
         if (sectionToggle) {
             const sectionId = sectionToggle.getAttribute("data-toggle-section-id");
@@ -1762,17 +2273,38 @@ function initViewerApp() {
         if (!button) return;
         const kind = button.getAttribute("data-select-kind");
         const id = button.getAttribute("data-select-id") || null;
-        const pageType = button.getAttribute("data-select-type") || "document";
+        const pageType = button.getAttribute("data-select-type") || (kind === "section" ? "section" : "document");
         const title = button.getAttribute("data-select-title") || "";
-        handleSelectItem({ kind, id, pageType, title });
+        const source = button.hasAttribute("data-starred-item")
+            ? "starred"
+            : button.closest("#sidebar-pages-group")
+                ? "pages"
+                : undefined;
+        handleSelectItem({ kind, id, pageType, title, source });
     });
 
+    if (els.starPageBtn) {
+        els.starPageBtn.addEventListener("click", () => {
+            handleToggleStar();
+        });
+    }
+
     els.mainPane.addEventListener("click", (event) => {
+        if (event.target.closest("#star-page-btn")) {
+            return;
+        }
+        const createInPaneBtn = event.target.closest("[data-create-doc-parent]");
+        if (createInPaneBtn && !state.isEditing) {
+            event.preventDefault();
+            const parentId = createInPaneBtn.getAttribute("data-create-doc-parent") || null;
+            handleCreateDoc(parentId);
+            return;
+        }
         const selectCard = event.target.closest("[data-select-kind]");
         if (selectCard && !state.isEditing) {
             const kind = selectCard.getAttribute("data-select-kind");
             const id = selectCard.getAttribute("data-select-id") || null;
-            const pageType = selectCard.getAttribute("data-select-type") || "document";
+            const pageType = selectCard.getAttribute("data-select-type") || (kind === "section" ? "section" : "document");
             const title = selectCard.getAttribute("data-select-title") || "";
             handleSelectItem({ kind, id, pageType, title });
             return;
@@ -1968,7 +2500,7 @@ function initViewerApp() {
 
         const activeDocId = previousDoc.id;
         const taskSaveId = ++state.taskSaveId;
-        state.overviewGen++;
+        interruptInFlightOverviewRefresh();
         const startContentGen = ++state.contentGen;
         const shouldRestoreFocus = document.activeElement === checkbox;
         state.savingTask = true;
@@ -2079,7 +2611,7 @@ function initViewerApp() {
     presencePoller = createPresencePoller({
         fetchPresence: () => apiFetch("/api/presence"),
         getTargetState: () => state.overview,
-        isBusy: () => state.loading || state.savingTask || Boolean(state.editSession?.saving),
+        isBusy: () => state.loading || state.savingTask || state.togglingStar || Boolean(state.editSession?.saving),
         isDocumentHidden: () => Boolean(document.hidden),
         isSidebarVisible,
         onPresenceUpdated: () => buildSidebar(),
@@ -2090,11 +2622,21 @@ function initViewerApp() {
     });
 
     if (typeof EventSource === "function" && token) {
+        let hasConnectedOnce = false;
         const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
         es.onmessage = (ev) => {
             try {
                 const payload = JSON.parse(ev.data);
-                if (payload.type === "target_updated") {
+                if (payload.type === "connected") {
+                    const isReconnect = hasConnectedOnce;
+                    hasConnectedOnce = true;
+                    if (isReconnect || els.syncDot?.classList.contains("error")) {
+                        if (!state.savingTask && !state.isEditing) {
+                            state.loadedContentKey = null;
+                        }
+                        refreshAll({ preserveScroll: true, announceSelection: Boolean(state.selected) });
+                    }
+                } else if (payload.type === "target_updated") {
                     persistActiveDraftIfDirty();
                     state.isEditing = false;
                     state.editSession = null;
