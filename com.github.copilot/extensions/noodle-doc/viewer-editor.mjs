@@ -612,8 +612,13 @@ export function serializeEditableDomToMarkdown(containerOrHtml, options = {}) {
                 );
                 if (onlyParagraphs) {
                     const pLines = [];
+                    let seenParagraph = false;
                     for (const n of bqChildNodes) {
                         if (n?.nodeType === 1 && getTag(n) === "P") {
+                            if (seenParagraph) {
+                                pLines.push(">");
+                            }
+                            seenParagraph = true;
                             const pText = serializeInlineNodes(n.childNodes).replace(/\n+$/, "").trim();
                             for (const line of pText.split("\n")) {
                                 pLines.push(line ? `> ${line}` : ">");

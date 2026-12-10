@@ -65,6 +65,8 @@ import {
     fitDoodleViewport,
     formatMarkdownBlockquote,
     formatParticipationTooltip,
+    formatSectionStatusLabel,
+    formatSectionTargetDate,
     formatSelectionChipLabel,
     groupAgentParticipations,
     injectPreviewCsp,
@@ -1047,14 +1049,14 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.doesNotMatch(cssText, /--background-color-inset/);
     assert.match(cssText, /:root:not\(\[data-color-mode="light"\]\):not\(\[data-theme-tone="light"\]\)/);
     assert.match(cssText, /html\[data-color-mode="dark"\],\s*html\[data-theme-tone="dark"\]/);
-    assert.match(cssText, /\.app-shell\s*\{[\s\S]*?background:\s*var\(--bg-default\);/);
-    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--border-muted\);[\s\S]*?background:\s*var\(--bg-default\);/);
-    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*0;[\s\S]*?border-radius:\s*0;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?box-shadow:\s*none;/);
+    assert.match(cssText, /\.app-shell\s*\{[\s\S]*?background:\s*var\(--bg-muted\);/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*none;[\s\S]*?background:\s*var\(--bg-muted\);/);
+    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*8px 8px 8px 0;[\s\S]*?border-radius:\s*12px;[\s\S]*?background:\s*var\(--bg-default\);/);
     assert.match(cssText, /\.workstream-brand\s*\{[\s\S]*?font-family:\s*var\(--font-mono-stack\);[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;[\s\S]*?color:\s*var\(--fg-muted\);/);
     assert.match(cssText, /\.workstream-top-nav\s*\{[\s\S]*?margin-bottom:\s*12px;[\s\S]*?border-bottom:\s*none;/);
     assert.match(cssText, /\.nav-group-label\s*\{[\s\S]*?font-size:\s*12px;[\s\S]*?text-transform:\s*none;/);
     assert.match(cssText, /\.nav-item\.active\s*\{[\s\S]*?background:\s*var\(--bg-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);[\s\S]*?color:\s*var\(--fg-default\);[\s\S]*?font-weight:\s*500;/);
-    assert.doesNotMatch(cssText, /\.leaf-page-label::before/);
+    assert.match(cssText, /\.sidebar:not\(\.compact-rail\)\s+\.leaf-page-label::before\s*\{[\s\S]*?width:\s*7px;[\s\S]*?height:\s*7px;[\s\S]*?border-radius:\s*9999px;/);
     assert.match(cssText, /\.nav-section-header\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;/);
     assert.match(cssText, /\.bookmark-blue\s*\{\s*color:\s*#0969da;\s*\}/);
     assert.doesNotMatch(cssText, /Fraunces/);
@@ -1064,6 +1066,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.page-header-tab\s*\{[\s\S]*?padding:\s*4px 10px;[\s\S]*?border-radius:\s*6px;[\s\S]*?background:\s*var\(--bg-inset\);[\s\S]*?color:\s*var\(--fg-default\);/);
     assert.match(cssText, /\.content-container\s*\{[\s\S]*?max-width:\s*700px;[\s\S]*?padding:\s*16px 32px 64px;/);
     assert.match(cssText, /\.markdown-body\s*\{[\s\S]*?font-family:\s*var\(--font-doc-stack\);[\s\S]*?font-size:\s*16px;[\s\S]*?font-weight:\s*400;[\s\S]*?line-height:\s*1\.7;/);
+    assert.match(cssText, /\.markdown-body strong,\s*\.markdown-body b\s*\{[\s\S]*?font-weight:\s*550;[\s\S]*?color:\s*var\(--fg-default\);/);
     assert.match(cssText, /\.doc-title,\s*\.markdown-body h1,\s*\.markdown-body h2,\s*\.markdown-body h3,\s*\.markdown-body h4,\s*\.markdown-body h5,\s*\.markdown-body h6\s*\{[\s\S]*?font-family:\s*var\(--font-doc-stack\);\s*\}/);
     assert.match(cssText, /\.doc-title\s*\{[\s\S]*?font-size:\s*36px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.375;[\s\S]*?color:\s*color-mix\(in srgb,\s*var\(--fg-default\)\s*85%,\s*transparent\);/);
     assert.match(cssText, /\.markdown-body h1\s*\{[\s\S]*?font-size:\s*30px;[\s\S]*?font-weight:\s*500;[\s\S]*?line-height:\s*1\.25;/);
@@ -1077,7 +1080,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.sidebar:not\(\.collapsed\)\.compact-rail/);
     assert.match(cssText, /@media\s*\(max-width:\s*680px\)/);
     assert.match(cssText, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto/);
-    assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?flex:\s*1\s+1\s+auto;[\s\S]*?text-overflow:\s*ellipsis;/);
+    assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?width:\s*100%;[\s\S]*?text-overflow:\s*clip;[\s\S]*?mask-image:\s*linear-gradient\(to right,\s*#000 calc\(100% - 24px\),\s*transparent\);/);
     assert.doesNotMatch(cssText, /\.nav-item\.has-trailing\s+\.nav-item-title/);
 
     const renderedMd = renderMarkdownToHtml([
@@ -1161,7 +1164,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(blockAnnotated, /<ul data-md-start-line="5" data-md-end-line="6">/);
     assert.doesNotMatch(blockAnnotated, /<ul data-md-start-line="6"/);
     assert.match(blockAnnotated, /<ol data-md-start-line="8" data-md-end-line="9">/);
-    assert.match(blockAnnotated, /<blockquote data-md-start-line="11" data-md-end-line="12">/);
+    assert.match(blockAnnotated, /<blockquote data-md-start-line="11" data-md-end-line="12">\n<p>Quote line 1<br>Quote line 2<\/p>\n<\/blockquote>/);
     assert.match(blockAnnotated, /<pre data-md-start-line="14" data-md-end-line="16"><code data-lang="js" data-code-lang="js">const x = 1;<\/code><\/pre>/);
     assert.match(blockAnnotated, /<table data-md-start-line="18" data-md-end-line="20">/);
     assert.match(blockAnnotated, /<hr data-md-start-line="22" data-md-end-line="22">/);
@@ -1179,17 +1182,29 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
             { id: "sec-1", type: "section", title: "Architecture", color: "blue", status: "on_track", position: 1 },
             { id: "doc-parent", type: "document", title: "Parent Spec", section_id: "sec-1", position: 1 },
             { id: "doc-child", type: "document", title: "Nested Child", parent_id: "doc-parent", section_id: "sec-1", position: 1 },
+            { id: "doc-other-parent", type: "document", title: "Other Parent", section_id: "sec-1", position: 2 },
+            { id: "doc-other-child", type: "document", title: "Other Nested", parent_id: "doc-other-parent", section_id: "sec-1", position: 1 },
             { id: "doc-root", type: "document", title: "Root Note", position: 1 },
         ],
         decisions: [],
         statusUpdates: [],
         agentParticipations: [],
     };
+    // Default on Overview: Sections start expanded, while parent Pages start collapsed.
+    const defaultOverviewSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "overview", id: "home-doc" },
+    });
+    assert.match(defaultOverviewSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="true"/);
+    assert.match(defaultOverviewSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="false"/);
+    assert.match(defaultOverviewSidebar, /data-select-id="doc-parent"/);
+    assert.doesNotMatch(defaultOverviewSidebar, /data-select-id="doc-child"/);
+    assert.doesNotMatch(defaultOverviewSidebar, /data-select-id="doc-other-child"/);
+
+    // Selecting nested doc-child auto-expands its ancestor doc-parent while keeping unrelated doc-other-parent collapsed.
     const expandedSidebar = renderSidebarNavHtml({
         overview: treeOverview,
         selected: { kind: "doc", id: "doc-child" },
-        collapsedSectionIds: new Set(),
-        collapsedDocIds: new Set(),
     });
     assert.match(expandedSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="true"/);
     assert.match(expandedSidebar, /<button type="button" class="nav-section-header" data-select-kind="section" data-select-id="sec-1"/);
@@ -1197,13 +1212,22 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(expandedSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="true"/);
     assert.match(expandedSidebar, /data-select-id="doc-parent"/);
     assert.match(expandedSidebar, /data-select-id="doc-child"/);
+    assert.match(expandedSidebar, /data-toggle-doc-children="doc-other-parent" aria-expanded="false"/);
+    assert.doesNotMatch(expandedSidebar, /data-select-id="doc-other-child"/);
     assert.doesNotMatch(expandedSidebar, /data-select-kind="doc"[\s\S]*?class="nav-row-icon"/);
 
-    // Collapsing the parent page hides its nested child while keeping the parent row and section visible.
-    const collapsedParentSidebar = renderSidebarNavHtml({
+    // Explicit user expansion/collapse overrides work in both directions.
+    const userExpandedOnOverview = renderSidebarNavHtml({
         overview: treeOverview,
         selected: { kind: "overview", id: "home-doc" },
-        collapsedSectionIds: new Set(),
+        expandedDocIds: new Set(["doc-other-parent"]),
+    });
+    assert.match(userExpandedOnOverview, /data-toggle-doc-children="doc-other-parent" aria-expanded="true"/);
+    assert.match(userExpandedOnOverview, /data-select-id="doc-other-child"/);
+
+    const collapsedParentSidebar = renderSidebarNavHtml({
+        overview: treeOverview,
+        selected: { kind: "doc", id: "doc-child" },
         collapsedDocIds: new Set(["doc-parent"]),
     });
     assert.match(collapsedParentSidebar, /data-toggle-doc-children="doc-parent" aria-expanded="false"/);
@@ -1215,7 +1239,6 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
         overview: treeOverview,
         selected: { kind: "overview", id: "home-doc" },
         collapsedSectionIds: new Set(["sec-1"]),
-        collapsedDocIds: new Set(),
     });
     assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-toggle" data-toggle-section-id="sec-1" aria-expanded="false"/);
     assert.match(collapsedSectionSidebar, /<button type="button" class="nav-section-header is-collapsed" data-select-kind="section" data-select-id="sec-1"/);
@@ -1948,10 +1971,12 @@ test("serializeEditableDomToMarkdown faithfully round-trips WYSIWYG DOM across h
     assert.match(serializedEdited, /    \* \[x\] Unchecked nested task/);
     assert.ok(parseHtmlToNodeTree(editedHtml).childNodes.length > 0);
 
-    // Multi-line blockquote, table alignment, inline code with backticks, dynamic code fences, ordered tasks, and empty tasks
+    // Multi-line blockquote (single <p> joined with <br> + blank > starting second <p>), table alignment, inline code with backticks, dynamic code fences, ordered tasks, and empty tasks
     const edgeMarkdown = [
         "> Quoted line one",
         "> Quoted line two",
+        ">",
+        "> Second quoted paragraph",
         "",
         "````md",
         "```js",
@@ -1969,6 +1994,7 @@ test("serializeEditableDomToMarkdown faithfully round-trips WYSIWYG DOM across h
         "| L | C | R |",
     ].join("\n");
     const edgeHtml = renderMarkdownToHtml(edgeMarkdown, { interactiveTasks: true });
+    assert.match(edgeHtml, /<blockquote>\n<p>Quoted line one<br>Quoted line two<\/p>\n<p>Second quoted paragraph<\/p>\n<\/blockquote>/);
     assert.equal(serializeEditableDomToMarkdown(edgeHtml), edgeMarkdown);
 
     // buildMarkdownPassageEdit produces minimal unique replace_passage and falls back to replace_document on blank oldMarkdown
@@ -2524,14 +2550,21 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
     assert.match(cssText, /:root:not\(\[data-color-mode="light"\]\):not\(\[data-theme-tone="light"\]\)/);
     assert.match(cssText, /html\[data-color-mode="dark"\],\s*html\[data-theme-tone="dark"\]/);
 
-    // 4. App right-panel chrome (.sidebar with 1px muted divider, flush .main-pane, bg-default), aligned 44px headers, SidebarToggleIcon SVGs, and icon-free page rows in renderSidebarNavHtml
+    // 4. Dotcom muted sidebar + floating bg-default .main-pane card, aligned 44px headers, HomeIcon/PulseIcon SVGs, section subtitles, and leaf-page dots in renderSidebarNavHtml
     assert.match(cssText, /\.workstream-sidebar-header,\s*\.noodle-nav-header\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?padding:\s*6px 12px;/);
     assert.match(cssText, /\.noodles-page-header-frame\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?padding:\s*6px 12px;/);
-    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*1px solid var\(--border-muted\);[\s\S]*?background:\s*var\(--bg-default\);/);
-    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*0;[\s\S]*?border-radius:\s*0;[\s\S]*?background:\s*var\(--bg-default\);[\s\S]*?box-shadow:\s*none;/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?border-right:\s*none;[\s\S]*?background:\s*var\(--bg-muted\);/);
+    assert.match(cssText, /\.main-pane\s*\{[\s\S]*?margin:\s*8px 8px 8px 0;[\s\S]*?border-radius:\s*12px;[\s\S]*?background:\s*var\(--bg-default\);/);
     assert.match(viewerHtml, /class="workstream-brand-icon"[\s\S]*?viewBox="0 0 24 24"/);
+    assert.match(viewerHtml, /id="noodle-home-btn"[\s\S]*?<path d="M6\.906\.664a1\.749/);
     assert.match(viewerHtml, /id="sidebar-collapse-btn"[\s\S]*?<path d="M6\.6 1\.8v12\.4"/);
     assert.match(viewerHtml, /id="sidebar-expand-btn"[\s\S]*?<path d="M4\.8 5v6"/);
+
+    assert.equal(formatSectionStatusLabel("planned"), "Planned");
+    assert.equal(formatSectionStatusLabel("in_progress"), "In progress");
+    assert.equal(formatSectionStatusLabel("at_risk"), "At risk");
+    assert.equal(formatSectionStatusLabel("complete"), "Complete");
+    assert.equal(formatSectionTargetDate("2026-12-15"), "Dec 15, 2026");
 
     const sidebarHtml = renderSidebarNavHtml({
         overview: {
@@ -2539,7 +2572,7 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
             docs: [
                 { id: "doc-root", type: "document", title: "Root Doc", position: 0 },
                 { id: "doc-html", type: "html", title: "Dashboard", position: 1 },
-                { id: "sec-1", type: "section", title: "Section A", color: "purple", position: 2 },
+                { id: "sec-1", type: "section", title: "Section A", color: "purple", status: "in_progress", target_date: "2026-12-15", position: 2 },
                 { id: "doc-parent", type: "document", title: "Parent Doc", section_id: "sec-1", position: 0 },
                 { id: "doc-child", type: "doodle", title: "Child Doodle", parent_id: "doc-parent", section_id: "sec-1", position: 0 },
             ],
@@ -2547,11 +2580,17 @@ test("Canvas enforces the dotcom noodles-ui and ghrt style and markup contract",
             statusUpdates: [{ id: "upd-1", title: "Update 1" }],
             agentParticipations: [],
         },
-        selected: { kind: "doc", id: "doc-parent" },
+        selected: { kind: "doc", id: "doc-child" },
     });
     const navRowIconMatches = [...sidebarHtml.matchAll(/class="nav-row-icon[^"]*"/g)];
     assert.equal(navRowIconMatches.length, 3, "Only Overview, Decisions, and Updates should render .nav-row-icon");
+    assert.match(sidebarHtml, /id="noodle-home-btn"[\s\S]*?<path d="M6\.906\.664a1\.749/);
+    assert.match(sidebarHtml, /id="nav-updates-btn"[\s\S]*?<path d="M6 2c\.306 0 \.582\.187/);
     assert.match(sidebarHtml, /class="bookmark-dot bookmark-purple"[^>]*><svg width="16" height="16" viewBox="0 0 16 16"/);
+    assert.match(sidebarHtml, /class="nav-section-subtitle"><span>In progress<\/span><span aria-hidden="true"> &middot; <\/span><time datetime="2026-12-15">Dec 15, 2026<\/time><\/span>/);
+    assert.match(sidebarHtml, /data-select-id="doc-root"[\s\S]*?class="nav-item-label leaf-page-label"/);
+    assert.match(sidebarHtml, /data-select-id="doc-child"[\s\S]*?class="nav-item-label leaf-page-label"/);
+    assert.match(sidebarHtml, /data-select-id="doc-parent"[\s\S]*?<span class="nav-item-label">/);
     assert.doesNotMatch(sidebarHtml, /data-select-kind="doc"[\s\S]*?class="nav-row-icon"/);
 });
 
@@ -2756,6 +2795,9 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
     const docId = "12345678-1234-1234-1234-123456789abc";
     const sectionUuid = "11111111-2222-3333-4444-555555555555";
     const childDocId = "87654321-4321-4321-4321-cba987654321";
+    const shortLeafDocId = "22222222-3333-4444-5555-666666666666";
+    const longLeafDocId = "33333333-4444-5555-6666-777777777777";
+    const nestedChildDocId = "44444444-5555-6666-7777-888888888888";
     const savedPatches = [];
     let currentDocMarkdown = [
         "# Top Heading",
@@ -2775,7 +2817,10 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
         "- [ ] Open task",
         "- [x] Completed task",
         "",
-        "> Important callout",
+        "> **What problem does this solve for customers?**",
+        "> Noodles solves cross-team planning friction.",
+        ">",
+        "> Second callout paragraph.",
     ].join("\n");
     let currentDocTitle = "Platform Architecture";
     let currentSectionTitle = "Specs";
@@ -2797,8 +2842,11 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
                     owner: { login: "example-org" },
                 },
                 docs: [
-                    { id: sectionUuid, type: "section", title: currentSectionTitle, color: "blue", status: "on_track", target_date: "2026-12-31", position: 0 },
+                    { id: shortLeafDocId, type: "document", title: "Timezones", position: 0 },
+                    { id: longLeafDocId, type: "document", title: "Comprehensive Multi-Region Failover Architecture and Rollout Guide", position: 1 },
+                    { id: sectionUuid, type: "section", title: currentSectionTitle, color: "blue", status: "in_progress", target_date: "2026-12-15", position: 2 },
                     { id: childDocId, type: "document", title: "API Contract", section_id: sectionUuid, position: 0 },
+                    { id: nestedChildDocId, type: "document", title: "Webhook Events", parent_id: childDocId, section_id: sectionUuid, position: 0 },
                 ],
                 decisions: [{ id: "dec-1", title: "Use Mona Sans", status: "resolved" }],
                 statusUpdates: [{ id: "upd-1", title: "Week 1", status: "on_track" }],
@@ -2812,8 +2860,8 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
                             id: sectionUuid,
                             type: "section",
                             title: currentSectionTitle,
-                            status: "on_track",
-                            target_date: "2026-12-31",
+                            status: "in_progress",
+                            target_date: "2026-12-15",
                             markdown: currentSectionMarkdown,
                             base_sequence: "7",
                         },
@@ -2947,11 +2995,68 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
                     sidebarHeader: pick(".workstream-sidebar-header"),
                     pageHeaderFrame: pick(".noodles-page-header-frame"),
                     mainPane: pick(".main-pane"),
+                    appShell: pick(".app-shell"),
                     checkbox: pick('.markdown-body input[type="checkbox"]'),
                     code: pick(".markdown-body code"),
-                    blockquote: {
-                        borderLeftWidth: window.getComputedStyle(document.querySelector(".markdown-body blockquote")).borderLeftWidth,
-                    },
+                    blockquote: (() => {
+                        const bq = document.querySelector(".markdown-body blockquote");
+                        const bqPs = bq.querySelectorAll("p");
+                        const bqStrong = bq.querySelector("strong");
+                        return {
+                            borderLeftWidth: window.getComputedStyle(bq).borderLeftWidth,
+                            color: window.getComputedStyle(bq).color,
+                            paragraphCount: bqPs.length,
+                            firstParagraphHasBr: Boolean(bqPs[0]?.querySelector("br")),
+                            secondParagraphMarginTop: bqPs[1] ? window.getComputedStyle(bqPs[1]).marginTop : null,
+                            strongColor: bqStrong ? window.getComputedStyle(bqStrong).color : null,
+                            bodyColor: window.getComputedStyle(document.querySelector(".markdown-body")).color,
+                        };
+                    })(),
+                    parity: (() => {
+                        const shortTitleEl = document.querySelector(\`[data-select-id="${shortLeafDocId}"] .nav-item-title\`);
+                        const longTitleEl = document.querySelector(\`[data-select-id="${longLeafDocId}"] .nav-item-title\`);
+                        const shortLabelEl = document.querySelector(\`[data-select-id="${shortLeafDocId}"] .nav-item-label\`);
+                        const parentLabelEl = document.querySelector(\`[data-select-id="${childDocId}"] .nav-item-label\`);
+                        const leafPseudo = window.getComputedStyle(shortLabelEl, "::before");
+                        const parentPseudo = window.getComputedStyle(parentLabelEl, "::before");
+                        const shortCs = window.getComputedStyle(shortTitleEl);
+                        const longCs = window.getComputedStyle(longTitleEl);
+                        const measureRange = document.createRange();
+                        measureRange.selectNodeContents(shortTitleEl);
+                        const shortTextGlyphWidth = measureRange.getBoundingClientRect().width;
+                        const bookmarkEl = document.querySelector(".nav-section-row .bookmark-dot");
+                        const toggleEl = document.querySelector(".nav-section-row .nav-section-toggle");
+                        const bookmarkRect = bookmarkEl.getBoundingClientRect();
+                        const toggleRect = toggleEl.getBoundingClientRect();
+                        const subtitleEl = document.querySelector(".nav-section-row .nav-section-subtitle");
+                        return {
+                            leafDotWidth: leafPseudo.width,
+                            leafDotHeight: leafPseudo.height,
+                            leafDotRadius: leafPseudo.borderRadius,
+                            leafDotLeft: leafPseudo.left,
+                            parentHasLeafClass: parentLabelEl.classList.contains("leaf-page-label"),
+                            parentPseudoContent: parentPseudo.content,
+                            shortClientWidth: shortTitleEl.clientWidth,
+                            shortTextGlyphWidth,
+                            shortUnclippedInOpaqueRegion: shortTextGlyphWidth < shortTitleEl.clientWidth - 24,
+                            longOverflows: longTitleEl.scrollWidth > longTitleEl.clientWidth,
+                            longTextOverflow: longCs.textOverflow,
+                            longMaskImage: longCs.maskImage || longCs.webkitMaskImage || "",
+                            shortTextOverflow: shortCs.textOverflow,
+                            sectionSubtitleText: subtitleEl?.textContent?.replace(/\\s+/g, " ").trim() || "",
+                            sectionSubtitleFontSize: subtitleEl ? window.getComputedStyle(subtitleEl).fontSize : null,
+                            bookmarkAtRestOpacity: window.getComputedStyle(bookmarkEl).opacity,
+                            toggleAtRestOpacity: window.getComputedStyle(toggleEl).opacity,
+                            toggleOverlaysBookmarkInPlace:
+                                Math.abs(bookmarkRect.left - toggleRect.left) <= 1 &&
+                                Math.abs(bookmarkRect.top - toggleRect.top) <= 1 &&
+                                Math.round(bookmarkRect.width) === 20 &&
+                                Math.round(toggleRect.width) === 20,
+                            homeSidebarPath: document.querySelector("#noodle-home-btn svg path")?.getAttribute("d") || "",
+                            headerOverviewPath: document.querySelector("#page-header-icon svg path")?.getAttribute("d") || "",
+                            updatesSidebarPath: document.querySelector("#nav-updates-btn svg path")?.getAttribute("d") || "",
+                        };
+                    })(),
                     link: pick(".markdown-body a"),
                     docRowIconExists: Boolean(document.querySelector('[data-select-kind="doc"] .nav-row-icon')),
                     sectionBookmarkSvgExists: Boolean(document.querySelector(".nav-section-header .bookmark-dot svg")),
@@ -3005,11 +3110,12 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
     assert.equal(computed.navSectionHeader.borderRadius, "8px");
     assert.equal(computed.navSectionHeader.minHeight, "32px");
 
-    assert.equal(computed.sidebar.borderRightWidth, "1px");
-    assert.equal(computed.sidebar.backgroundColor, computed.mainPane.backgroundColor);
+    assert.equal(computed.sidebar.borderRightWidth, "0px");
+    assert.equal(computed.sidebar.backgroundColor, computed.appShell.backgroundColor);
+    assert.notEqual(computed.sidebar.backgroundColor, computed.mainPane.backgroundColor);
     assert.equal(computed.sidebarHeader.height, "44px");
     assert.equal(computed.pageHeaderFrame.height, "44px");
-    assert.equal(computed.mainPane.borderRadius, "0px");
+    assert.equal(computed.mainPane.borderRadius, "12px");
     assert.equal(computed.syncStatusHidden, true);
     assert.equal(computed.syncStatusDisplay, "none");
 
@@ -3021,7 +3127,32 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
     assert.equal(computed.code.fontSize, "14px");
     assert.equal(computed.code.borderRadius, "6px");
     assert.equal(computed.blockquote.borderLeftWidth, "4px");
+    assert.equal(computed.blockquote.paragraphCount, 2);
+    assert.equal(computed.blockquote.firstParagraphHasBr, true);
+    assert.equal(computed.blockquote.secondParagraphMarginTop, "16px");
+    assert.equal(computed.blockquote.strongColor, computed.blockquote.bodyColor);
+    assert.notEqual(computed.blockquote.strongColor, computed.blockquote.color);
     assert.equal(computed.link.textDecorationLine, "underline");
+
+    assert.equal(computed.parity.leafDotWidth, "7px");
+    assert.equal(computed.parity.leafDotHeight, "7px");
+    assert.equal(computed.parity.leafDotRadius, "9999px");
+    assert.equal(computed.parity.leafDotLeft, "-16px");
+    assert.equal(computed.parity.parentHasLeafClass, false);
+    assert.equal(computed.parity.parentPseudoContent, "none");
+    assert.equal(computed.parity.shortUnclippedInOpaqueRegion, true);
+    assert.equal(computed.parity.longOverflows, true);
+    assert.equal(computed.parity.longTextOverflow, "clip");
+    assert.equal(computed.parity.shortTextOverflow, "clip");
+    assert.match(computed.parity.longMaskImage, /linear-gradient/);
+    assert.equal(computed.parity.sectionSubtitleText, "In progress · Dec 15, 2026");
+    assert.equal(computed.parity.sectionSubtitleFontSize, "12px");
+    assert.equal(computed.parity.bookmarkAtRestOpacity, "1");
+    assert.equal(computed.parity.toggleAtRestOpacity, "0");
+    assert.equal(computed.parity.toggleOverlaysBookmarkInPlace, true);
+    assert.match(computed.parity.homeSidebarPath, /^M6\.906\.664a1\.749/);
+    assert.match(computed.parity.headerOverviewPath, /^M6\.906\.664a1\.749/);
+    assert.match(computed.parity.updatesSidebarPath, /^M6 2c\.306 0 \.582\.187/);
 
     assert.equal(computed.docRowIconExists, false);
     assert.equal(computed.sectionBookmarkSvgExists, true);
@@ -3151,7 +3282,7 @@ test("headless Chromium getComputedStyle verifies Mona Sans typography scale, se
                     rawTextarea.value.includes("Inserted paragraph shifting line offsets.") &&
                     rawTextarea.value.includes("Extra inline text.") &&
                     rawTextarea.value.includes("- [ ] Open task") &&
-                    rawTextarea.value.includes("> Important callout");
+                    rawTextarea.value.includes("> **What problem does this solve for customers?**\\n> Noodles solves cross-team planning friction.\\n>\\n> Second callout paragraph.");
                 const rawCs = window.getComputedStyle(rawTextarea);
                 const rawSnapshot = {
                     borderTopWidth: rawCs.borderTopWidth,
@@ -3563,10 +3694,18 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
         { id: "00000000-0000-0000-0000-000000000001", selectKind: "overview", pageType: "document", title: "Org Roadmap" },
     ]);
 
-    // Sidebar renders Starred above Pages, hides all type/status chips, and indents pages with calc(32px + depth * 12px).
+    // Sidebar renders Starred above Pages, hides all type/status chips, defaults parent Pages to collapsed, and indents pages with calc(32px + depth * 12px).
+    const defaultSectionSidebar = renderSidebarNavHtml({
+        overview,
+        selected: { kind: "section", id: "sec-1" },
+    });
+    assert.match(defaultSectionSidebar, /data-toggle-doc-children="doc-doodle" aria-expanded="false"/);
+    assert.doesNotMatch(defaultSectionSidebar, /data-page-row-id="doc-child"/);
+
     const sidebarHtml = renderSidebarNavHtml({
         overview,
         selected: { kind: "section", id: "sec-1" },
+        expandedDocIds: new Set(["doc-doodle"]),
     });
     const starredIdx = sidebarHtml.indexOf('id="sidebar-starred-group"');
     const pagesIdx = sidebarHtml.indexOf('id="sidebar-pages-group"');
@@ -3876,7 +4015,14 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
 
                 await waitFor(() => document.getElementById("sync-status")?.hidden && document.querySelector(".doc-title"));
 
-                // 1. Check dotcom sidebar indentation and zero sidebar chips.
+                // 1. Check dotcom sidebar indentation, zero sidebar chips, and parent Pages defaulting to collapsed while Sections start expanded.
+                const parentPageToggle = document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`);
+                const parentPageStartsCollapsed = parentPageToggle?.getAttribute("aria-expanded") === "false" &&
+                    !document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
+
+                // Clicking parent Page chevron expands it and preserves expansion across background refresh.
+                parentPageToggle.click();
+                await waitFor(() => Boolean(document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`)), "expand parent page");
                 const rootBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${rootDocId}"]\`);
                 const secChildBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${sectionDocId}"]\`);
                 const nestedBtn = document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
@@ -3885,6 +4031,15 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
                     sectionChild: window.getComputedStyle(secChildBtn).paddingLeft,
                     nestedSubpage: window.getComputedStyle(nestedBtn).paddingLeft,
                 };
+                document.getElementById("refresh-btn").click();
+                await waitFor(() => document.getElementById("sync-status")?.hidden, "refresh settled");
+                const refreshPreservedExpandedParentPage =
+                    document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`)?.getAttribute("aria-expanded") === "true" &&
+                    Boolean(document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`));
+
+                // Collapse parent Page again before later subpage creation check.
+                document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`).click();
+                const parentPageReCollapsed = !document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`);
                 const sidebarChipCount = document.querySelectorAll("#sidebar .type-tag, #sidebar .status-badge").length;
 
                 // 2. Check Starred group renders above Pages and star/unstar toggle updates it live.
@@ -3947,8 +4102,20 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
                     document.querySelector('#sidebar-pages-group [data-select-id="99999999-9999-9999-9999-999999999992"]'),
                 ).paddingLeft;
 
+                // Clicking + on collapsed parent Page auto-expands that parent Page and selects the new subpage.
+                const addSubpageBtn = document.querySelector(\`[data-create-doc-parent="${sectionDocId}"]\`);
+                addSubpageBtn.click();
+                await waitFor(() => document.querySelector('[data-select-id="99999999-9999-9999-9999-999999999993"].active') && document.getElementById("sync-status")?.hidden);
+                const parentPageAutoExpandedOnCreate =
+                    document.querySelector(\`[data-toggle-doc-children="${sectionDocId}"]\`)?.getAttribute("aria-expanded") === "true" &&
+                    Boolean(document.querySelector(\`#sidebar-pages-group [data-select-id="${subDocId}"]\`));
+
                 return {
                     indents,
+                    parentPageStartsCollapsed,
+                    refreshPreservedExpandedParentPage,
+                    parentPageReCollapsed,
+                    parentPageAutoExpandedOnCreate,
                     sidebarChipCount,
                     starredAbovePages,
                     initialStarredIds,
@@ -3975,6 +4142,10 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
         sectionChild: "44px",
         nestedSubpage: "56px",
     });
+    assert.equal(res.parentPageStartsCollapsed, true);
+    assert.equal(res.refreshPreservedExpandedParentPage, true);
+    assert.equal(res.parentPageReCollapsed, true);
+    assert.equal(res.parentPageAutoExpandedOnCreate, true);
     assert.equal(res.sidebarChipCount, 0);
     assert.equal(res.starredAbovePages, true);
     assert.deepEqual(res.initialStarredIds, [sectionDocId]);
@@ -4046,7 +4217,7 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.equal(raceEval.result.value.syncHiddenAfter, true);
     assert.deepEqual(raceEval.result.value.starredIdsAfterRace, [
         sectionDocId,
-        "99999999-9999-9999-9999-999999999992",
+        "99999999-9999-9999-9999-999999999993",
     ]);
 
     // 7. Verify viewer sends expectedTargetUrl on + page creation so a server target switch before SSE arrives rejects with 409.
@@ -4081,6 +4252,41 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.equal(conflictEval.exceptionDetails, undefined);
     assert.equal(conflictEval.result.value.expectedTargetUrl, noodleUrl);
     assert.equal(createdCounter, countBeforeConflict + 1);
+
+    // 8. Collapse parent Page, then verify SSE target_updated to nested subpage auto-expands ancestor parent Page.
+    await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                document.getElementById("sidebar-expand-btn")?.click();
+                document.querySelector('[data-toggle-doc-children="${sectionDocId}"]').click();
+            })()
+        `,
+    }, cdpSession);
+    server.updateTarget(resolveDocContext(`${noodleUrl}/documents/${subDocId}`));
+    const sseAutoExpandRes = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const deadline = performance.now() + 5000;
+                while (!document.querySelector('#sidebar-pages-group [data-select-id="${subDocId}"].active')) {
+                    if (performance.now() > deadline) throw new Error("Timed out waiting for SSE nested subpage auto-expand");
+                    await new Promise((resolve) => requestAnimationFrame(resolve));
+                }
+                return {
+                    parentAriaExpanded: document.querySelector('[data-toggle-doc-children="${sectionDocId}"]')?.getAttribute("aria-expanded"),
+                    nestedActive: Boolean(document.querySelector('#sidebar-pages-group [data-select-id="${subDocId}"].active')),
+                };
+            })()
+        `,
+    }, cdpSession);
+    assert.equal(sseAutoExpandRes.exceptionDetails, undefined);
+    assert.deepEqual(sseAutoExpandRes.result.value, {
+        parentAriaExpanded: "true",
+        nestedActive: true,
+    });
 });
 
 test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards mode, render loopback /api/html-preview src safely without srcdoc, and support Preview/Code modes", () => {

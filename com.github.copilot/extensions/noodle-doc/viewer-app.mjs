@@ -39,9 +39,48 @@ function safeClassToken(value) {
     return /^[a-zA-Z0-9_-]+$/.test(token) ? token : "";
 }
 
+const sectionStatusLabels = {
+    planned: "Planned",
+    in_progress: "In progress",
+    at_risk: "At risk",
+    complete: "Complete",
+    on_track: "On track",
+    off_track: "Off track",
+    pending: "Pending",
+    resolved: "Resolved",
+};
+
+const sectionTargetDateFormatter = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+});
+
 function formatStatusLabel(status) {
     if (!status) return "";
     return String(status).replace(/_/g, " ");
+}
+
+export function formatSectionStatusLabel(status) {
+    const key = String(status ?? "").trim().toLowerCase();
+    if (!key) return "";
+    if (key in sectionStatusLabels) return sectionStatusLabels[key];
+    const words = key.replace(/_/g, " ");
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function formatSectionTargetDate(targetDate) {
+    const raw = String(targetDate ?? "").trim();
+    if (!raw) return "";
+    const isoMatch = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(raw);
+    if (isoMatch) {
+        const ms = Date.parse(`${isoMatch[1]}T00:00:00Z`);
+        if (!Number.isNaN(ms)) {
+            return sectionTargetDateFormatter.format(new Date(ms));
+        }
+    }
+    return raw;
 }
 
 export function groupAgentParticipations(overview) {
@@ -199,9 +238,10 @@ export const previewCspContent = [
 export const previewCspMeta = `<meta http-equiv="Content-Security-Policy" content="${previewCspContent}">`;
 
 const svgIcons = {
+    home: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M6.906.664a1.749 1.749 0 0 1 2.187 0l5.25 4.2c.415.332.657.835.657 1.367v7.019A1.75 1.75 0 0 1 13.25 15h-3.5a.75.75 0 0 1-.75-.75V9H7v5.25a.75.75 0 0 1-.75.75h-3.5A1.75 1.75 0 0 1 1 13.25V6.23c0-.531.242-1.034.657-1.366l5.25-4.2Zm1.25 1.171a.25.25 0 0 0-.312 0l-5.25 4.2a.25.25 0 0 0-.094.196v7.019c0 .138.112.25.25.25H5.5V8.25a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .75.75v5.25h2.75a.25.25 0 0 0 .25-.25V6.23a.25.25 0 0 0-.094-.195Z"></path></svg>',
     book: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"></path></svg>',
     scale: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.75.75V2h.985c.304 0 .603.08.867.231l1.29.736c.038.022.08.033.124.033h2.234a.75.75 0 0 1 0 1.5h-.427l2.111 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.006.005-.01.01-.045.04c-.21.176-.441.327-.686.45C14.556 10.78 13.88 11 13 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L12.178 4.5h-.162c-.305 0-.604-.079-.868-.231l-1.29-.736a.245.245 0 0 0-.124-.033H8.75V13h2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5h2.5V3.5h-.984a.245.245 0 0 0-.124.033l-1.289.737c-.265.15-.564.23-.869.23h-.162l2.112 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.016.015-.045.04c-.21.176-.441.327-.686.45C4.556 10.78 3.88 11 3 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L2.178 4.5H1.75a.75.75 0 0 1 0-1.5h2.234a.249.249 0 0 0 .125-.033l1.288-.737c.265-.15.564-.23.869-.23h.984V.75a.75.75 0 0 1 1.5 0Zm2.945 8.477c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L13 6.327Zm-10 0c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L3 6.327Z"></path></svg>',
-    activity: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 8a6.5 6.5 0 1 1 13 0 6.5 6.5 0 0 1-13 0ZM8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0Zm.75 4.75a.75.75 0 0 0-1.5 0v3.5a.75.75 0 0 0 .37.65l2.5 1.5a.75.75 0 1 0 .76-1.29L8.75 7.82V4.75Z"></path></svg>',
+    pulse: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2c.306 0 .582.187.696.471L10 10.731l1.304-3.26A.751.751 0 0 1 12 7h3.25a.75.75 0 0 1 0 1.5h-2.742l-1.812 4.528a.751.751 0 0 1-1.392 0L6 4.77 4.696 8.03A.75.75 0 0 1 4 8.5H.75a.75.75 0 0 1 0-1.5h2.742l1.812-4.529A.751.751 0 0 1 6 2Z"></path></svg>',
     doc: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"></path></svg>',
     board: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75C0 1.784.784 1 1.75 1ZM1.5 2.75v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25Z"></path></svg>',
     bookmark: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2.75C3 1.784 3.784 1 4.75 1h6.5c.966 0 1.75.784 1.75 1.75v11.5a.75.75 0 0 1-1.227.579L8 11.722l-3.773 3.107A.751.751 0 0 1 3 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.91l3.023-2.489a.75.75 0 0 1 .954 0l3.023 2.49V2.75a.25.25 0 0 0-.25-.25Z"></path></svg>',
@@ -303,7 +343,8 @@ export function renderSidebarNavHtml({
     overview,
     selected: rawSelected,
     collapsedSectionIds = new Set(),
-    collapsedDocIds = new Set(),
+    expandedDocIds = null,
+    collapsedDocIds = null,
 }) {
     if (!overview) return "";
 
@@ -336,7 +377,7 @@ export function renderSidebarNavHtml({
         <div class="workstream-top-nav">
             <button type="button" class="nav-item${isHomeActive ? " active" : ""}${homePresenceHtml ? " has-trailing" : ""}" id="noodle-home-btn" data-select-kind="overview" data-select-id="${esc(overviewId || "")}" data-select-title="${esc(noodleTitle)}" title="${esc(noodleTitle)}"${isHomeActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
-                    <span class="nav-row-icon noodle-book-icon" aria-hidden="true">${svgIcons.book}</span>
+                    <span class="nav-row-icon noodle-home-icon" aria-hidden="true">${svgIcons.home}</span>
                     <span class="nav-item-title" id="header-title">${esc(noodleTitle)}</span>
                 </span>
                 <span class="nav-item-trailing" id="home-presence-slot">${homePresenceHtml}</span>
@@ -352,7 +393,7 @@ export function renderSidebarNavHtml({
             </button>
             <button type="button" class="nav-item${statusUpdates.length > 0 ? " has-trailing" : ""}${isUpdatesActive ? " active" : ""}" id="nav-updates-btn" data-select-kind="updates" data-select-title="Updates" title="Updates"${isUpdatesActive ? ' aria-current="page"' : ""}>
                 <span class="nav-item-label">
-                    <span class="nav-row-icon" aria-hidden="true">${svgIcons.activity}</span>
+                    <span class="nav-row-icon" aria-hidden="true">${svgIcons.pulse}</span>
                     <span class="nav-item-title">Updates</span>
                 </span>
                 <span class="nav-item-trailing">
@@ -373,7 +414,7 @@ export function renderSidebarNavHtml({
                 : renderPresencePills(participationsByDoc.get(item.id) || []);
             return `
                 <button type="button" class="nav-item${isStarredRowActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:calc(32px + 0 * 12px)" data-starred-item="true" data-select-kind="${esc(item.selectKind)}" data-select-id="${esc(item.id)}" data-select-type="${esc(item.pageType)}" data-select-title="${esc(item.title)}" title="${esc(item.title)}"${isStarredRowActive ? ' aria-current="page"' : ""}>
-                    <span class="nav-item-label">
+                    <span class="nav-item-label leaf-page-label">
                         <span class="nav-item-title">${esc(item.title)}</span>
                     </span>
                     <span class="nav-item-trailing">${presenceHtml}</span>
@@ -406,6 +447,10 @@ export function renderSidebarNavHtml({
         list.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     }
 
+    const activeAncestorDocIds = (selected.kind === "doc" && selected.id)
+        ? new Set(collectContainerChainForDoc(docs, selected.id).docIds)
+        : new Set();
+
     const pagesParts = [];
     const visited = new Set();
     function renderDocTree(parentId, depth) {
@@ -418,7 +463,12 @@ export function renderSidebarNavHtml({
             const pageType = doc.type || "document";
             const presenceHtml = renderPresencePills(participationsByDoc.get(doc.id) || []);
             const hasSubPages = (byParent.get(doc.id) || []).length > 0;
-            const isDocCollapsed = hasSubPages && collapsedDocIds.has(doc.id);
+            const isExplicitlyCollapsed = collapsedDocIds instanceof Set && collapsedDocIds.has(doc.id);
+            const isExplicitlyExpanded = expandedDocIds instanceof Set && expandedDocIds.has(doc.id);
+            const isDocExpanded = isExplicitlyCollapsed
+                ? false
+                : (isExplicitlyExpanded || activeAncestorDocIds.has(doc.id));
+            const isDocCollapsed = hasSubPages && !isDocExpanded;
             const paddingLeftStyle = `calc(32px + ${depth} * 12px)`;
             const toggleLeftStyle = `calc(6px + ${depth} * 12px)`;
             const docTitle = doc.title || "Untitled";
@@ -433,7 +483,7 @@ export function renderSidebarNavHtml({
                         </button>
                     ` : ""}
                     <button type="button" class="nav-item${isActive ? " active" : ""}${presenceHtml ? " has-trailing" : ""}" style="padding-left:${paddingLeftStyle}" data-select-kind="doc" data-select-id="${esc(doc.id)}" data-select-type="${esc(pageType)}" data-select-title="${esc(docTitle)}" title="${esc(docTitle)}"${isActive ? ' aria-current="page"' : ""}>
-                        <span class="nav-item-label">
+                        <span class="nav-item-label${hasSubPages ? "" : " leaf-page-label"}">
                             <span class="nav-item-title">${esc(docTitle)}</span>
                         </span>
                         <span class="nav-item-trailing">${presenceHtml}</span>
@@ -462,6 +512,15 @@ export function renderSidebarNavHtml({
         const isSectionActive = isSectionSelected && (selected.source ? selected.source === "pages" : true);
         const sectionTitle = section.title || "Untitled section";
         const sectionPresenceHtml = renderPresencePills(participationsByDoc.get(section.id) || []);
+        const rawTargetDate = section.target_date ?? section.targetDate ?? null;
+        const statusLabel = section.status ? formatSectionStatusLabel(section.status) : "";
+        const dateLabel = rawTargetDate ? formatSectionTargetDate(rawTargetDate) : "";
+        const subtitleParts = [
+            statusLabel ? `<span>${esc(statusLabel)}</span>` : "",
+            statusLabel && dateLabel ? '<span aria-hidden="true"> &middot; </span>' : "",
+            dateLabel ? `<time datetime="${esc(String(rawTargetDate))}">${esc(dateLabel)}</time>` : "",
+        ].join("");
+        const subtitleHtml = subtitleParts ? `<span class="nav-section-subtitle">${subtitleParts}</span>` : "";
         const toggleLabel = `${isCollapsed ? "Expand" : "Collapse"} ${sectionTitle}`;
         const addInSectionLabel = `New page in ${sectionTitle}`;
 
@@ -470,10 +529,13 @@ export function renderSidebarNavHtml({
                 <button type="button" class="nav-section-toggle" data-toggle-section-id="${esc(section.id)}" aria-expanded="${String(!isCollapsed)}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">
                     ${isCollapsed ? svgIcons.chevronRight : svgIcons.chevronDown}
                 </button>
-                <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
+                <button type="button" class="nav-section-header${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}${sectionPresenceHtml ? " has-trailing" : ""}" data-select-kind="section" data-select-id="${esc(section.id)}" data-select-title="${esc(sectionTitle)}" title="${esc(sectionTitle)}"${isSectionActive ? ' aria-current="page"' : ""}>
                     <span class="nav-section-left">
                         <span class="bookmark-dot${colorClass}" aria-hidden="true">${svgIcons.bookmark}</span>
-                        <span class="nav-item-title">${esc(sectionTitle)}</span>
+                        <span class="nav-section-label">
+                            <span class="nav-section-title">${esc(sectionTitle)}</span>
+                            ${subtitleHtml}
+                        </span>
                     </span>
                     <span class="nav-item-trailing">${sectionPresenceHtml}</span>
                 </button>
@@ -637,10 +699,10 @@ export function syncSidebarCollapsedDom({ sidebar, sidebarCollapseBtn, sidebarEx
 }
 
 function renderPageHeaderIcon(kind, pageType) {
-    if (kind === "overview") return svgIcons.book;
+    if (kind === "overview") return svgIcons.home;
     if (kind === "section") return svgIcons.bookmark;
     if (kind === "decision" || kind === "decisions") return svgIcons.scale;
-    if (kind === "updates" || kind === "status_update") return svgIcons.activity;
+    if (kind === "updates" || kind === "status_update") return svgIcons.pulse;
     if (pageType === "html" || ["corkboard", "doodle"].includes(pageType)) return svgIcons.board;
     return svgIcons.doc;
 }
@@ -1299,7 +1361,9 @@ function initViewerApp() {
         hydratedSelection: false,
         hydratedTreeNoodleKey: null,
         collapsedSectionIds: new Set(),
+        expandedDocIds: new Set(),
         collapsedDocIds: new Set(),
+        lastAutoExpandedSelectionKey: null,
         userToggledSidebar: false,
         pendingSelectionSync: false,
         loadedContentKey: null,
@@ -1698,10 +1762,42 @@ function initViewerApp() {
         writeIdSetToStorage(`noodle-canvas-collapsed-sections:${scope}`, state.collapsedSectionIds);
     }
 
-    function persistCollapsedDocs() {
+    function persistDocExpansion() {
         const scope = getNoodleStorageScope();
         if (!scope) return;
+        writeIdSetToStorage(`noodle-canvas-expanded-docs:${scope}`, state.expandedDocIds);
         writeIdSetToStorage(`noodle-canvas-collapsed-docs:${scope}`, state.collapsedDocIds);
+    }
+
+    function autoExpandAncestorsForSelection(selection, docs = state.overview?.docs) {
+        if (!selection) return;
+        const selectionKey = `${selection.kind || ""}:${selection.id || ""}`;
+        if (state.lastAutoExpandedSelectionKey === selectionKey) return;
+        state.lastAutoExpandedSelectionKey = selectionKey;
+
+        let changedSections = false;
+        let changedDocs = false;
+        if (selection.kind === "section" && selection.id) {
+            if (state.collapsedSectionIds.delete(selection.id)) {
+                changedSections = true;
+            }
+        } else if (selection.kind === "doc" && selection.id && Array.isArray(docs)) {
+            const chain = collectContainerChainForDoc(docs, selection.id);
+            for (const secId of chain.sectionIds) {
+                if (state.collapsedSectionIds.delete(secId)) changedSections = true;
+            }
+            for (const docId of chain.docIds) {
+                if (!state.expandedDocIds.has(docId)) {
+                    state.expandedDocIds.add(docId);
+                    changedDocs = true;
+                }
+                if (state.collapsedDocIds.delete(docId)) {
+                    changedDocs = true;
+                }
+            }
+        }
+        if (changedSections) persistCollapsedSections();
+        if (changedDocs) persistDocExpansion();
     }
 
     function hydrateCollapsedTreeState(overview, forceReset = false) {
@@ -1709,24 +1805,17 @@ function initViewerApp() {
         const isNewScope = scope && state.hydratedTreeNoodleKey !== scope;
         if (isNewScope) {
             state.hydratedTreeNoodleKey = scope;
+            state.lastAutoExpandedSelectionKey = null;
             state.collapsedSectionIds = readIdSetFromStorage(`noodle-canvas-collapsed-sections:${scope}`);
+            state.expandedDocIds = readIdSetFromStorage(`noodle-canvas-expanded-docs:${scope}`);
             state.collapsedDocIds = readIdSetFromStorage(`noodle-canvas-collapsed-docs:${scope}`);
         } else if (!scope && forceReset) {
+            state.lastAutoExpandedSelectionKey = null;
             state.collapsedSectionIds = new Set();
+            state.expandedDocIds = new Set();
             state.collapsedDocIds = new Set();
-        }
-        if ((isNewScope || forceReset) && overview?.requestedDocumentId) {
-            const chain = collectContainerChainForDoc(overview.docs, overview.requestedDocumentId);
-            let changedSections = false;
-            let changedDocs = false;
-            for (const secId of chain.sectionIds) {
-                if (state.collapsedSectionIds.delete(secId)) changedSections = true;
-            }
-            for (const docId of chain.docIds) {
-                if (state.collapsedDocIds.delete(docId)) changedDocs = true;
-            }
-            if (changedSections) persistCollapsedSections();
-            if (changedDocs) persistCollapsedDocs();
+        } else if (forceReset) {
+            state.lastAutoExpandedSelectionKey = null;
         }
     }
 
@@ -1738,6 +1827,7 @@ function initViewerApp() {
             overview,
             selected: state.selected,
             collapsedSectionIds: state.collapsedSectionIds,
+            expandedDocIds: state.expandedDocIds,
             collapsedDocIds: state.collapsedDocIds,
         });
         if (state.sidebarSignature === nextHtml) return;
@@ -3280,6 +3370,7 @@ function initViewerApp() {
                 }
             }
 
+            autoExpandAncestorsForSelection(state.selected, overview.docs);
             buildSidebar();
             if (state.selected && (state.selected.kind === "doc" || state.selected.kind === "overview")) {
                 syncStarPageButton(state.selected.id || null, state.selected.kind);
@@ -3337,6 +3428,7 @@ function initViewerApp() {
         state.selected = { kind, id, pageType, title, ...(source ? { source } : {}) };
         state.pendingSelectionSync = true;
         state.loadedContentKey = null;
+        autoExpandAncestorsForSelection(state.selected, state.overview.docs);
         updatePageHeaderFrame({
             title,
             kind,
@@ -3408,19 +3500,31 @@ function initViewerApp() {
                 const parentRecord = existingDocs.find((d) => d?.id === parentDocumentId);
                 let changedSections = false;
                 let changedDocs = false;
-                if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
-                if (state.collapsedDocIds.delete(parentDocumentId)) changedDocs = true;
+                if (parentRecord?.type === "section") {
+                    if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
+                } else {
+                    if (state.collapsedSectionIds.delete(parentDocumentId)) changedSections = true;
+                    if (!state.expandedDocIds.has(parentDocumentId)) {
+                        state.expandedDocIds.add(parentDocumentId);
+                        changedDocs = true;
+                    }
+                    if (state.collapsedDocIds.delete(parentDocumentId)) changedDocs = true;
+                }
                 if (parentRecord) {
                     const chain = collectContainerChainForDoc(existingDocs, parentDocumentId);
                     for (const secId of chain.sectionIds) {
                         if (state.collapsedSectionIds.delete(secId)) changedSections = true;
                     }
                     for (const docId of chain.docIds) {
+                        if (!state.expandedDocIds.has(docId)) {
+                            state.expandedDocIds.add(docId);
+                            changedDocs = true;
+                        }
                         if (state.collapsedDocIds.delete(docId)) changedDocs = true;
                     }
                 }
                 if (changedSections) persistCollapsedSections();
-                if (changedDocs) persistCollapsedDocs();
+                if (changedDocs) persistDocExpansion();
             }
 
             if (createdId) {
@@ -3647,12 +3751,15 @@ function initViewerApp() {
         if (docToggle) {
             const docId = docToggle.getAttribute("data-toggle-doc-children");
             if (docId) {
-                if (state.collapsedDocIds.has(docId)) {
-                    state.collapsedDocIds.delete(docId);
-                } else {
+                const currentlyExpanded = docToggle.getAttribute("aria-expanded") === "true";
+                if (currentlyExpanded) {
+                    state.expandedDocIds.delete(docId);
                     state.collapsedDocIds.add(docId);
+                } else {
+                    state.collapsedDocIds.delete(docId);
+                    state.expandedDocIds.add(docId);
                 }
-                persistCollapsedDocs();
+                persistDocExpansion();
                 buildSidebar();
             }
             return;

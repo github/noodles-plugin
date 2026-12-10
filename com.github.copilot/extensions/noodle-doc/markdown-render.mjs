@@ -504,6 +504,8 @@ export function renderMarkdownToHtml(
     let bqOpenIdx = -1;
     let bqStartLine = -1;
     let bqEndLine = -1;
+    let bqParagraph = [];
+    let bqHasParagraph = false;
     let paragraph = [];
     let paragraphStartLine = -1;
     let paragraphEndLine = -1;
@@ -576,8 +578,20 @@ export function renderMarkdownToHtml(
         current.liOpen = true;
     }
 
+    function flushBlockquoteParagraph() {
+        if (bqParagraph.length > 0) {
+            html.push(`<p>${renderInlineMarkdown(bqParagraph.join("\n"), inlineOpts)}</p>`);
+            bqParagraph = [];
+            bqHasParagraph = true;
+        }
+    }
+
     function closeBlockquote() {
         if (inBlockquote) {
+            flushBlockquoteParagraph();
+            if (!bqHasParagraph) {
+                html.push("<p></p>");
+            }
             html.push("</blockquote>");
             if (includeBlockLines && bqOpenIdx >= 0) {
                 html[bqOpenIdx] = `<blockquote${blockLineAttrs(bqStartLine, bqEndLine)}>`;
@@ -586,6 +600,8 @@ export function renderMarkdownToHtml(
             bqOpenIdx = -1;
             bqStartLine = -1;
             bqEndLine = -1;
+            bqParagraph = [];
+            bqHasParagraph = false;
         }
     }
 
@@ -687,11 +703,17 @@ export function renderMarkdownToHtml(
             if (!inBlockquote) {
                 bqOpenIdx = html.length;
                 bqStartLine = i;
+                bqParagraph = [];
+                bqHasParagraph = false;
                 html.push("<blockquote>");
                 inBlockquote = true;
             }
             bqEndLine = i;
-            html.push(`<p>${renderInlineMarkdown(bqMatch[1], inlineOpts)}</p>`);
+            if (bqMatch[1].trim() === "") {
+                flushBlockquoteParagraph();
+            } else {
+                bqParagraph.push(bqMatch[1].trim());
+            }
             continue;
         } else {
             closeBlockquote();
