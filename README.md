@@ -67,14 +67,13 @@ Check the connection under **Customize > Installed**.
 claude plugin marketplace add https://github.com/github/noodles-plugin.git && claude plugin install noodles@github-noodles
 ```
 
-Start Claude Code from a shell with your authorized GitHub token:
+Claude Code gets your token from the GitHub CLI each time it connects, so
+sign in with `gh` and add the Noodles scope as described in
+[Authorization](#authorization). You don't need to set `GITHUB_PAT`.
 
-```sh
-export GITHUB_PAT="$(gh auth token --hostname github.com)"
-claude
-```
-
-Use `/mcp` in Claude Code to check the connection.
+Use `/mcp` in Claude Code to check the connection. If `gh` isn't installed or
+signed in, `noodles-remote` fails to connect. If its credential lacks
+`write:noodles`, Noodles tool calls fail.
 
 ### Pi
 

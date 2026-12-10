@@ -42,7 +42,7 @@ test("plugin manifests expose the skill, Canvas, and hosted MCP server", async (
             "noodles-remote": {
                 ...remote,
                 type: "http",
-                headers: { Authorization: "Bearer ${GITHUB_PAT}" },
+                headersHelper: `printf '{"Authorization":"Bearer %s"}' "$(gh auth token -h github.com)"`,
             },
         },
     });
