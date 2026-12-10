@@ -657,7 +657,7 @@ export function renderHtmlPageView({
     if (viewMode === "code") {
         return [
             '<div id="doc-inline-banner" class="full-bleed-banner-slot"></div>',
-            `<div class="html-code-view" role="region" aria-label="HTML source code"><pre class="html-code-pre"><code class="html-code-content">${esc(html ?? "")}</code></pre></div>`,
+            `<div class="html-code-view" tabindex="0" role="region" aria-label="HTML source code"><pre class="html-code-pre"><code class="html-code-content">${esc(html ?? "")}</code></pre></div>`,
         ].join("");
     }
     const revNum = Number(frameRev) || 0;
@@ -777,9 +777,19 @@ export function computeDoodleBounds(board) {
         maxY = 480;
     }
 
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
     const width = Math.max(120, maxX - minX);
     const height = Math.max(80, maxY - minY);
-    return { minX, minY, maxX: minX + width, maxY: minY + height, width, height, isEmpty: false };
+    return {
+        minX: centerX - width / 2,
+        minY: centerY - height / 2,
+        maxX: centerX + width / 2,
+        maxY: centerY + height / 2,
+        width,
+        height,
+        isEmpty: false,
+    };
 }
 
 export function fitDoodleViewport(bounds, viewportWidth, viewportHeight, padding = 48) {
@@ -911,6 +921,26 @@ export function renderDoodleHtml(board) {
         '<g class="doodle-camera" id="doodle-camera" transform="translate(0, 0) scale(1)">',
     ];
 
+    const filledSections = shapes
+        .filter((s) => s?.kind === "section" && safeSvgPaint(s.fill ?? s.color, ""))
+        .map((s) => ({
+            x: Number(s.box?.x ?? s.x ?? 0),
+            y: Number(s.box?.y ?? s.y ?? 0),
+            w: Number(s.box?.width ?? s.width ?? 140),
+            h: Number(s.box?.height ?? s.height ?? 60),
+            fill: safeSvgPaint(s.fill ?? s.color, ""),
+        }));
+
+    function findEnclosingSectionFill(px, py) {
+        let match = "";
+        for (const sec of filledSections) {
+            if (px >= sec.x && px <= sec.x + sec.w && py >= sec.y && py <= sec.y + sec.h) {
+                match = sec.fill;
+            }
+        }
+        return match;
+    }
+
     function emitShape(s) {
         if (!s || typeof s !== "object") return;
         const sx = Number(s.box?.x ?? s.x ?? 0);
@@ -926,7 +956,6 @@ export function renderDoodleHtml(board) {
                 : "var(--bg-default)";
         const customHexFill = safeSvgPaint(s.fill ?? s.color, "");
         const fill = customHexFill || defaultFill;
-        const labelFill = pickShapeLabelFill(customHexFill, kind);
         const stroke = safeSvgPaint(s.stroke ?? s.borderColor, "var(--border-default)");
         const dash = isSection || s.line?.dashed ? ' stroke-dasharray="5,4"' : "";
         const label = s.label !== undefined ? String(s.label) : (isSection ? "Section" : "");
@@ -950,9 +979,13 @@ export function renderDoodleHtml(board) {
         }
 
         if (kind === "text") {
+            const tx = sx + sw / 2;
+            const ty = sy + sh / 2 + 4;
+            const textBackdropFill = customHexFill || findEnclosingSectionFill(tx, ty);
+            const textFill = pickShapeLabelFill(textBackdropFill, "text");
             svgParts.push(
                 `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
-                `<text x="${sx + sw / 2}" y="${sy + sh / 2 + 4}" text-anchor="middle" fill="var(--fg-default)" font-size="13" font-weight="500">${esc(label)}</text>`,
+                `<text x="${tx}" y="${ty}" text-anchor="middle" fill="${textFill}" font-size="13" font-weight="500">${esc(label)}</text>`,
                 "</g>",
             );
             return;
@@ -995,10 +1028,15 @@ export function renderDoodleHtml(board) {
             }
         }
 
+        const labelX = sx + sw / 2;
+        const labelFill = kind === "actor"
+            ? pickShapeLabelFill(findEnclosingSectionFill(labelX, labelY), "text")
+            : pickShapeLabelFill(customHexFill || (isSection ? "" : findEnclosingSectionFill(labelX, labelY)), kind);
+
         svgParts.push(
             `<g class="doodle-shape" data-shape-id="${esc(s.id || "")}">`,
             shapeGraphic,
-            label ? `<text x="${sx + sw / 2}" y="${labelY}" text-anchor="middle" fill="${labelFill}" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(label)}</text>` : "",
+            label ? `<text x="${labelX}" y="${labelY}" text-anchor="middle" fill="${labelFill}" font-size="12" font-weight="${isSection ? 600 : 500}">${esc(label)}</text>` : "",
             "</g>",
         );
     }
@@ -1228,6 +1266,7 @@ function initViewerApp() {
         overview: null,
         activeTargetUrl: "",
         selected: null,
+        confirmedSelection: null,
         confirmedPassage: null,
         doc: null,
         htmlDoc: null,
@@ -1555,11 +1594,18 @@ function initViewerApp() {
             els.selectionAddToChatBtn.disabled = tooLong;
             const labelSpan = els.selectionAddToChatBtn.querySelector("span");
             if (tooLong) {
-                if (labelSpan) labelSpan.textContent = "Too long for chat";
+                if (labelSpan) labelSpan.textContent = "Over 4,000-char limit";
                 els.selectionAddToChatBtn.setAttribute("title", "Selection exceeds the 4,000-character chat attachment limit. Use Copy Markdown quote instead.");
             } else {
                 if (labelSpan) labelSpan.textContent = "Add to chat";
                 els.selectionAddToChatBtn.removeAttribute("title");
+            }
+            if (els.selectionCopyQuoteBtn && !els.selectionCopyQuoteBtn.classList.contains("is-copied")) {
+                const copyLabel = tooLong
+                    ? "Copy Markdown quote (selection exceeds 4,000-character chat attachment limit)"
+                    : "Copy Markdown quote";
+                els.selectionCopyQuoteBtn.setAttribute("aria-label", copyLabel);
+                els.selectionCopyQuoteBtn.setAttribute("title", copyLabel);
             }
         }
         positionSelectionPill(resolved.range);
@@ -1776,6 +1822,12 @@ function initViewerApp() {
                         body: JSON.stringify(entry.payload),
                     });
                     if (entry.epoch === targetEpoch) {
+                        state.confirmedSelection = {
+                            kind: entry.payload.kind,
+                            ...(entry.payload.id ? { id: entry.payload.id } : {}),
+                            ...(entry.payload.pageType ? { pageType: entry.payload.pageType } : {}),
+                            ...(entry.payload.title ? { title: entry.payload.title } : {}),
+                        };
                         state.confirmedPassage = entry.payload.selectedPassage
                             ? { ...entry.payload.selectedPassage }
                             : null;
@@ -1850,14 +1902,19 @@ function initViewerApp() {
                 }
                 : null;
             state.confirmedPassage = restoredPassage;
-            state.selected = {
+            const baseSelected = {
                 kind: active.kind,
                 id: active.id || active.document_id || active.section_id || active.decision_id || active.status_update_id || null,
                 pageType: active.pageType || active.page_type || (active.kind === "section" ? "section" : "document"),
                 title: active.title || "",
+            };
+            state.confirmedSelection = { ...baseSelected };
+            state.selected = {
+                ...baseSelected,
                 ...(restoredPassage ? { selectedPassage: restoredPassage } : {}),
             };
         } else if (overview.requestedDocumentId) {
+            state.confirmedSelection = null;
             state.confirmedPassage = null;
             const matchedRequested = Array.isArray(overview.docs)
                 ? overview.docs.find((d) => d?.id === overview.requestedDocumentId)
@@ -1878,6 +1935,7 @@ function initViewerApp() {
                 };
             }
         } else {
+            state.confirmedSelection = null;
             state.confirmedPassage = null;
             state.selected = {
                 kind: "overview",
@@ -2970,6 +3028,7 @@ function initViewerApp() {
                 resetSelectionSyncForTargetChange();
                 hideSelectionPill();
                 setMainPaneFullBleed(false);
+                state.confirmedSelection = null;
                 state.confirmedPassage = null;
                 syncHeaderSelectionChip();
                 state.isEditing = false;
@@ -3441,14 +3500,22 @@ function initViewerApp() {
     }
 
     async function handleClearAttachedSelection() {
-        if (!state.confirmedPassage || !state.contentCommitted || !state.activeTargetUrl || !state.selected) return;
+        const confirmedBase = state.confirmedSelection || state.selected;
+        if (!state.confirmedPassage || !state.activeTargetUrl || !confirmedBase) return;
         const originEpoch = targetEpoch;
-        const { selectedPassage: _removed, ...restSelected } = state.selected;
-        state.selected = restSelected;
+        const { selectedPassage: _ignored, ...cleanBase } = confirmedBase;
+        if (
+            state.selected &&
+            state.selected.kind === cleanBase.kind &&
+            (state.selected.id || null) === (cleanBase.id || null)
+        ) {
+            const { selectedPassage: _removed, ...restSelected } = state.selected;
+            state.selected = restSelected;
+        }
         if (els.clearSelectionChipBtn) els.clearSelectionChipBtn.disabled = true;
         setSyncState("syncing", "Saving");
         try {
-            await notifySelection(state.selected);
+            await notifySelection(cleanBase);
             if (originEpoch !== targetEpoch) return;
             setSyncState("", "Live");
         } catch {
@@ -3994,6 +4061,7 @@ function initViewerApp() {
                     state.overview = null;
                     state.activeTargetUrl = "";
                     state.selected = null;
+                    state.confirmedSelection = null;
                     state.confirmedPassage = null;
                     syncHeaderSelectionChip();
                     state.contentCommitted = false;

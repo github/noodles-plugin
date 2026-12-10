@@ -3777,7 +3777,7 @@ test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards
         viewMode: "code",
     });
     assert.doesNotMatch(codeMarkup, /<iframe/);
-    assert.match(codeMarkup, /class="html-code-view"/);
+    assert.match(codeMarkup, /class="html-code-view" tabindex="0"/);
     assert.match(codeMarkup, /&lt;h1&gt;Metrics &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;&lt;\/h1&gt;/);
 });
 
@@ -3821,16 +3821,25 @@ test("Doodle viewport math, zoom clamping/stepping, fit-to-view centering, and c
     assert.ok(largeFit.zoom < 1 && largeFit.zoom >= DOODLE_MIN_ZOOM);
     assert.equal(largeFit.zoom, Math.min((800 - 100) / 2000, (600 - 100) / 1200));
 
-    // Point-only and empty drawing shapes do not synthesize a (0, 0) box origin.
+    // Point-only and empty drawing shapes do not synthesize a (0, 0) box origin, and minimum bounds expand symmetrically.
     const pointOnlyBounds = computeDoodleBounds({
         shapes: [
             { id: "empty-stroke", kind: "drawing", points: [] },
-            { id: "stroke-1", kind: "drawing", points: [{ x: 1000, y: 800 }, { x: 1120, y: 860 }] },
+            { id: "stroke-1", kind: "drawing", points: [{ x: 1000, y: 800 }, { x: 1120, y: 880 }] },
         ],
         connectors: [],
     });
     assert.equal(pointOnlyBounds.minX, 1000);
     assert.equal(pointOnlyBounds.minY, 800);
+
+    const singlePointFit = fitDoodleViewport(
+        computeDoodleBounds({ shapes: [{ id: "pt", kind: "drawing", points: [{ x: 1000, y: 800 }] }], connectors: [] }),
+        800,
+        600,
+    );
+    assert.equal(singlePointFit.zoom, 1);
+    assert.equal(1000 * singlePointFit.zoom + singlePointFit.panX, 400);
+    assert.equal(800 * singlePointFit.zoom + singlePointFit.panY, 300);
 
     // Connector outline clipping lands on shape perimeter rather than center, and custom fills use WCAG relative contrast.
     const targetRect = { kind: "rectangle", box: { x: 200, y: 100, width: 100, height: 60 } };
@@ -4112,6 +4121,80 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
     assert.equal(app.source("panel-sel").selectedPassage, undefined);
 });
 
+test("GET /api/html-preview enforces isolated previewToken, strict HTTP CSP/sandbox headers, HTML5 doctype, and target-switch cache safety", async (t) => {
+    const htmlDocId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    const specDocId = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+    let htmlLegacySource = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><html><body>Legacy</body></html>';
+
+    const server = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(noodleUrl),
+        apiClient: {
+            fetchNoodleOverview: async () => ({
+                owner: "example-org",
+                number: 42,
+                ownerType: "organization",
+                noodle: { id: "n1", number: 42, title: "T", overview_document_id: null },
+                docs: [],
+                decisions: [],
+                statusUpdates: [],
+                agentParticipations: [],
+                starred_document_ids: [],
+            }),
+            fetchDoc: async (_target, id, pageType) => {
+                if (pageType === "html" || id === htmlDocId) {
+                    return {
+                        kind: "html",
+                        document: { id: htmlDocId, title: "Metrics", html: htmlLegacySource, base_sequence: "4" },
+                    };
+                }
+                return { kind: "document", document: { id, title: "Doc", markdown: "Hi", base_sequence: "1" } };
+            },
+        },
+    });
+    t.after(() => server.close());
+
+    const rootRes = await fetch(`${server.origin}/`);
+    assert.equal(rootRes.status, 200);
+    assert.equal(rootRes.headers.get("content-security-policy"), "frame-src 'self'; object-src 'none'; base-uri 'self';");
+
+    const htmlDocApiRes = await fetch(`${server.origin}/api/doc?id=${htmlDocId}&type=html`, {
+        headers: { [canvasTokenHeader]: server.token },
+    });
+    assert.equal(htmlDocApiRes.status, 200);
+    const htmlDocApiJson = await htmlDocApiRes.json();
+    assert.match(htmlDocApiJson.previewUrl, /^\/api\/html-preview\?id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb&preview_token=[0-9a-f]{64}&rev=4$/);
+
+    const extractedPreviewToken = new URL(htmlDocApiJson.previewUrl, server.origin).searchParams.get("preview_token");
+    assert.notEqual(extractedPreviewToken, server.token, "previewToken must be distinct from the Canvas auth token");
+
+    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}`)).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}&preview_token=${"0".repeat(64)}`)).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}&preview_token=${server.token}`)).status, 403);
+
+    assert.equal((await fetch(`${server.origin}/api/noodle`, {
+        headers: { [canvasTokenHeader]: extractedPreviewToken },
+    })).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/doc?id=${specDocId}&type=document`, {
+        headers: { [canvasTokenHeader]: extractedPreviewToken },
+    })).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/select`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: extractedPreviewToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "overview" }),
+    })).status, 403);
+
+    const previewHttpRes = await fetch(`${server.origin}${htmlDocApiJson.previewUrl}`);
+    assert.equal(previewHttpRes.status, 200);
+    assert.equal(previewHttpRes.headers.get("content-type"), "text/html; charset=utf-8");
+    assert.equal(previewHttpRes.headers.get("content-security-policy"), htmlPreviewCsp);
+    assert.equal(previewHttpRes.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(previewHttpRes.headers.get("cache-control"), "no-store");
+    assert.equal(previewHttpRes.headers.get("x-content-type-options"), "nosniff");
+    const previewBodyText = await previewHttpRes.text();
+    assert.ok(previewBodyText.startsWith("<!DOCTYPE html><!DOCTYPE HTML PUBLIC"), "Controlled HTML5 doctype must precede legacy quirks-mode doctypes");
+    assert.doesNotMatch(previewBodyText, new RegExp(server.token));
+});
+
 test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + Preview/Code toggle, Doodle pan/zoom/fit controls, and text-selection-to-chat handoff", async (t) => {
     const chromeBin = await resolveBrowserBinary();
     if (!chromeBin || typeof WebSocket !== "function") {
@@ -4275,50 +4358,6 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         },
     });
     t.after(() => server.close());
-
-    // Verify parent / CSP header and /api/html-preview token isolation + HTTP headers directly over HTTP!
-    const rootRes = await fetch(`${server.origin}/`);
-    assert.equal(rootRes.status, 200);
-    assert.equal(rootRes.headers.get("content-security-policy"), "frame-src 'self'; object-src 'none'; base-uri 'self';");
-
-    const htmlDocApiRes = await fetch(`${server.origin}/api/doc?id=${htmlDocId}&type=html`, {
-        headers: { [canvasTokenHeader]: server.token },
-    });
-    assert.equal(htmlDocApiRes.status, 200);
-    const htmlDocApiJson = await htmlDocApiRes.json();
-    assert.match(htmlDocApiJson.previewUrl, /^\/api\/html-preview\?id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb&preview_token=[0-9a-f]{64}&rev=4$/);
-
-    const extractedPreviewToken = new URL(htmlDocApiJson.previewUrl, server.origin).searchParams.get("preview_token");
-    assert.notEqual(extractedPreviewToken, server.token, "previewToken must be distinct from the Canvas auth token");
-
-    // Missing or invalid preview_token (including the Canvas auth token itself) is rejected with 403
-    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}`)).status, 403);
-    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}&preview_token=${"0".repeat(64)}`)).status, 403);
-    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}&preview_token=${server.token}`)).status, 403);
-
-    // previewToken CANNOT authorize /api/noodle, /api/doc, or /api/select
-    assert.equal((await fetch(`${server.origin}/api/noodle`, {
-        headers: { [canvasTokenHeader]: extractedPreviewToken },
-    })).status, 403);
-    assert.equal((await fetch(`${server.origin}/api/doc?id=${specDocId}&type=document`, {
-        headers: { [canvasTokenHeader]: extractedPreviewToken },
-    })).status, 403);
-    assert.equal((await fetch(`${server.origin}/api/select`, {
-        method: "POST",
-        headers: { [canvasTokenHeader]: extractedPreviewToken, "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "overview" }),
-    })).status, 403);
-
-    // Valid previewUrl serves HTML with strict Content-Security-Policy + sandbox allow-scripts HTTP headers
-    const previewHttpRes = await fetch(`${server.origin}${htmlDocApiJson.previewUrl}`);
-    assert.equal(previewHttpRes.status, 200);
-    assert.equal(previewHttpRes.headers.get("content-type"), "text/html; charset=utf-8");
-    assert.equal(previewHttpRes.headers.get("content-security-policy"), htmlPreviewCsp);
-    assert.equal(previewHttpRes.headers.get("referrer-policy"), "no-referrer");
-    assert.equal(previewHttpRes.headers.get("cache-control"), "no-store");
-    assert.equal(previewHttpRes.headers.get("x-content-type-options"), "nosniff");
-    const previewBodyText = await previewHttpRes.text();
-    assert.doesNotMatch(previewBodyText, new RegExp(server.token));
 
     const { sendCdp, sessionId: cdpSession } = await openHeadlessChromiumPage(t, chromeBin, server.url);
 
@@ -4566,23 +4605,56 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     assert.equal(v.cmdFNotPrevented, true);
     assert.deepEqual(v.afterFit, v.initialDoodle);
 
-    // Broadcast an SSE background refresh while viewing the unchanged Doodle and verify pan/zoom is preserved!
-    server.broadcastEvent({ type: "refresh" });
-    const bgRefreshRes = await sendCdp("Runtime.evaluate", {
+    // Broadcast an SSE background refresh while viewing the unchanged Doodle (arming fetch observer BEFORE broadcast) and verify pan/zoom is preserved!
+    const bgRefreshObserverPromise = sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
         expression: `
             (async () => {
+                const origFetch = window.fetch.bind(window);
+                let sawOverviewRefresh = false;
+                window.fetch = async (input, init) => {
+                    const res = await origFetch(input, init);
+                    if (String(input).startsWith("/api/noodle")) {
+                        sawOverviewRefresh = true;
+                    }
+                    return res;
+                };
+                window.__noodleBgRefreshReady = true;
                 const deadline = performance.now() + 5000;
-                while (!document.getElementById("sync-status")?.hidden) {
-                    if (performance.now() > deadline) throw new Error("Timed out waiting for background refresh");
+                try {
+                    while (!sawOverviewRefresh) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for /api/noodle refresh start");
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
+                    while (!document.getElementById("sync-status")?.hidden) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for background refresh completion");
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                    }
                     await new Promise((resolve) => requestAnimationFrame(resolve));
+                    return Number(document.getElementById("doodle-viewport")?.getAttribute("data-zoom"));
+                } finally {
+                    window.fetch = origFetch;
                 }
-                await new Promise((resolve) => requestAnimationFrame(resolve));
-                return Number(document.getElementById("doodle-viewport")?.getAttribute("data-zoom"));
             })()
         `,
     }, cdpSession);
+    await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                while (!window.__noodleBgRefreshReady) {
+                    await new Promise((r) => requestAnimationFrame(r));
+                }
+                delete window.__noodleBgRefreshReady;
+                return true;
+            })()
+        `,
+    }, cdpSession);
+    server.broadcastEvent({ type: "refresh" });
+    const bgRefreshRes = await bgRefreshObserverPromise;
+    assert.equal(bgRefreshRes.exceptionDetails, undefined);
     assert.equal(bgRefreshRes.result.value, 1.25);
 
     // Step 3: Navigate to Markdown Doc, verify layout returns to 700px, select passage -> floating pill -> Add to chat -> server state + header chip -> clear!

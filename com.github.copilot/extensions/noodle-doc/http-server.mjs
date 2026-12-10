@@ -216,7 +216,7 @@ export async function startNoodleCanvasServer({
     function formatHtmlPreviewDocument(rawHtml) {
         const raw = String(rawHtml ?? "");
         const clean = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
-        return /^\s*<!doctype\b/i.test(clean) ? clean : `<!DOCTYPE html>${clean}`;
+        return `<!DOCTYPE html>${clean}`;
     }
 
     const server = createServer(async (req, res) => {
