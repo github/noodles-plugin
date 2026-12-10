@@ -2136,7 +2136,7 @@ button.feed-card:hover {
     margin-bottom: 0;
 }
 
-/* Sidebar Inline Rename, Context Menu & Section Delete Dialog */
+/* Sidebar Inline Rename & Context Menu */
 .nav-inline-rename-wrap {
     flex: 1 1 auto;
     width: 100%;
@@ -2164,8 +2164,7 @@ button.feed-card:hover {
     opacity: 0.65;
 }
 
-.sidebar-context-menu,
-.sidebar-submenu {
+.sidebar-context-menu {
     position: fixed;
     z-index: 50;
     min-width: 192px;
@@ -2178,11 +2177,6 @@ button.feed-card:hover {
     display: flex;
     flex-direction: column;
     gap: 2px;
-}
-
-.sidebar-submenu {
-    z-index: 55;
-    min-width: 168px;
 }
 
 .context-menu-item {
@@ -2203,8 +2197,7 @@ button.feed-card:hover {
     cursor: pointer;
 }
 
-.context-menu-item:hover:not(:disabled),
-.context-menu-item[aria-expanded="true"] {
+.context-menu-item:hover:not(:disabled) {
     background: var(--bg-inset);
 }
 
@@ -2219,15 +2212,6 @@ button.feed-card:hover {
     cursor: not-allowed;
 }
 
-.context-menu-item.is-danger {
-    color: var(--fg-danger);
-}
-
-.context-menu-item.is-danger:hover:not(:disabled),
-.context-menu-item.is-danger:focus-visible {
-    background: var(--bg-danger-subtle);
-}
-
 .context-menu-icon {
     display: inline-flex;
     align-items: center;
@@ -2238,10 +2222,6 @@ button.feed-card:hover {
     flex-shrink: 0;
 }
 
-.context-menu-item.is-danger .context-menu-icon {
-    color: inherit;
-}
-
 .context-menu-label {
     flex: 1 1 auto;
     min-width: 0;
@@ -2250,110 +2230,10 @@ button.feed-card:hover {
     text-overflow: ellipsis;
 }
 
-.context-menu-chevron {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    color: var(--fg-muted);
-    flex-shrink: 0;
-}
-
-.context-menu-check {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    color: var(--fg-default);
-    flex-shrink: 0;
-    visibility: hidden;
-}
-
-.context-menu-item[aria-checked="true"] .context-menu-check {
-    visibility: visible;
-}
-
 .context-menu-separator {
     height: 1px;
     margin: 4px 2px;
     background: var(--border-muted);
-}
-
-.color-swatch-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    display: inline-block;
-}
-
-.swatch-blue { background: #0969da; }
-.swatch-green { background: #1a7f37; }
-.swatch-yellow { background: #d29922; }
-.swatch-orange { background: #bc4c00; }
-.swatch-red { background: #cf222e; }
-.swatch-purple { background: #8250df; }
-.swatch-gray { background: #6e7781; }
-.swatch-none { border: 1.5px dashed var(--fg-muted); background: transparent; }
-
-.modal-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    background: rgba(27, 31, 36, 0.45);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-}
-
-.modal-dialog {
-    width: 100%;
-    max-width: 420px;
-    background: var(--bg-default);
-    color: var(--fg-default);
-    border: 1px solid var(--border-default);
-    border-radius: 12px;
-    box-shadow: 0 12px 32px rgba(31, 35, 40, 0.24);
-    padding: 18px 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.modal-title {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 600;
-    line-height: 1.35;
-}
-
-.modal-description {
-    margin: 0;
-    font-size: 13px;
-    color: var(--fg-muted);
-    line-height: 1.5;
-}
-
-.modal-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 4px;
-}
-
-.btn-danger {
-    color: #ffffff;
-    background: var(--fg-danger);
-    border-color: var(--fg-danger);
-}
-
-.btn-danger:hover:not(:disabled) {
-    opacity: 0.92;
-    background: var(--fg-danger);
 }
 
 @media (max-width: 680px) {

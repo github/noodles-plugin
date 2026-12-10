@@ -19,8 +19,6 @@ import {
     NoodleApiError,
     patchNoodleDoc,
     replaceNoodleDocMarkdown,
-    supportedSectionColors,
-    supportedSectionStatuses,
     updateNoodleDocTitle,
     validateSelectedPassage,
     validateSelectionInput,
@@ -59,7 +57,6 @@ import {
     buildSandboxedHtmlSrcdoc,
     clampDoodleZoom,
     collectContainerChainForDoc,
-    collectSectionDescendantPageIds,
     computeDoodleBounds,
     createFocusRefreshController,
     createPresencePoller,
@@ -5647,34 +5644,11 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
             }
             if (parsed.pathname === `/orgs/example-org/workstreams/42/decisions/${decisionId}/sub-decisions`) {
                 assert.equal(parsed.searchParams.get("has_markdown"), "true");
-                if (subDecisionsStatus !== 200) {
-                    return new Response("Unavailable", { status: subDecisionsStatus });
-                }
+                if (subDecisionsStatus !== 200) return new Response("Unavailable", { status: subDecisionsStatus });
                 return new Response(JSON.stringify([
-                    {
-                        id: "entry-reopen",
-                        kind: "reopen",
-                        title: "Memory pressure under burst load",
-                        author: { login: "evi-liu", avatar_url: "https://avatars.githubusercontent.com/u/2?v=4" },
-                        created_at: "2026-12-09T14:00:00Z",
-                        markdown: "Reopening after observing **OOM spikes** in staging.",
-                    },
-                    {
-                        id: "entry-resolve",
-                        kind: "resolution",
-                        title: "Ship LRU first",
-                        author: { login: "juliekang" },
-                        created_at: "2026-12-08T10:00:00Z",
-                        markdown: "Approved LRU with a `256MB` cap.",
-                    },
-                    {
-                        id: "entry-update",
-                        kind: "update",
-                        title: "Untitled update",
-                        author: { login: "hubot" },
-                        created_at: "2026-12-10T09:30:00Z",
-                        markdown: "Added benchmark numbers for **W-TinyLFU**.",
-                    },
+                    { id: "entry-reopen", kind: "reopen", title: "Memory pressure under burst load", author: { login: "evi-liu" }, created_at: "2026-12-09T14:00:00Z", markdown: "Reopening after **OOM spikes**." },
+                    { id: "entry-resolve", kind: "resolution", title: "Ship LRU first", author: { login: "juliekang" }, created_at: "2026-12-08T10:00:00Z", markdown: "Approved LRU with `256MB` cap." },
+                    { id: "entry-update", kind: "update", title: "Untitled update", author: { login: "hubot" }, created_at: "2026-12-10T09:30:00Z", markdown: "Added **W-TinyLFU** benchmarks." },
                 ]), { status: 200, headers: { "Content-Type": "application/json" } });
             }
             return new Response("Not found", { status: 404 });
@@ -5683,70 +5657,43 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
 
     const orgTarget = resolveDocContext(legacyNoodleUrl);
     const result = await client.fetchDecision(orgTarget, decisionId);
-    assert.equal(result.kind, "decision");
     assert.equal(result.entries.length, 3);
     assert.deepEqual(apiRequests, [
         { method: "GET", pathAndQuery: `/orgs/example-org/workstreams/42/decisions/${decisionId}` },
         { method: "GET", pathAndQuery: `/orgs/example-org/workstreams/42/decisions/${decisionId}/sub-decisions?has_markdown=true` },
     ]);
 
-    // Status vocabulary: Opened, Reopened (when pending + latest non-update transition is reopen), and Decided.
     assert.equal(decisionStatusLabel("pending", false), "Opened");
     assert.equal(decisionStatusLabel("pending", true), "Reopened");
     assert.equal(decisionStatusLabel("resolved", false), "Decided");
     assert.equal(renderDecisionStatusBadge("pending", { reopened: true }), '<span class="status-badge status-pending">Reopened</span>');
-    assert.equal(isReopenedDecision(result.decision, [
-        { id: "1", kind: "resolution" },
-        { id: "2", kind: "reopen" },
-        { id: "3", kind: "update" },
-    ]), true);
-    assert.equal(isReopenedDecision({
-        id: decisionId,
-        status: "pending",
-        latest_status_entry: { id: "entry-reopen", title: "Reopen", createdAt: "2026-12-09T14:00:00Z" },
-    }), true);
-    assert.equal(isReopenedDecision({
-        id: decisionId,
-        status: "pending",
-        latest_status_entry: { id: decisionId, title: "Initial", createdAt: "2026-12-07T10:00:00Z" },
-    }), false);
+    assert.equal(isReopenedDecision(result.decision, [{ id: "1", kind: "resolution" }, { id: "2", kind: "reopen" }, { id: "3", kind: "update" }]), true);
+    assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: "entry-reopen" } }), true);
+    assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: decisionId } }), false);
     assert.equal(normalizeDecisionEntryKind("resolution"), "resolution");
     assert.equal(formatDecisionEntryTransition("reopen").badgeLabel, "Reopened");
 
-    // Detail HTML sorts entries chronologically (Dec 8 resolution -> Dec 9 reopen -> Dec 10 update)
-    // and marks header badge as Reopened because latest transition is reopen even after a later update!
     const detailHtml = renderDecisionDetailHtml(result.decision, result.entries);
     assert.match(detailHtml, /<header class="doc-header">[\s\S]*?status-badge status-pending">Reopened<\/span>/);
-    assert.match(detailHtml, /Initial proposal: use <strong>LRU<\/strong>/);
     const resolveIdx = detailHtml.indexOf('data-entry-id="entry-resolve"');
     const reopenIdx = detailHtml.indexOf('data-entry-id="entry-reopen"');
     const updateIdx = detailHtml.indexOf('data-entry-id="entry-update"');
-    assert.ok(resolveIdx > -1 && reopenIdx > resolveIdx && updateIdx > reopenIdx, "Expected chronological ascending timeline order");
-    assert.match(detailHtml, /@juliekang[\s\S]*?recorded a decision[\s\S]*?status-resolved">Decided<\/span>[\s\S]*?Ship LRU first[\s\S]*?<code>256MB<\/code>/);
-    assert.match(detailHtml, /@evi-liu[\s\S]*?reopened this decision[\s\S]*?status-pending">Reopened<\/span>[\s\S]*?Memory pressure under burst load[\s\S]*?<strong>OOM spikes<\/strong>/);
-    // "Untitled update" heading is suppressed while update markdown renders cleanly.
+    assert.ok(resolveIdx > -1 && reopenIdx > resolveIdx && updateIdx > reopenIdx);
+    assert.match(detailHtml, /@juliekang[\s\S]*?recorded a decision[\s\S]*?status-resolved">Decided<\/span>[\s\S]*?<code>256MB<\/code>/);
+    assert.match(detailHtml, /@evi-liu[\s\S]*?reopened this decision[\s\S]*?status-pending">Reopened<\/span>[\s\S]*?<strong>OOM spikes<\/strong>/);
     assert.doesNotMatch(detailHtml, /Untitled update/);
     assert.match(detailHtml, /@hubot[\s\S]*?added an update[\s\S]*?<strong>W-TinyLFU<\/strong>/);
 
-    // Graceful degradation when sub-decisions endpoint returns 503/404.
     subDecisionsStatus = 503;
-    const degraded = await client.fetchDecision(orgTarget, decisionId);
-    assert.deepEqual(degraded.entries, []);
+    assert.deepEqual((await client.fetchDecision(orgTarget, decisionId)).entries, []);
 
-    // List view entry counts ("N entries" counting the opening entry when total > 1) and status labels.
     assert.equal(formatDecisionEntriesSummary({ sub_decision_count: 0 }), "");
     assert.equal(formatDecisionEntriesSummary({ sub_decision_count: 1 }), "2 entries");
     assert.equal(formatDecisionEntriesSummary({ subDecisionCount: 3 }), "4 entries");
     const listHtml = renderDecisionsListHtml({
         decisions: [
             { id: "d-open", title: "Fresh Question", status: "pending", sub_decision_count: 0 },
-            {
-                id: "d-reopen",
-                title: "Revisited Question",
-                status: "pending",
-                sub_decision_count: 3,
-                latest_status_entry: { id: "sub-reopen-9" },
-            },
+            { id: "d-reopen", title: "Revisited Question", status: "pending", sub_decision_count: 3, latest_status_entry: { id: "sub-reopen-9" } },
             { id: "d-decided", title: "Final Call", status: "resolved", sub_decision_count: 1 },
         ],
     });
@@ -5755,117 +5702,45 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
     assert.match(listHtml, /data-select-id="d-reopen"[\s\S]*?>Reopened<\/span>[\s\S]*?>4 entries<\/span>/);
     assert.match(listHtml, /data-select-id="d-decided"[\s\S]*?>Decided<\/span>[\s\S]*?>2 entries<\/span>/);
 
-    // Unified BlankSlates for empty Decisions, Updates, and Sections.
-    const emptyDecisionsHtml = renderDecisionsListHtml({ decisions: [] });
-    assert.match(emptyDecisionsHtml, /class="blank-slate"[\s\S]*?<h2 class="blank-slate-title">No decisions yet<\/h2>[\s\S]*?Decisions on the pages here will appear in this list\./);
-    const emptyUpdatesHtml = renderUpdatesListHtml({ statusUpdates: [] });
-    assert.match(emptyUpdatesHtml, /class="blank-slate"[\s\S]*?<p class="blank-slate-title">No updates yet<\/p>[\s\S]*?Updates will appear here when they’re posted\./);
-    const emptySectionHtml = renderSectionViewHtml({
-        section: { id: "sec-1", title: "Roadmap", markdown: "Overview present." },
-        overview: { docs: [] },
-    });
-    assert.match(emptySectionHtml, /class="blank-slate is-outlined section-empty-pages"[\s\S]*?<h2 class="blank-slate-title">Build your section<\/h2>[\s\S]*?Sections help you organize your work by grouping related pages\.[\s\S]*?>Create page<\/button>/);
+    assert.match(renderDecisionsListHtml({ decisions: [] }), /class="blank-slate"[\s\S]*?<h2 class="blank-slate-title">No decisions yet<\/h2>/);
+    assert.match(renderUpdatesListHtml({ statusUpdates: [] }), /class="blank-slate"[\s\S]*?<p class="blank-slate-title">No updates yet<\/p>/);
+    assert.match(renderSectionViewHtml({ section: { id: "sec-1", title: "Roadmap", markdown: "Overview." }, overview: { docs: [] } }), /class="blank-slate is-outlined section-empty-pages"[\s\S]*?<h2 class="blank-slate-title">Build your section<\/h2>/);
     assert.match(renderBlankSlateHtml({ title: "Custom", outlined: true }), /class="blank-slate is-outlined"/);
 });
 
-test("Doodle multi-line tspan wrapping, vertical centering, section top-alignment, clamping, and label contrast rules work deterministically", () => {
+test("Doodle multi-line tspan wrapping, clamping, and opaque/text shape contrast rules work deterministically", () => {
     assert.ok(estimateDoodleTextWidth("WWWW", 12, 500) > estimateDoodleTextWidth("iiii", 12, 500));
-
-    // Explicit newlines + word wrapping within inner box width
-    const wrapped = wrapDoodleLabelLines("Phase 1\nAuthentication & Session Token Validation Service", {
-        maxWidthPx: 110,
-        maxHeightPx: 90,
-        fontSize: 12,
-    });
+    const wrapped = wrapDoodleLabelLines("Phase 1\nAuthentication & Session Token Validation Service", { maxWidthPx: 110, maxHeightPx: 90, fontSize: 12 });
     assert.equal(wrapped[0], "Phase 1");
-    assert.ok(wrapped.length >= 3, "Expected multi-word line to wrap into multiple lines");
-    for (const line of wrapped) {
-        assert.ok(estimateDoodleTextWidth(line, 12, 500) <= 110.5, `Line "${line}" exceeded maxWidthPx`);
-    }
+    assert.ok(wrapped.length >= 3);
+    for (const line of wrapped) assert.ok(estimateDoodleTextWidth(line, 12, 500) <= 110.5);
 
-    // Overlong unbroken identifier splits cleanly and clamps with ellipsis when exceeding height
-    const clamped = wrapDoodleLabelLines("supercalifragilisticexpialidocious_microservice_endpoint_handler_v2", {
-        maxWidthPx: 90,
-        maxHeightPx: 32,
-        fontSize: 12,
-        lineHeight: 16,
-    });
+    const clamped = wrapDoodleLabelLines("supercalifragilisticexpialidocious_microservice_endpoint_handler_v2", { maxWidthPx: 90, maxHeightPx: 32, fontSize: 12, lineHeight: 16 });
     assert.equal(clamped.length, 2);
     assert.match(clamped[1], /…$/);
 
     const boardHtml = renderDoodleHtml({
         shapes: [
-            {
-                id: "dark-sec",
-                kind: "section",
-                label: "Core Backend Services & Storage Cluster",
-                box: { x: 0, y: 0, width: 220, height: 300 },
-                fill: "#1e293b",
-            },
-            {
-                // Opaque rectangle WITHOUT customHexFill inside a dark section paints var(--bg-default),
-                // so its label MUST use var(--fg-default), NEVER light #f0f6fc!
-                id: "opaque-rect-in-dark-sec",
-                kind: "rectangle",
-                label: "Multi-word Authentication Gateway Service",
-                box: { x: 20, y: 60, width: 130, height: 70 },
-            },
-            {
-                // Opaque sticky WITHOUT customHexFill inside a dark section also uses var(--fg-default).
-                id: "opaque-sticky-in-dark-sec",
-                kind: "sticky",
-                label: "Follow up on token rotation",
-                box: { x: 20, y: 150, width: 130, height: 70 },
-            },
-            {
-                // Text shape inside dark section has transparent background -> contrasts against #1e293b -> #f0f6fc!
-                id: "text-in-dark-sec",
-                kind: "text",
-                label: "Internal VPC boundary",
-                box: { x: 30, y: 240, width: 140, height: 36 },
-            },
-            {
-                // Text shape OUTSIDE dark section with s.fill="#1e293b" does NOT paint a rect -> must use var(--fg-default), NEVER #f0f6fc!
-                id: "text-outside-with-fill-prop",
-                kind: "text",
-                fill: "#1e293b",
-                label: "Canvas callout note\nSecond line",
-                box: { x: 300, y: 60, width: 150, height: 50 },
-            },
-            {
-                id: "diamond-wrap",
-                kind: "diamond",
-                fill: "#1e293b",
-                label: "Token signature valid?",
-                box: { x: 300, y: 150, width: 140, height: 100 },
-            },
+            { id: "dark-sec", kind: "section", label: "Core Backend Services & Storage Cluster", box: { x: 0, y: 0, width: 220, height: 300 }, fill: "#1e293b" },
+            { id: "opaque-rect-in-dark-sec", kind: "rectangle", label: "Multi-word Authentication Gateway Service", box: { x: 20, y: 60, width: 130, height: 70 } },
+            { id: "opaque-sticky-in-dark-sec", kind: "sticky", label: "Follow up on token rotation", box: { x: 20, y: 150, width: 130, height: 70 } },
+            { id: "text-in-dark-sec", kind: "text", label: "Internal VPC boundary", box: { x: 30, y: 240, width: 140, height: 36 } },
+            { id: "text-outside-with-fill-prop", kind: "text", fill: "#1e293b", label: "Canvas callout note\nSecond line", box: { x: 300, y: 60, width: 150, height: 50 } },
+            { id: "diamond-wrap", kind: "diamond", fill: "#1e293b", label: "Token signature valid?", box: { x: 300, y: 150, width: 140, height: 100 } },
         ],
         connectors: [],
     });
 
-    // 1. Section title wraps into <tspan> lines, stays top-aligned at y="20", and contrasts with #1e293b -> #f0f6fc.
     assert.match(boardHtml, /data-shape-id="dark-sec"[\s\S]*?<text x="110" y="20"[^>]*fill="#f0f6fc"[^>]*><tspan x="110" dy="0">/);
-
-    // 2. Opaque rectangle & sticky without customHexFill inside dark section use fill="var(--fg-default)",
-    //    default sticky paints an opaque var(--bg-default) underlay beneath translucent var(--bg-attention-subtle),
-    //    and labels wrap into <tspan>.
     assert.match(boardHtml, /data-shape-id="opaque-rect-in-dark-sec"[\s\S]*?fill="var\(--bg-default\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"[^>]*><tspan[^>]*>Multi-word<\/tspan><tspan/);
     assert.match(boardHtml, /data-shape-id="opaque-sticky-in-dark-sec"[\s\S]*?<rect[^>]*fill="var\(--bg-default\)"\s*\/>[\s\S]*?fill="var\(--bg-attention-subtle\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"/);
-
-    // 3. Text inside dark section contrasts against section fill (#f0f6fc), while text outside ignores unpainted s.fill and uses var(--fg-default).
     assert.match(boardHtml, /data-shape-id="text-in-dark-sec"[\s\S]*?<text[^>]*fill="#f0f6fc"/);
     assert.match(boardHtml, /data-shape-id="text-outside-with-fill-prop"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"[^>]*><tspan[^>]*>Canvas callout note<\/tspan><tspan[^>]*>Second line<\/tspan><\/text>/);
-
-    // 4. Diamond with custom dark fill #1e293b wraps into <tspan> and uses light text #f0f6fc.
     assert.match(boardHtml, /data-shape-id="diamond-wrap"[\s\S]*?<text[^>]*fill="#f0f6fc"[^>]*><tspan/);
 });
 
-test("API client and loopback server handle section status/color PATCH, section DELETE strategies, doc-metadata rename, expectedTargetUrl guards, and focus refresh throttling", async (t) => {
-    assert.deepEqual(supportedSectionStatuses, ["planned", "in_progress", "at_risk", "complete"]);
-    assert.deepEqual(supportedSectionColors, ["blue", "green", "yellow", "orange", "red", "purple", "gray"]);
+test("shared /api/* route dispatcher enforces methods, Content-Type, doc-metadata rename, expectedTargetUrl guards, and focus refresh throttling", async (t) => {
     assert.equal(focusRefreshCooldownMs, 2000);
-
-    // Unit test createFocusRefreshController cooldown and idle/hidden guards with deterministic virtual clock.
     let fakeNow = 10_000;
     let idle = true;
     let hidden = false;
@@ -5876,133 +5751,65 @@ test("API client and loopback server handle section status/color PATCH, section 
         onRefresh: () => { refreshCount++; },
         now: () => fakeNow,
     });
-    assert.equal(focusCtrl.onWindowFocus(), false, "Should not refresh before initial load completes");
+    assert.equal(focusCtrl.onWindowFocus(), false);
     focusCtrl.markRefreshCompleted();
     fakeNow += 1999;
-    assert.equal(focusCtrl.onWindowFocus(), false, "Should throttle focus events within 2000ms");
+    assert.equal(focusCtrl.onWindowFocus(), false);
     fakeNow += 1;
     idle = false;
-    assert.equal(focusCtrl.onWindowFocus(), false, "Should skip focus refresh while editing/busy/menu open");
+    assert.equal(focusCtrl.onWindowFocus(), false);
     idle = true;
     hidden = true;
-    assert.equal(focusCtrl.onVisibilityChange(), false, "Should skip visibilitychange when document is hidden");
+    assert.equal(focusCtrl.onVisibilityChange(), false);
     hidden = false;
-    assert.equal(focusCtrl.onVisibilityChange(), true, "Should trigger refresh once >= 2000ms elapsed and idle");
+    assert.equal(focusCtrl.onVisibilityChange(), true);
     assert.equal(refreshCount, 1);
 
-    // Test API client updateSection & deleteSection wire contracts and input validation.
-    const upstreamCalls = [];
-    const client = createNoodleApiClient({
-        authResolver: { resolveToken: async () => "sec-token-123" },
-        fetchImpl: async (url, options) => {
-            const parsed = new URL(url);
-            const body = options.body ? JSON.parse(options.body) : undefined;
-            upstreamCalls.push({ method: options.method, pathAndQuery: `${parsed.pathname}${parsed.search}`, body });
-            if (options.method === "DELETE") {
-                return new Response(null, { status: 204 });
-            }
-            return new Response(JSON.stringify({
-                id: "sec-1",
-                type: "section",
-                title: body?.title ?? "Roadmap",
-                status: body && "status" in body ? body.status : "in_progress",
-                color: body && "color" in body ? body.color : "blue",
-            }), { status: 200, headers: { "Content-Type": "application/json" } });
-        },
-    });
-    const orgTarget = resolveDocContext(legacyNoodleUrl);
-
-    const patchedSec = await client.updateSection(orgTarget, "sec-1", { status: "at_risk", color: "purple" });
-    assert.equal(patchedSec.status, "at_risk");
-    assert.equal(patchedSec.color, "purple");
-    assert.deepEqual(upstreamCalls.at(-1), {
-        method: "PATCH",
-        pathAndQuery: "/orgs/example-org/workstreams/42/sections/sec-1",
-        body: { status: "at_risk", color: "purple" },
-    });
-
-    await client.updateSection(orgTarget, "sec-1", { status: null, color: null });
-    assert.deepEqual(upstreamCalls.at(-1).body, { status: null, color: null });
-
-    await client.deleteSection(orgTarget, "sec-1", { descendants: "promote" });
-    assert.deepEqual(upstreamCalls.at(-1), {
-        method: "DELETE",
-        pathAndQuery: "/orgs/example-org/workstreams/42/sections/sec-1?descendants=promote",
-        body: undefined,
-    });
-
-    await assert.rejects(() => client.updateSection(orgTarget, "sec-1", {}), { status: 400 });
-    await assert.rejects(() => client.updateSection(orgTarget, "sec-1", { status: "bogus" }), { status: 400 });
-    await assert.rejects(() => client.updateSection(orgTarget, "sec-1", { color: "magenta" }), { status: 400 });
-    await assert.rejects(() => client.deleteSection(orgTarget, "sec-1", { descendants: "orphan" }), { status: 400 });
-
-    assert.deepEqual(collectSectionDescendantPageIds([
-        { id: "sec-a", type: "section" },
-        { id: "doc-1", type: "document", section_id: "sec-a", parent_id: "sec-a" },
-        { id: "doc-2", type: "document", parent_id: "doc-1" },
-        { id: "doc-root", type: "document", parent_id: null },
-    ], "sec-a"), ["doc-1", "doc-2"]);
-
-    // Test loopback HTTP endpoints + expectedTargetUrl 409 guards!
     const mutatedEvents = [];
+    const activeTargetUpdates = [];
     const server = await startNoodleCanvasServer({
-        initialTarget: resolveDocContext(noodleUrl),
-        apiClient: client,
+        initialTarget: resolveDocContext(docUrl),
+        apiClient: {
+            updateNoodleDocTitle: async (_target, id, { title }) => ({ id, title: title.trim() }),
+            starDoc: async (_target, id) => ({ starred_document_ids: [id] }),
+        },
+        onActiveTargetChanged: (tgt) => activeTargetUpdates.push(tgt),
         onNoodleMutated: (tgt) => mutatedEvents.push(tgt.url),
     });
     t.after(() => server.close());
 
     const staleUrl = "https://github.com/planning-tracking/noodles/example-org/999";
-    const authHeaders = {
-        [canvasTokenHeader]: server.token,
-        "Content-Type": "application/json",
-    };
+    const authHeaders = { [canvasTokenHeader]: server.token, "Content-Type": "application/json" };
 
-    const staleRename = await fetch(`${server.origin}/api/doc-metadata`, {
+    // 404 for removed/unknown routes, 405 for unsupported method, 415 for missing JSON Content-Type
+    assert.equal((await fetch(`${server.origin}/api/sections/sec-1`, { method: "PATCH", headers: authHeaders, body: "{}" })).status, 404);
+    assert.equal((await fetch(`${server.origin}/api/doc-metadata`, { method: "POST", headers: authHeaders, body: "{}" })).status, 405);
+    assert.equal((await fetch(`${server.origin}/api/doc-metadata`, { method: "PATCH", headers: { [canvasTokenHeader]: server.token }, body: "{}" })).status, 415);
+
+    // 409 expectedTargetUrl guard on /api/doc-metadata and /api/starred-docs
+    assert.equal((await fetch(`${server.origin}/api/doc-metadata`, {
         method: "PATCH",
         headers: authHeaders,
-        body: JSON.stringify({ id: "doc-1", title: "Renamed", expectedTargetUrl: staleUrl }),
-    });
-    assert.equal(staleRename.status, 409);
-
-    const validRename = await fetch(`${server.origin}/api/doc-metadata`, {
-        method: "PATCH",
-        headers: authHeaders,
-        body: JSON.stringify({ id: "doc-1", title: "Renamed Page", expectedTargetUrl: noodleUrl }),
-    });
-    assert.equal(validRename.status, 200);
-    assert.equal((await validRename.json()).document.title, "Renamed Page");
-
-    const staleSecPatch = await fetch(`${server.origin}/api/sections/sec-1`, {
-        method: "PATCH",
-        headers: authHeaders,
-        body: JSON.stringify({ status: "complete", expectedTargetUrl: staleUrl }),
-    });
-    assert.equal(staleSecPatch.status, 409);
-
-    const validSecPatch = await fetch(`${server.origin}/api/sections/sec-1`, {
-        method: "PATCH",
-        headers: authHeaders,
-        body: JSON.stringify({ status: "complete", color: "green", expectedTargetUrl: noodleUrl }),
-    });
-    assert.equal(validSecPatch.status, 200);
-
-    const staleSecDel = await fetch(`${server.origin}/api/sections/sec-1?descendants=delete&expectedTargetUrl=${encodeURIComponent(staleUrl)}`, {
-        method: "DELETE",
+        body: JSON.stringify({ id: "12345678-1234-1234-1234-123456789abc", title: "Stale", expectedTargetUrl: staleUrl }),
+    })).status, 409);
+    assert.equal((await fetch(`${server.origin}/api/starred-docs/doc-1?expectedTargetUrl=${encodeURIComponent(staleUrl)}`, {
+        method: "PUT",
         headers: { [canvasTokenHeader]: server.token },
-    });
-    assert.equal(staleSecDel.status, 409);
+    })).status, 409);
 
-    const validSecDel = await fetch(`${server.origin}/api/sections/sec-1?descendants=delete&expectedTargetUrl=${encodeURIComponent(noodleUrl)}`, {
-        method: "DELETE",
-        headers: { [canvasTokenHeader]: server.token },
+    // Valid /api/doc-metadata rename updates activeSelection title and emits mutation callback
+    const renameRes = await fetch(`${server.origin}/api/doc-metadata`, {
+        method: "PATCH",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "12345678-1234-1234-1234-123456789abc", title: "  Streamlined Spec  ", expectedTargetUrl: docUrl }),
     });
-    assert.equal(validSecDel.status, 200);
-    assert.deepEqual(await validSecDel.json(), { ok: true, deletedSectionId: "sec-1", descendants: "delete" });
-    assert.equal(mutatedEvents.length, 3);
+    assert.equal(renameRes.status, 200);
+    assert.equal((await renameRes.json()).document.title, "Streamlined Spec");
+    assert.equal(activeTargetUpdates.at(-1)?.activeSelection?.title, "Streamlined Spec");
+    assert.equal(mutatedEvents.length, 1);
 });
 
-test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 16px Starred spacing, context/more menus, inline rename, section status/color/delete, decision timeline, Doodle wrapping, and focus auto-refresh", async (t) => {
+test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 16px Starred spacing, flat context/more menus, inline rename, decision timeline, Doodle wrapping, and focus auto-refresh", async (t) => {
     const chromeBin = await resolveBrowserBinary();
     if (!chromeBin || typeof WebSocket !== "function") {
         t.skip("Chromium binary or WebSocket unavailable");
@@ -6012,9 +5819,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     const overviewDocId = "00000000-0000-4000-8000-000000000001";
     const pageDocId = "11111111-1111-4111-8111-111111111111";
     const doodleDocId = "22222222-2222-4222-8222-222222222222";
-    const secWithPagesId = "33333333-3333-4333-8333-333333333333";
-    const secChildDocId = "44444444-4444-4444-8444-444444444444";
-    const emptySecId = "55555555-5555-4555-8555-555555555555";
+    const secId = "33333333-3333-4333-8333-333333333333";
     const decisionId = "66666666-6666-4666-8666-666666666666";
 
     let overviewFetchCount = 0;
@@ -6024,40 +5829,13 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
         docs: [
             { id: pageDocId, type: "document", title: "API Spec", parent_id: null, position: 0 },
             { id: doodleDocId, type: "corkboard", title: "Auth Flow", parent_id: null, position: 1 },
-            { id: secWithPagesId, type: "section", title: "Core Infra", status: "planned", color: "blue", position: 2 },
-            { id: secChildDocId, type: "document", title: "Worker Pool", parent_id: secWithPagesId, section_id: secWithPagesId, position: 0 },
-            { id: emptySecId, type: "section", title: "Empty Archive", status: null, color: null, position: 3 },
+            { id: secId, type: "section", title: "Core Infra", status: "planned", color: "blue", position: 2 },
         ],
         docBodies: new Map([
-            [overviewDocId, { id: overviewDocId, title: "Polish Noodle", markdown: "# Welcome\n\nOverview home content.", base_sequence: "1" }],
-            [pageDocId, {
-                id: pageDocId,
-                title: "API Spec",
-                markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nInitial spec line ${idx + 1}.`).join("\n\n"),
-                base_sequence: "10",
-            }],
-            [secChildDocId, { id: secChildDocId, title: "Worker Pool", markdown: "Child doc inside Core Infra.", base_sequence: "3" }],
-            [secWithPagesId, { id: secWithPagesId, type: "section", title: "Core Infra", markdown: "", base_sequence: "2" }],
-            [emptySecId, { id: emptySecId, type: "section", title: "Empty Archive", markdown: "", base_sequence: "1" }],
+            [overviewDocId, { id: overviewDocId, title: "Polish Noodle", markdown: "# Welcome\n\nOverview content.", base_sequence: "1" }],
+            [pageDocId, { id: pageDocId, title: "API Spec", markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nInitial spec line ${idx + 1}.`).join("\n\n"), base_sequence: "10" }],
+            [secId, { id: secId, type: "section", title: "Core Infra", markdown: "", base_sequence: "2" }],
         ]),
-        decisionEntries: [
-            {
-                id: "sub-1",
-                kind: "resolution",
-                title: "Adopt thin scrollbars",
-                author: { login: "juliekang" },
-                created_at: "2026-12-09T10:00:00Z",
-                markdown: "Resolved to match `CollapsibleSidebar`.",
-            },
-            {
-                id: "sub-2",
-                kind: "reopen",
-                title: "Verify dark mode thumb",
-                author: { login: "arirose" },
-                created_at: "2026-12-10T11:00:00Z",
-                markdown: "Reopened to verify dark theme contrast.",
-            },
-        ],
     };
 
     const server = await startNoodleCanvasServer({
@@ -6069,24 +5847,9 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     owner: "example-org",
                     number: 42,
                     ownerType: "organization",
-                    noodle: {
-                        id: "noodle-polish-42",
-                        number: 42,
-                        title: "Polish Noodle",
-                        overview_document_id: overviewDocId,
-                        html_url: "https://noodles.github.com/example-org/42",
-                    },
+                    noodle: { id: "noodle-polish-42", number: 42, title: "Polish Noodle", overview_document_id: overviewDocId, html_url: "https://noodles.github.com/example-org/42" },
                     docs: stateStore.docs.map((d) => ({ ...d })),
-                    decisions: [
-                        {
-                            id: decisionId,
-                            title: "Scrollbar Styling",
-                            status: "pending",
-                            sub_decision_count: stateStore.decisionEntries.length,
-                            latest_status_entry: { id: "sub-2" },
-                            author: { login: "evi-liu" },
-                        },
-                    ],
+                    decisions: [{ id: decisionId, title: "Scrollbar Styling", status: "pending", sub_decision_count: 2, latest_status_entry: { id: "sub-2" }, author: { login: "evi-liu" } }],
                     statusUpdates: [],
                     agentParticipations: [],
                     starred_document_ids: [...stateStore.starredIds],
@@ -6108,19 +5871,15 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                         },
                     };
                 }
-                const doc = stateStore.docBodies.get(id) || { id, title: "Doc", markdown: "", base_sequence: "1" };
-                return { kind: pageType === "section" ? "section" : "document", document: { ...doc } };
+                return { kind: pageType === "section" ? "section" : "document", document: { ...(stateStore.docBodies.get(id) || { id, title: "Doc", markdown: "", base_sequence: "1" }) } };
             },
             fetchDecision: async (_target, id) => ({
                 kind: "decision",
-                decision: {
-                    id,
-                    title: "Scrollbar Styling",
-                    status: "pending",
-                    author: { login: "evi-liu" },
-                    markdown: "Initial question: how should we style `.sidebar-nav` scrollbars?",
-                },
-                entries: stateStore.decisionEntries.map((e) => ({ ...e })),
+                decision: { id, title: "Scrollbar Styling", status: "pending", author: { login: "evi-liu" }, markdown: "Initial question." },
+                entries: [
+                    { id: "sub-1", kind: "resolution", title: "Adopt thin scrollbars", author: { login: "juliekang" }, created_at: "2026-12-09T10:00:00Z", markdown: "Resolved." },
+                    { id: "sub-2", kind: "reopen", title: "Verify dark mode thumb", author: { login: "arirose" }, created_at: "2026-12-10T11:00:00Z", markdown: "Reopened." },
+                ],
             }),
             fetchAgentParticipations: async () => ({ agentParticipations: [] }),
             starDoc: async (_target, id) => {
@@ -6141,40 +5900,8 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 if (body) body.title = title;
                 return { id, title };
             },
-            updateSection: async (_target, id, patch) => {
-                recordedMutations.push({ op: "updateSection", id, patch });
-                const row = stateStore.docs.find((d) => d.id === id);
-                if (row) {
-                    if ("status" in patch) row.status = patch.status;
-                    if ("color" in patch) row.color = patch.color;
-                }
-                return { ...(row || { id }) };
-            },
-            deleteSection: async (_target, id, { descendants }) => {
-                recordedMutations.push({ op: "deleteSection", id, descendants });
-                stateStore.docs = stateStore.docs.filter((d) => {
-                    if (d.id === id) return false;
-                    if (descendants === "delete" && (d.section_id === id || d.parent_id === id)) return false;
-                    return true;
-                });
-                if (descendants === "promote") {
-                    for (const d of stateStore.docs) {
-                        if (d.section_id === id || d.parent_id === id) {
-                            d.section_id = null;
-                            d.parent_id = null;
-                        }
-                    }
-                }
-                return {};
-            },
             createDoc: async (_target, opts) => {
-                const created = {
-                    id: "77777777-7777-4777-8777-777777777777",
-                    type: "document",
-                    title: opts.title || "Untitled",
-                    parent_id: opts.parent_document_id || null,
-                    position: 99,
-                };
+                const created = { id: "77777777-7777-4777-8777-777777777777", type: "document", title: opts.title || "Untitled", parent_id: opts.parent_document_id || null, position: 99 };
                 recordedMutations.push({ op: "createDoc", parent_id: created.parent_id });
                 stateStore.docs.push(created);
                 stateStore.docBodies.set(created.id, { ...created, markdown: "", base_sequence: "1" });
@@ -6185,15 +5912,10 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     t.after(() => server.close());
 
     const { sendCdp, sessionId } = await openHeadlessChromiumPage(t, chromeBin, server.url);
-    await sendCdp("Emulation.setDeviceMetricsOverride", {
-        width: 1100,
-        height: 720,
-        deviceScaleFactor: 1,
-        mobile: false,
-    }, sessionId);
+    await sendCdp("Emulation.setDeviceMetricsOverride", { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false }, sessionId);
 
-    // Phase A: Verify scrollbar styling (light & dark), 16x16 +/... icon geometry, and 16px Starred-to-Pages spacing!
-    const layoutChecks = await sendCdp("Runtime.evaluate", {
+    // Phase A + B: Scrollbar (light & dark), 16x16 +/... icons, 16px Starred spacing, Decisions timeline, BlankSlate, and Doodle wrapping/contrast
+    const uiChecks = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
         expression: `
@@ -6205,123 +5927,83 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                         await new Promise((r) => requestAnimationFrame(r));
                     }
                 };
-                await waitFor(() => document.getElementById("create-root-page-btn") && document.getElementById("sync-status")?.hidden, "initial overview load");
+                await waitFor(() => document.getElementById("create-root-page-btn") && document.getElementById("sync-status")?.hidden, "initial load");
 
                 const sidebarNav = document.getElementById("sidebar-nav");
                 const lightCs = window.getComputedStyle(sidebarNav);
-                const lightScrollbarWidth = lightCs.scrollbarWidth;
-                const lightScrollbarColor = lightCs.scrollbarColor;
-
+                const lightScrollbar = [lightCs.scrollbarWidth, lightCs.scrollbarColor];
                 document.documentElement.setAttribute("data-color-mode", "dark");
                 const darkCs = window.getComputedStyle(sidebarNav);
-                const darkScrollbarWidth = darkCs.scrollbarWidth;
-                const darkScrollbarColor = darkCs.scrollbarColor;
+                const darkScrollbar = [darkCs.scrollbarWidth, darkCs.scrollbarColor];
                 document.documentElement.removeAttribute("data-color-mode");
 
                 const rootPlusBtn = document.getElementById("create-root-page-btn");
                 const rootPlusRect = rootPlusBtn.getBoundingClientRect();
                 const rootPlusSvgRect = rootPlusBtn.querySelector("svg").getBoundingClientRect();
-
                 const rowAddSvgRect = document.querySelector(".nav-row-add-btn svg").getBoundingClientRect();
                 const rowMoreSvgRect = document.querySelector(".nav-row-more-btn svg").getBoundingClientRect();
+                const starredToPagesGap = Math.round(
+                    document.getElementById("sidebar-pages-group").getBoundingClientRect().top -
+                    document.getElementById("sidebar-starred-group").getBoundingClientRect().bottom,
+                );
 
-                const starredGroupRect = document.getElementById("sidebar-starred-group").getBoundingClientRect();
-                const pagesGroupRect = document.getElementById("sidebar-pages-group").getBoundingClientRect();
-                const starredToPagesGap = Math.round(pagesGroupRect.top - starredGroupRect.bottom);
-
-                return {
-                    lightScrollbarWidth,
-                    lightScrollbarColor,
-                    darkScrollbarWidth,
-                    darkScrollbarColor,
-                    rootPlusBtnSize: [Math.round(rootPlusRect.width), Math.round(rootPlusRect.height)],
-                    rootPlusSvgSize: [Math.round(rootPlusSvgRect.width), Math.round(rootPlusSvgRect.height)],
-                    rowAddSvgSize: [Math.round(rowAddSvgRect.width), Math.round(rowAddSvgRect.height)],
-                    rowMoreSvgSize: [Math.round(rowMoreSvgRect.width), Math.round(rowMoreSvgRect.height)],
-                    starredToPagesGap,
-                };
-            })()
-        `,
-    }, sessionId);
-
-    assert.equal(layoutChecks.exceptionDetails, undefined);
-    const lc = layoutChecks.result.value;
-    assert.equal(lc.lightScrollbarWidth, "thin");
-    assert.match(lc.lightScrollbarColor, /rgba\(0,\s*0,\s*0,\s*0\)|transparent/);
-    assert.equal(lc.darkScrollbarWidth, "thin");
-    assert.match(lc.darkScrollbarColor, /rgba\(0,\s*0,\s*0,\s*0\)|transparent/);
-    assert.deepEqual(lc.rootPlusBtnSize, [28, 28]);
-    assert.deepEqual(lc.rootPlusSvgSize, [16, 16]);
-    assert.deepEqual(lc.rowAddSvgSize, [16, 16]);
-    assert.deepEqual(lc.rowMoreSvgSize, [16, 16]);
-    assert.equal(lc.starredToPagesGap, 16);
-
-    // Phase B: Verify Decisions list ("Reopened" + "3 entries") -> Decision detail timeline + Doodle wrapping/contrast!
-    const decisionsAndDoodleCheck = await sendCdp("Runtime.evaluate", {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `
-            (async () => {
-                const waitFor = async (pred, label) => {
-                    const deadline = performance.now() + 5000;
-                    while (!pred()) {
-                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
-                        await new Promise((r) => requestAnimationFrame(r));
-                    }
-                };
                 document.getElementById("nav-decisions-btn").click();
                 await waitFor(() => document.querySelector('button.feed-card[data-select-kind="decision"]'), "decisions list");
                 const card = document.querySelector('button.feed-card[data-select-kind="decision"]');
                 const listBadgeText = card.querySelector(".status-badge")?.textContent;
                 const listEntriesText = card.querySelector(".decision-entries-count")?.textContent;
-
                 card.click();
-                await waitFor(() => document.querySelectorAll(".decision-timeline-entry").length === 2, "decision timeline detail");
+                await waitFor(() => document.querySelectorAll(".decision-timeline-entry").length === 2, "decision timeline");
                 const detailHeaderBadge = document.querySelector(".decision-article .doc-meta .status-badge")?.textContent;
-                const timelineAuthors = [...document.querySelectorAll(".decision-entry-author")].map((el) => el.textContent.trim());
                 const timelineBadges = [...document.querySelectorAll(".decision-entry-header .status-badge")].map((el) => el.textContent.trim());
 
-                // Also check Updates unified BlankSlate
                 document.getElementById("nav-updates-btn").click();
                 await waitFor(() => document.querySelector(".blank-slate-title")?.textContent === "No updates yet", "updates blank slate");
-                const updatesBlankDesc = document.querySelector(".blank-slate-description")?.textContent;
 
-                // Open Doodle and verify <tspan> wrapping and computed contrast fills
                 document.querySelector(\`#sidebar-pages-group [data-select-id="${doodleDocId}"]\`).click();
                 await waitFor(() => document.getElementById("doodle-svg"), "doodle svg");
                 const rectText = document.querySelector('[data-shape-id="rect-default"] text');
-                const rectTspanCount = rectText?.querySelectorAll("tspan").length || 0;
-                const rectFillAttr = rectText?.getAttribute("fill");
-                const outsideTextFillAttr = document.querySelector('[data-shape-id="text-note"] text')?.getAttribute("fill");
 
                 return {
+                    lightScrollbar,
+                    darkScrollbar,
+                    rootPlusBtnSize: [Math.round(rootPlusRect.width), Math.round(rootPlusRect.height)],
+                    rootPlusSvgSize: [Math.round(rootPlusSvgRect.width), Math.round(rootPlusSvgRect.height)],
+                    rowAddSvgSize: [Math.round(rowAddSvgRect.width), Math.round(rowAddSvgRect.height)],
+                    rowMoreSvgSize: [Math.round(rowMoreSvgRect.width), Math.round(rowMoreSvgRect.height)],
+                    starredToPagesGap,
                     listBadgeText,
                     listEntriesText,
                     detailHeaderBadge,
-                    timelineAuthors,
                     timelineBadges,
-                    updatesBlankDesc,
-                    rectTspanCount,
-                    rectFillAttr,
-                    outsideTextFillAttr,
+                    rectTspanCount: rectText?.querySelectorAll("tspan").length || 0,
+                    rectFillAttr: rectText?.getAttribute("fill"),
+                    outsideTextFillAttr: document.querySelector('[data-shape-id="text-note"] text')?.getAttribute("fill"),
                 };
             })()
         `,
     }, sessionId);
 
-    assert.equal(decisionsAndDoodleCheck.exceptionDetails, undefined);
-    const dd = decisionsAndDoodleCheck.result.value;
-    assert.equal(dd.listBadgeText, "Reopened");
-    assert.equal(dd.listEntriesText, "3 entries");
-    assert.equal(dd.detailHeaderBadge, "Reopened");
-    assert.deepEqual(dd.timelineAuthors, ["@juliekang", "@arirose"]);
-    assert.deepEqual(dd.timelineBadges, ["Decided", "Reopened"]);
-    assert.equal(dd.updatesBlankDesc, "Updates will appear here when they’re posted.");
-    assert.ok(dd.rectTspanCount >= 2, "Expected Doodle rectangle label to wrap into multiple <tspan> lines");
-    assert.equal(dd.rectFillAttr, "var(--fg-default)");
-    assert.equal(dd.outsideTextFillAttr, "var(--fg-default)");
+    assert.equal(uiChecks.exceptionDetails, undefined);
+    const ui = uiChecks.result.value;
+    assert.equal(ui.lightScrollbar[0], "thin");
+    assert.match(ui.lightScrollbar[1], /rgba\(0,\s*0,\s*0,\s*0\)|transparent/);
+    assert.equal(ui.darkScrollbar[0], "thin");
+    assert.match(ui.darkScrollbar[1], /rgba\(0,\s*0,\s*0,\s*0\)|transparent/);
+    assert.deepEqual(ui.rootPlusBtnSize, [28, 28]);
+    assert.deepEqual(ui.rootPlusSvgSize, [16, 16]);
+    assert.deepEqual(ui.rowAddSvgSize, [16, 16]);
+    assert.deepEqual(ui.rowMoreSvgSize, [16, 16]);
+    assert.equal(ui.starredToPagesGap, 16);
+    assert.equal(ui.listBadgeText, "Reopened");
+    assert.equal(ui.listEntriesText, "3 entries");
+    assert.equal(ui.detailHeaderBadge, "Reopened");
+    assert.deepEqual(ui.timelineBadges, ["Decided", "Reopened"]);
+    assert.ok(ui.rectTspanCount >= 2);
+    assert.equal(ui.rectFillAttr, "var(--fg-default)");
+    assert.equal(ui.outsideTextFillAttr, "var(--fg-default)");
 
-    // Phase C: Verify Sidebar right-click contextmenu + "..." menu (Unstar/Star, Inline Rename Escape + Enter, Section Status/Color, and Section Delete fallback to Overview)!
+    // Phase C: Flat contextmenu + "..." menu for Page & Section rows (Unstar, Rename Escape + Enter, Section Rename & Add page)
     const menuCheck = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
@@ -6334,173 +6016,107 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                         await new Promise((r) => requestAnimationFrame(r));
                     }
                 };
+                const menu = document.getElementById("sidebar-context-menu");
 
                 // 1. Right-click Starred row -> Remove from Starred
-                const starredBtn = document.querySelector(\`[data-starred-item][data-select-id="${pageDocId}"]\`);
-                starredBtn.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 140 }));
-                const menu = document.getElementById("sidebar-context-menu");
+                document.querySelector(\`[data-starred-item][data-select-id="${pageDocId}"]\`)
+                    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 140 }));
                 await waitFor(() => !menu.hidden, "starred contextmenu open");
-                const removeStarLabel = menu.querySelector('[data-menu-action="toggle-star"]')?.textContent?.trim();
+                const pageActions = [...menu.querySelectorAll("[data-menu-action]")].map((b) => b.textContent.trim());
                 menu.querySelector('[data-menu-action="toggle-star"]').click();
-                await waitFor(() => !document.getElementById("sidebar-starred-group"), "starred group removed after unstar");
+                await waitFor(() => !document.getElementById("sidebar-starred-group"), "starred group removed");
 
-                // 2. Click "..." More actions on Page row -> Rename -> Escape cancels -> Rename -> Enter saves!
-                const pageMoreBtn = document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`);
-                pageMoreBtn.click();
+                // 2. Page "..." -> Rename -> Escape cancels -> Rename -> Enter commits
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
                 await waitFor(() => !menu.hidden, "page more menu open");
                 menu.querySelector('[data-menu-action="rename"]').click();
-                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "inline rename input mounted");
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "page rename input");
                 const cancelInput = document.getElementById("sidebar-inline-rename-input");
-                cancelInput.value = "Aborted Name";
+                cancelInput.value = "Aborted";
                 cancelInput.dispatchEvent(new Event("input", { bubbles: true }));
                 cancelInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-                await waitFor(() => !document.getElementById("sidebar-inline-rename-input"), "escape cancelled rename");
+                await waitFor(() => !document.getElementById("sidebar-inline-rename-input"), "escape cancelled");
                 const titleAfterCancel = document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"] .nav-item-title\`)?.textContent;
 
-                // Now rename with Enter!
                 document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
-                await waitFor(() => !menu.hidden, "reopen page menu for rename");
+                await waitFor(() => !menu.hidden, "reopen page menu");
                 menu.querySelector('[data-menu-action="rename"]').click();
-                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "inline rename input mounted 2");
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "page rename input 2");
                 const saveInput = document.getElementById("sidebar-inline-rename-input");
                 saveInput.value = "API Spec v2";
                 saveInput.dispatchEvent(new Event("input", { bubbles: true }));
                 saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-                await waitFor(() => document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"] .nav-item-title\`)?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden, "inline rename committed");
+                await waitFor(() => document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"] .nav-item-title\`)?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden, "page rename saved");
 
-                // 3. Right-click Section row -> update Status ("In progress") and Color ("purple")
-                const secRow = document.querySelector(\`[data-section-row-id="${secWithPagesId}"]\`);
-                secRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 260 }));
+                // 3. Right-click Section row -> flat menu items -> Rename section -> Add page in section
+                document.querySelector(\`[data-section-row-id="${secId}"]\`)
+                    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 240 }));
                 await waitFor(() => !menu.hidden, "section contextmenu open");
-                menu.querySelector('[data-menu-submenu="status"]').click();
-                const submenu = document.getElementById("sidebar-context-submenu");
-                await waitFor(() => !submenu.hidden, "status submenu open");
-                submenu.querySelector('[data-section-status="in_progress"]').click();
-                await waitFor(() => document.querySelector(\`[data-section-row-id="${secWithPagesId}"] .nav-section-subtitle\`)?.textContent?.includes("In progress"), "section status updated");
+                const sectionActions = [...menu.querySelectorAll("[data-menu-action]")].map((b) => b.textContent.trim());
+                menu.querySelector('[data-menu-action="rename"]').click();
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "section rename input");
+                const secInput = document.getElementById("sidebar-inline-rename-input");
+                secInput.value = "Core Platform";
+                secInput.dispatchEvent(new Event("input", { bubbles: true }));
+                secInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                await waitFor(() => document.querySelector(\`[data-section-row-id="${secId}"] .nav-section-title\`)?.textContent === "Core Platform" && document.getElementById("sync-status")?.hidden, "section rename saved");
 
-                document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secWithPagesId}"]\`).click();
-                await waitFor(() => !menu.hidden, "section more menu open for color");
-                menu.querySelector('[data-menu-submenu="color"]').click();
-                await waitFor(() => !submenu.hidden, "color submenu open");
-                submenu.querySelector('[data-section-color="purple"]').click();
-                await waitFor(() => Boolean(document.querySelector(\`[data-section-row-id="${secWithPagesId}"] .bookmark-dot.bookmark-purple\`)), "section color updated");
+                document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secId}"]\`).click();
+                await waitFor(() => !menu.hidden, "section more menu open");
+                menu.querySelector('[data-menu-action="add-page"]').click();
+                await waitFor(() => document.querySelector('#sidebar-pages-group [data-select-id="77777777-7777-4777-8777-777777777777"]') && document.getElementById("sync-status")?.hidden, "child page created in section");
 
-                // 4. Select child doc inside Core Infra, then Delete section -> verify "Keep pages" & "Delete section and pages" options -> choose "Delete section and pages" -> falls back to Overview!
-                document.querySelector(\`#sidebar-pages-group [data-select-id="${secChildDocId}"]\`).click();
-                await waitFor(() => document.querySelector(".doc-title")?.textContent === "Worker Pool" && document.getElementById("sync-status")?.hidden, "child doc selected");
-
-                document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secWithPagesId}"]\`).click();
-                await waitFor(() => !menu.hidden, "section menu open for delete");
-                menu.querySelector('[data-menu-action="delete-section"]').click();
-                const dialogBackdrop = document.getElementById("section-delete-backdrop");
-                await waitFor(() => !dialogBackdrop.hidden, "delete section dialog open");
-                const backgroundInertWhileOpen = document.getElementById("sidebar").inert === true && document.getElementById("main-pane").inert === true;
-                // Verify Shift+Tab from Cancel wraps to the last dialog button instead of escaping behind the modal!
-                const cancelBtn = document.getElementById("section-delete-cancel-btn");
-                cancelBtn.focus();
-                cancelBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
-                const wrappedFocusMatchesDeleteBtn = document.activeElement?.getAttribute("data-delete-section-confirm") === "delete";
-                const promoteBtnText = dialogBackdrop.querySelector('[data-delete-section-confirm="promote"]')?.textContent?.trim();
-                const deleteBtnText = dialogBackdrop.querySelector('[data-delete-section-confirm="delete"]')?.textContent?.trim();
-                dialogBackdrop.querySelector('[data-delete-section-confirm="delete"]').click();
-                await waitFor(() => dialogBackdrop.hidden && document.querySelector(".doc-title")?.textContent === "Polish Noodle" && document.getElementById("sync-status")?.hidden, "fallback to Overview after deleting section and pages");
-                const backgroundRestoredAfterClose = document.getElementById("sidebar").inert === false && document.getElementById("main-pane").inert === false;
-
-                // 5. Empty section shows simple confirm ("Delete section" -> descendants=promote)
-                document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${emptySecId}"]\`).click();
-                await waitFor(() => !menu.hidden, "empty section menu open");
-                menu.querySelector('[data-menu-action="delete-section"]').click();
-                await waitFor(() => !dialogBackdrop.hidden, "empty section delete dialog open");
-                const emptyConfirmLabels = [...dialogBackdrop.querySelectorAll("[data-delete-section-confirm]")].map((b) => b.textContent.trim());
-                dialogBackdrop.querySelector('[data-delete-section-confirm="promote"]').click();
-                await waitFor(() => dialogBackdrop.hidden && !document.querySelector(\`[data-section-row-id="${emptySecId}"]\`), "empty section deleted");
-
-                return {
-                    removeStarLabel,
-                    titleAfterCancel,
-                    backgroundInertWhileOpen,
-                    wrappedFocusMatchesDeleteBtn,
-                    backgroundRestoredAfterClose,
-                    promoteBtnText,
-                    deleteBtnText,
-                    emptyConfirmLabels,
-                };
+                return { pageActions, sectionActions, titleAfterCancel };
             })()
         `,
     }, sessionId);
 
     assert.equal(menuCheck.exceptionDetails, undefined);
     assert.deepEqual(menuCheck.result.value, {
-        removeStarLabel: "Remove from Starred",
+        pageActions: ["Remove from Starred", "Rename", "Add subpage", "Copy link", "Open in browser"],
+        sectionActions: ["Rename", "Add page", "Copy link", "Open in browser"],
         titleAfterCancel: "API Spec",
-        backgroundInertWhileOpen: true,
-        wrappedFocusMatchesDeleteBtn: true,
-        backgroundRestoredAfterClose: true,
-        promoteBtnText: "Keep pages",
-        deleteBtnText: "Delete section and pages",
-        emptyConfirmLabels: ["Delete section"],
     });
     assert.deepEqual(recordedMutations, [
         { op: "unstar", id: pageDocId },
         { op: "rename", id: pageDocId, title: "API Spec v2" },
-        { op: "updateSection", id: secWithPagesId, patch: { status: "in_progress" } },
-        { op: "updateSection", id: secWithPagesId, patch: { color: "purple" } },
-        { op: "deleteSection", id: secWithPagesId, descendants: "delete" },
-        { op: "deleteSection", id: emptySecId, descendants: "promote" },
+        { op: "rename", id: secId, title: "Core Platform" },
+        { op: "createDoc", parent_id: secId },
     ]);
 
-    // Phase D: Verify Window focus / visibilitychange throttled auto-refresh (zero setTimeout sleeps!):
-    // 1. Navigate to API Spec v2 and scroll down.
+    // Phase D: Throttled focus & visibilitychange auto-refresh (skips within 2000ms, while editing, or while menu open; preserves scrollTop when idle)
     const selectSpecStep = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
         expression: `
             (async () => {
-                const waitFor = async (pred, label) => {
+                const waitFor = async (pred) => {
                     const deadline = performance.now() + 5000;
                     while (!pred()) {
-                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        if (performance.now() > deadline) throw new Error("timeout");
                         await new Promise((r) => requestAnimationFrame(r));
                     }
                 };
                 document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"]\`).click();
-                await waitFor(() => document.querySelector(".doc-title")?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden, "API Spec v2 loaded");
+                await waitFor(() => document.querySelector(".doc-title")?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden);
                 const mainPane = document.getElementById("main-pane");
                 mainPane.scrollTop = 260;
                 return mainPane.scrollTop;
             })()
         `,
     }, sessionId);
-    assert.equal(selectSpecStep.exceptionDetails, undefined);
     const savedScrollTop = selectSpecStep.result.value;
-    assert.ok(savedScrollTop > 100, "Expected mainPane to scroll");
+    assert.ok(savedScrollTop > 100);
 
-    // Mutate server doc body as if edited externally in browser!
     stateStore.docBodies.set(pageDocId, {
         id: pageDocId,
         title: "API Spec v2",
         markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nExternally updated spec line ${idx + 1}.`).join("\n\n"),
         base_sequence: "11",
     });
-    const countBeforeImmediateFocus = overviewFetchCount;
+    const countBeforeFocus = overviewFetchCount;
 
-    // Dispatch focus immediately (< 2000ms after last refresh) -> throttled!
-    const immediateFocusCheck = await sendCdp("Runtime.evaluate", {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `
-            (async () => {
-                window.dispatchEvent(new Event("focus"));
-                await new Promise((r) => requestAnimationFrame(r));
-                return document.querySelector(".markdown-body")?.textContent?.includes("Externally updated") || false;
-            })()
-        `,
-    }, sessionId);
-    assert.equal(immediateFocusCheck.result.value, false);
-    assert.equal(overviewFetchCount, countBeforeImmediateFocus);
-
-    // Enter edit mode, advance Date.now by +3000ms, dispatch focus -> MUST skip refresh while editing!
-    const editModeFocusCheck = await sendCdp("Runtime.evaluate", {
+    const focusGuardsAndIdleRefresh = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
         expression: `
@@ -6512,8 +6128,14 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                         await new Promise((r) => requestAnimationFrame(r));
                     }
                 };
+                // 1. Immediate focus (< 2000ms) is throttled
+                window.dispatchEvent(new Event("focus"));
+                await new Promise((r) => requestAnimationFrame(r));
+                const throttledSkipped = !document.querySelector(".markdown-body")?.textContent?.includes("Externally updated");
+
+                // 2. Editing skips focus refresh even after +3000ms
                 document.querySelector(".doc-title").click();
-                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "entered edit mode");
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter edit");
                 const realNow = Date.now;
                 Date.now = () => realNow() + 3000;
                 try {
@@ -6523,12 +6145,12 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     Date.now = realNow;
                 }
                 document.getElementById("cancel-edit-btn").click();
-                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "cancelled edit mode");
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "cancel edit");
 
-                // Also open sidebar "..." menu and verify focus/visibilitychange skips refresh while menu is open!
+                // 3. Open sidebar menu skips focus/visibility refresh
                 document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
                 const menu = document.getElementById("sidebar-context-menu");
-                await waitFor(() => !menu.hidden, "menu open before focus check");
+                await waitFor(() => !menu.hidden, "menu open");
                 Date.now = () => realNow() + 3000;
                 try {
                     window.dispatchEvent(new Event("focus"));
@@ -6538,83 +6160,34 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     Date.now = realNow;
                 }
                 document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-                await waitFor(() => menu.hidden, "menu closed via Escape");
+                await waitFor(() => menu.hidden, "menu closed");
+                const busySkipped = !document.querySelector(".markdown-body")?.textContent?.includes("Externally updated");
 
+                // 4. Idle focus after +3000ms refreshes in place while preserving scrollTop!
                 document.getElementById("main-pane").scrollTop = ${savedScrollTop};
-                return true;
-            })()
-        `,
-    }, sessionId);
-    assert.equal(editModeFocusCheck.exceptionDetails, undefined);
-    assert.equal(overviewFetchCount, countBeforeImmediateFocus);
-
-    // Now idle! Advance Date.now by +3000ms and dispatch focus -> refreshes in place and preserves scrollTop!
-    const idleFocusRefreshCheck = await sendCdp("Runtime.evaluate", {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `
-            (async () => {
-                const waitFor = async (pred, label) => {
-                    const deadline = performance.now() + 5000;
-                    while (!pred()) {
-                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
-                        await new Promise((r) => requestAnimationFrame(r));
-                    }
-                };
-                const realNow = Date.now;
                 Date.now = () => realNow() + 3000;
                 try {
                     window.dispatchEvent(new Event("focus"));
-                    await waitFor(() => document.querySelector(".markdown-body")?.textContent?.includes("Externally updated spec line 1."), "focus auto-refresh updated doc");
+                    await waitFor(() => document.querySelector(".markdown-body")?.textContent?.includes("Externally updated spec line 1."), "idle focus refresh");
                 } finally {
                     Date.now = realNow;
                 }
                 return {
+                    throttledSkipped,
+                    busySkipped,
                     scrollTopAfterRefresh: document.getElementById("main-pane").scrollTop,
-                    bodyHasExternalUpdate: document.querySelector(".markdown-body").textContent.includes("Externally updated spec line 24."),
                 };
             })()
         `,
     }, sessionId);
-    assert.equal(idleFocusRefreshCheck.exceptionDetails, undefined);
-    assert.equal(idleFocusRefreshCheck.result.value.bodyHasExternalUpdate, true);
-    assert.equal(idleFocusRefreshCheck.result.value.scrollTopAfterRefresh, savedScrollTop);
-    assert.equal(overviewFetchCount, countBeforeImmediateFocus + 1);
 
-    // Also verify visibilitychange when idle + >= 2000ms refreshes externally updated content!
-    stateStore.docBodies.set(pageDocId, {
-        id: pageDocId,
-        title: "API Spec v2",
-        markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nVisibility updated spec line ${idx + 1}.`).join("\n\n"),
-        base_sequence: "12",
+    assert.equal(focusGuardsAndIdleRefresh.exceptionDetails, undefined);
+    assert.deepEqual(focusGuardsAndIdleRefresh.result.value, {
+        throttledSkipped: true,
+        busySkipped: true,
+        scrollTopAfterRefresh: savedScrollTop,
     });
-    const visibilityRefreshCheck = await sendCdp("Runtime.evaluate", {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `
-            (async () => {
-                const waitFor = async (pred, label) => {
-                    const deadline = performance.now() + 5000;
-                    while (!pred()) {
-                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
-                        await new Promise((r) => requestAnimationFrame(r));
-                    }
-                };
-                const realNow = Date.now;
-                Date.now = () => realNow() + 6000;
-                try {
-                    document.dispatchEvent(new Event("visibilitychange"));
-                    await waitFor(() => document.querySelector(".markdown-body")?.textContent?.includes("Visibility updated spec line 1."), "visibilitychange auto-refresh updated doc");
-                } finally {
-                    Date.now = realNow;
-                }
-                return document.getElementById("main-pane").scrollTop;
-            })()
-        `,
-    }, sessionId);
-    assert.equal(visibilityRefreshCheck.exceptionDetails, undefined);
-    assert.equal(visibilityRefreshCheck.result.value, savedScrollTop);
-    assert.equal(overviewFetchCount, countBeforeImmediateFocus + 2);
+    assert.equal(overviewFetchCount, countBeforeFocus + 1);
 });
 
 

@@ -230,35 +230,24 @@ export function createFocusRefreshController({
     cooldownMs = focusRefreshCooldownMs,
 }) {
     let lastRefreshCompletedAt = 0;
-
-    function maybeRefresh() {
-        if (isDocumentHidden() || !isIdle()) {
-            return false;
-        }
+    const maybeRefresh = () => {
+        if (isDocumentHidden() || !isIdle()) return false;
         const currentNow = Number(now());
-        if (!Number.isFinite(currentNow) || lastRefreshCompletedAt <= 0) {
-            return false;
-        }
-        if (currentNow - lastRefreshCompletedAt < cooldownMs) {
+        if (!Number.isFinite(currentNow) || lastRefreshCompletedAt <= 0 || currentNow - lastRefreshCompletedAt < cooldownMs) {
             return false;
         }
         onRefresh?.();
         return true;
-    }
-
+    };
     return {
         markRefreshCompleted(timestamp = now()) {
             const ts = Number(timestamp);
-            if (Number.isFinite(ts) && ts > 0) {
-                lastRefreshCompletedAt = ts;
-            }
+            if (Number.isFinite(ts) && ts > 0) lastRefreshCompletedAt = ts;
         },
-        reset() {
-            lastRefreshCompletedAt = 0;
-        },
+        reset() { lastRefreshCompletedAt = 0; },
         getLastRefreshCompletedAt: () => lastRefreshCompletedAt,
-        onWindowFocus: () => maybeRefresh(),
-        onVisibilityChange: () => maybeRefresh(),
+        onWindowFocus: maybeRefresh,
+        onVisibilityChange: maybeRefresh,
     };
 }
 
@@ -304,10 +293,8 @@ const svgIcons = {
     pencil: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"></path></svg>',
     link: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="m7.775 3.275 1.25-1.25a3.5 3.5 0 1 1 4.95 4.95l-2.5 2.5a3.5 3.5 0 0 1-4.95 0 .751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018 1.998 1.998 0 0 0 2.83 0l2.5-2.5a2.002 2.002 0 0 0-2.83-2.83l-1.25 1.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042Zm-4.69 9.64a1.998 1.998 0 0 0 2.83 0l1.25-1.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042l-1.25 1.25a3.5 3.5 0 1 1-4.95-4.95l2.5-2.5a3.5 3.5 0 0 1 4.95 0 .751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018 1.998 1.998 0 0 0-2.83 0l-2.5 2.5a1.998 1.998 0 0 0 0 2.83Z"></path></svg>',
     external: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"></path></svg>',
-    trash: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M11 1.75V3h2.25a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75ZM4.496 6.675l.66 6.6a.25.25 0 0 0 .249.225h5.19a.25.25 0 0 0 .249-.225l.66-6.6a.75.75 0 0 1 1.492.149l-.66 6.6A1.748 1.748 0 0 1 10.595 15h-5.19a1.75 1.75 0 0 1-1.741-1.575l-.66-6.6a.75.75 0 1 1 1.492-.15ZM6.5 1.75V3h3V1.75a.25.25 0 0 0-.25-.25h-2.5a.25.25 0 0 0-.25.25Z"></path></svg>',
     circleDashed: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M9.504.43a.75.75 0 0 1 .992-.37 8.015 8.015 0 0 1 2.977 2.273.75.75 0 1 1-1.158.951 6.512 6.512 0 0 0-2.42-1.847.75.75 0 0 1-.391-1.007Zm-3.008 0a.75.75 0 0 1-.391 1.007A6.512 6.512 0 0 0 3.685 3.284a.75.75 0 1 1-1.158-.951A8.015 8.015 0 0 1 5.504.06a.75.75 0 0 1 .992.37ZM1.337 5.504a.75.75 0 0 1 .37.992 6.502 6.502 0 0 0 0 3.008.75.75 0 1 1-1.362.622 8.002 8.002 0 0 1 0-4.252.75.75 0 0 1 .992-.37Zm13.326 0a.75.75 0 0 1 .992.37 8.002 8.002 0 0 1 0 4.252.75.75 0 1 1-1.362-.622 6.502 6.502 0 0 0 0-3.008.75.75 0 0 1 .37-.992ZM2.527 12.716a.75.75 0 0 1 1.055.097 6.512 6.512 0 0 0 2.42 1.847.75.75 0 1 1-.622 1.362 8.015 8.015 0 0 1-2.977-2.273.75.75 0 0 1 .124-1.033Zm10.946 0a.75.75 0 0 1 .124 1.033 8.015 8.015 0 0 1-2.977 2.273.75.75 0 1 1-.622-1.362 6.512 6.512 0 0 0 2.42-1.847.75.75 0 0 1 1.055-.097Z"></path></svg>',
     dotFill: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"></path></svg>',
-    palette: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 1 8 8c0 2.21-1.79 4-4 4h-1.25a.75.75 0 0 0-.75.75c0 .39.15.76.42 1.04.27.28.43.65.43 1.06 0 .64-.51 1.15-1.15 1.15H8A8 8 0 0 1 8 0Zm0 1.5a6.5 6.5 0 0 0 0 13h1.35a.35.35 0 0 0-.1-.25A2.25 2.25 0 0 1 8.5 12.75c0-1.24 1.01-2.25 2.25-2.25H12c1.38 0 2.5-1.12 2.5-2.5A6.5 6.5 0 0 0 8 1.5ZM5.5 6a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm2.5-2a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm3.5 1a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm1.5 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>',
 };
 
 const decisionStatusLabels = {
@@ -339,21 +326,15 @@ export function isReopenedDecision(decision, subDecisions) {
             const entry = subDecisions[i];
             if (!entry || typeof entry !== "object") continue;
             const kind = normalizeDecisionEntryKind(entry.kind);
-            if (kind !== "update") {
-                return kind === "reopen";
-            }
+            if (kind !== "update") return kind === "reopen";
         }
         return false;
     }
     if (decision.reopened === true) return true;
-    const latestStatusEntry = decision.latest_status_entry ?? decision.latestStatusEntry ?? null;
-    if (latestStatusEntry && typeof latestStatusEntry === "object") {
-        if (typeof latestStatusEntry.kind === "string" && normalizeDecisionEntryKind(latestStatusEntry.kind) === "reopen") {
-            return true;
-        }
-        if (latestStatusEntry.id && decision.id && latestStatusEntry.id !== decision.id) {
-            return true;
-        }
+    const latest = decision.latest_status_entry ?? decision.latestStatusEntry ?? null;
+    if (latest && typeof latest === "object") {
+        if (typeof latest.kind === "string" && normalizeDecisionEntryKind(latest.kind) === "reopen") return true;
+        if (latest.id && decision.id && latest.id !== decision.id) return true;
     }
     return false;
 }
@@ -361,29 +342,19 @@ export function isReopenedDecision(decision, subDecisions) {
 export function formatDecisionEntriesSummary(decision) {
     if (!decision || typeof decision !== "object") return "";
     const explicitTotal = Number(decision.entry_count ?? decision.entryCount);
-    if (Number.isInteger(explicitTotal) && explicitTotal > 1) {
-        return `${explicitTotal} entries`;
-    }
+    if (Number.isInteger(explicitTotal) && explicitTotal > 1) return `${explicitTotal} entries`;
     const rawSubCount = decision.sub_decision_count ??
         decision.subDecisionCount ??
-        (Array.isArray(decision.sub_decisions)
-            ? decision.sub_decisions.length
-            : Array.isArray(decision.entries)
-                ? decision.entries.length
-                : 0);
+        (Array.isArray(decision.sub_decisions) ? decision.sub_decisions.length : Array.isArray(decision.entries) ? decision.entries.length : 0);
     const subCount = Number(rawSubCount);
-    if (!Number.isFinite(subCount) || subCount < 1) return "";
-    return `${Math.floor(subCount) + 1} entries`;
+    return Number.isFinite(subCount) && subCount >= 1 ? `${Math.floor(subCount) + 1} entries` : "";
 }
 
 export function renderDecisionStatusBadge(status, options) {
     if (!status) return "";
-    const reopened = typeof options === "boolean"
-        ? options
-        : Boolean(options && typeof options === "object" && options.reopened);
+    const reopened = typeof options === "boolean" ? options : Boolean(options?.reopened);
     const normalizedClass = status === "reopened" ? "pending" : safeClassToken(status);
-    const label = decisionStatusLabel(status, reopened);
-    return `<span class="status-badge${normalizedClass ? ` status-${normalizedClass}` : ""}">${esc(label)}</span>`;
+    return `<span class="status-badge${normalizedClass ? ` status-${normalizedClass}` : ""}">${esc(decisionStatusLabel(status, reopened))}</span>`;
 }
 
 export function renderBlankSlateHtml({
@@ -397,14 +368,14 @@ export function renderBlankSlateHtml({
 } = {}) {
     const titleTag = headingLevel === 2 ? "h2" : "p";
     const classes = ["blank-slate", outlined ? "is-outlined" : "", extraClass].filter(Boolean).join(" ");
-    return `
-        <div class="${classes}">
-            ${iconHtml ? `<span class="blank-slate-icon" aria-hidden="true">${iconHtml}</span>` : ""}
-            <${titleTag} class="blank-slate-title">${esc(title || "")}</${titleTag}>
-            ${description ? `<p class="blank-slate-description">${esc(description)}</p>` : ""}
-            ${actionHtml ? `<div class="blank-slate-action">${actionHtml}</div>` : ""}
-        </div>
-    `;
+    return [
+        `<div class="${classes}">`,
+        iconHtml ? `<span class="blank-slate-icon" aria-hidden="true">${iconHtml}</span>` : "",
+        `<${titleTag} class="blank-slate-title">${esc(title || "")}</${titleTag}>`,
+        description ? `<p class="blank-slate-description">${esc(description)}</p>` : "",
+        actionHtml ? `<div class="blank-slate-action">${actionHtml}</div>` : "",
+        "</div>",
+    ].join("");
 }
 
 export function normalizeDecisionEntryKind(kind) {
@@ -414,36 +385,15 @@ export function normalizeDecisionEntryKind(kind) {
     return "update";
 }
 
+const decisionTransitionMeta = {
+    resolution: { kind: "resolution", badgeLabel: "Decided", statusClass: "status-resolved", markerClass: "is-resolved", actionText: "recorded a decision", iconKey: "check" },
+    reopen: { kind: "reopen", badgeLabel: "Reopened", statusClass: "status-pending", markerClass: "is-pending", actionText: "reopened this decision", iconKey: "circleDashed" },
+    update: { kind: "update", badgeLabel: "Update", statusClass: "", markerClass: "is-update", actionText: "added an update", iconKey: "dotFill" },
+};
+
 export function formatDecisionEntryTransition(kind) {
-    const normalized = normalizeDecisionEntryKind(kind);
-    if (normalized === "resolution") {
-        return {
-            kind: "resolution",
-            badgeLabel: "Decided",
-            statusClass: "status-resolved",
-            markerClass: "is-resolved",
-            actionText: "recorded a decision",
-            icon: svgIcons.check,
-        };
-    }
-    if (normalized === "reopen") {
-        return {
-            kind: "reopen",
-            badgeLabel: "Reopened",
-            statusClass: "status-pending",
-            markerClass: "is-pending",
-            actionText: "reopened this decision",
-            icon: svgIcons.circleDashed,
-        };
-    }
-    return {
-        kind: "update",
-        badgeLabel: "Update",
-        statusClass: "",
-        markerClass: "is-update",
-        actionText: "added an update",
-        icon: svgIcons.dotFill,
-    };
+    const meta = decisionTransitionMeta[normalizeDecisionEntryKind(kind)];
+    return { ...meta, icon: svgIcons[meta.iconKey] };
 }
 
 const decisionTimestampFormatter = new Intl.DateTimeFormat("en-US", {
@@ -589,23 +539,6 @@ export function renderDecisionsListHtml(overview) {
     `;
 }
 
-export function collectSectionDescendantPageIds(docs, sectionId) {
-    if (!sectionId || !Array.isArray(docs)) return [];
-    const ids = [];
-    for (const doc of docs) {
-        if (!doc || !doc.id || doc.type === "section") continue;
-        if (doc.parent_id === sectionId || doc.section_id === sectionId) {
-            ids.push(doc.id);
-            continue;
-        }
-        const chain = collectContainerChainForDoc(docs, doc.id);
-        if (chain.sectionIds.includes(sectionId)) {
-            ids.push(doc.id);
-        }
-    }
-    return ids;
-}
-
 export function collectContainerChainForDoc(docs, targetDocId) {
     const result = { sectionIds: [], docIds: [] };
     if (!targetDocId || !Array.isArray(docs)) return result;
@@ -747,23 +680,15 @@ export function renderSidebarNavHtml({
         </div>
     `);
 
+    function renderInlineRenameInputHtml(id, kind, title, draftVal, padLeft) {
+        return `<div class="nav-inline-rename-wrap" style="padding-left:${padLeft}"><input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(id)}" data-rename-kind="${esc(kind)}" value="${esc(draftVal)}" aria-label="${esc(`Rename ${title}`)}" maxlength="255"></div>`;
+    }
+
     const starredItems = resolveStarredItems(overview);
     if (starredItems.length > 0) {
         const starredRowsHtml = starredItems.map((item) => {
-            const isRenamingStarred = Boolean(
-                renamingRow &&
-                renamingRow.id === item.id &&
-                renamingRow.source === "starred",
-            );
-            if (isRenamingStarred) {
-                const draftVal = renamingRow.draftTitle ?? item.title;
-                return `
-                    <div class="nav-tree-row is-renaming" data-starred-rename-id="${esc(item.id)}">
-                        <div class="nav-inline-rename-wrap" style="padding-left:calc(28px + 0 * 12px)">
-                            <input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(item.id)}" data-rename-kind="${esc(item.selectKind)}" value="${esc(draftVal)}" aria-label="${esc(`Rename ${item.title}`)}" maxlength="255">
-                        </div>
-                    </div>
-                `;
+            if (renamingRow && renamingRow.id === item.id && renamingRow.source === "starred") {
+                return `<div class="nav-tree-row is-renaming" data-starred-rename-id="${esc(item.id)}">${renderInlineRenameInputHtml(item.id, item.selectKind, item.title, renamingRow.draftTitle ?? item.title, "28px")}</div>`;
             }
             const matchesSelection = (item.selectKind === "overview" && isHomeSelected) ||
                 (item.selectKind === "doc" && selected.kind === "doc" && selected.id === item.id);
@@ -834,22 +759,8 @@ export function renderSidebarNavHtml({
             const toggleActionLabel = `${isDocCollapsed ? "Expand" : "Collapse"} sub-pages for ${docTitle}`;
             const addSubpageLabel = `New subpage under ${docTitle}`;
             const moreActionsLabel = `More actions for ${docTitle}`;
-            const isRenamingPage = Boolean(
-                renamingRow &&
-                renamingRow.kind === "doc" &&
-                renamingRow.id === doc.id &&
-                renamingRow.source !== "starred",
-            );
-
-            if (isRenamingPage) {
-                const draftVal = renamingRow.draftTitle ?? docTitle;
-                pagesParts.push(`
-                    <div class="nav-tree-row is-renaming${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">
-                        <div class="nav-inline-rename-wrap" style="padding-left:calc(28px + ${depth} * 12px)">
-                            <input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(doc.id)}" data-rename-kind="doc" value="${esc(draftVal)}" aria-label="${esc(`Rename ${docTitle}`)}" maxlength="255">
-                        </div>
-                    </div>
-                `);
+            if (renamingRow && renamingRow.kind === "doc" && renamingRow.id === doc.id && renamingRow.source !== "starred") {
+                pagesParts.push(`<div class="nav-tree-row is-renaming${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">${renderInlineRenameInputHtml(doc.id, "doc", docTitle, renamingRow.draftTitle ?? docTitle, `calc(28px + ${depth} * 12px)`)}</div>`);
             } else {
                 pagesParts.push(`
                     <div class="nav-tree-row${isActive ? " active" : ""}" data-page-row-id="${esc(doc.id)}" data-depth="${depth}">
@@ -904,21 +815,8 @@ export function renderSidebarNavHtml({
         const toggleLabel = `${isCollapsed ? "Expand" : "Collapse"} ${sectionTitle}`;
         const addInSectionLabel = `New page in ${sectionTitle}`;
         const moreSectionLabel = `More actions for ${sectionTitle}`;
-        const isRenamingSection = Boolean(
-            renamingRow &&
-            renamingRow.kind === "section" &&
-            renamingRow.id === section.id,
-        );
-
-        if (isRenamingSection) {
-            const draftVal = renamingRow.draftTitle ?? sectionTitle;
-            pagesParts.push(`
-                <div class="nav-section-row is-renaming${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">
-                    <div class="nav-inline-rename-wrap" style="padding-left:28px">
-                        <input type="text" class="nav-inline-rename-input" id="sidebar-inline-rename-input" data-rename-id="${esc(section.id)}" data-rename-kind="section" value="${esc(draftVal)}" aria-label="${esc(`Rename ${sectionTitle}`)}" maxlength="255">
-                    </div>
-                </div>
-            `);
+        if (renamingRow && renamingRow.kind === "section" && renamingRow.id === section.id) {
+            pagesParts.push(`<div class="nav-section-row is-renaming${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">${renderInlineRenameInputHtml(section.id, "section", sectionTitle, renamingRow.draftTitle ?? sectionTitle, "28px")}</div>`);
         } else {
             pagesParts.push(`
                 <div class="nav-section-row${isSectionActive ? " active" : ""}${isCollapsed ? " is-collapsed" : ""}" data-section-row-id="${esc(section.id)}">
@@ -2102,7 +2000,6 @@ function initViewerApp() {
         togglingStar: false,
         renamingRow: null,
         contextMenu: null,
-        deleteSectionDialog: null,
     };
     const activeSidebarMutations = new Set();
     const isMutatingSidebar = () => activeSidebarMutations.size > 0;
@@ -2115,8 +2012,6 @@ function initViewerApp() {
         sidebarExpandBtn: document.getElementById("sidebar-expand-btn"),
         sidebarNav: document.getElementById("sidebar-nav"),
         sidebarContextMenu: document.getElementById("sidebar-context-menu"),
-        sidebarSubmenu: document.getElementById("sidebar-context-submenu"),
-        sectionDeleteBackdrop: document.getElementById("section-delete-backdrop"),
         mainPane: document.getElementById("main-pane"),
         pageHeaderFrame: document.getElementById("page-header-frame"),
         pageHeaderIcon: document.getElementById("page-header-icon"),
@@ -2202,9 +2097,6 @@ function initViewerApp() {
     function setSidebarCollapsed(collapsed) {
         if (syncSidebarCollapsedDom(els, collapsed)) {
             presencePoller?.onSidebarExpanded();
-        }
-        if (els.sidebar && state.deleteSectionDialog) {
-            els.sidebar.inert = true;
         }
     }
 
@@ -4087,8 +3979,7 @@ function initViewerApp() {
     function isRenamingOrMenuOpen() {
         return Boolean(
             state.renamingRow ||
-            (els.sidebarContextMenu && !els.sidebarContextMenu.hidden) ||
-            (els.sectionDeleteBackdrop && !els.sectionDeleteBackdrop.hidden),
+            (els.sidebarContextMenu && !els.sidebarContextMenu.hidden),
         );
     }
 
@@ -4125,7 +4016,6 @@ function initViewerApp() {
             if (targetUrlChanged) {
                 activeSidebarMutations.clear();
                 closeSidebarContextMenu();
-                closeSectionDeleteDialog();
                 state.renamingRow = null;
                 persistActiveDraftIfDirty();
                 resetSelectionSyncForTargetChange();
@@ -4462,25 +4352,6 @@ function initViewerApp() {
         }
     }
 
-    const sectionStatusMenuOptions = [
-        { value: "planned", label: "Planned" },
-        { value: "in_progress", label: "In progress" },
-        { value: "at_risk", label: "At risk" },
-        { value: "complete", label: "Complete" },
-        { value: "", label: "No status" },
-    ];
-
-    const sectionColorMenuOptions = [
-        { value: "blue", label: "Blue", swatchClass: "swatch-blue" },
-        { value: "green", label: "Green", swatchClass: "swatch-green" },
-        { value: "yellow", label: "Yellow", swatchClass: "swatch-yellow" },
-        { value: "orange", label: "Orange", swatchClass: "swatch-orange" },
-        { value: "red", label: "Red", swatchClass: "swatch-red" },
-        { value: "purple", label: "Purple", swatchClass: "swatch-purple" },
-        { value: "gray", label: "Gray", swatchClass: "swatch-gray" },
-        { value: "", label: "No color", swatchClass: "swatch-none" },
-    ];
-
     function resolveSidebarItemWebUrl(kind, id) {
         const overview = state.overview || {};
         const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
@@ -4494,31 +4365,15 @@ function initViewerApp() {
         return id ? `${baseNoodleWeb}/documents/${encodeURIComponent(id)}` : baseNoodleWeb;
     }
 
-    function closeSidebarSubmenu() {
-        if (!els.sidebarSubmenu) return;
-        els.sidebarSubmenu.hidden = true;
-        els.sidebarSubmenu.innerHTML = "";
-        els.sidebarSubmenu.removeAttribute("data-submenu-kind");
-        if (els.sidebarContextMenu) {
-            for (const btn of els.sidebarContextMenu.querySelectorAll("[data-menu-submenu]")) {
+    function closeSidebarContextMenu({ restoreFocus = false } = {}) {
+        if (els.sidebarNav) {
+            for (const row of els.sidebarNav.querySelectorAll(".has-open-menu")) {
+                row.classList.remove("has-open-menu");
+            }
+            for (const btn of els.sidebarNav.querySelectorAll('.nav-row-more-btn[aria-expanded="true"]')) {
                 btn.setAttribute("aria-expanded", "false");
             }
         }
-    }
-
-    function clearSidebarOpenRowHighlights() {
-        if (!els.sidebarNav) return;
-        for (const row of els.sidebarNav.querySelectorAll(".has-open-menu")) {
-            row.classList.remove("has-open-menu");
-        }
-        for (const btn of els.sidebarNav.querySelectorAll('.nav-row-more-btn[aria-expanded="true"]')) {
-            btn.setAttribute("aria-expanded", "false");
-        }
-    }
-
-    function closeSidebarContextMenu({ restoreFocus = false } = {}) {
-        closeSidebarSubmenu();
-        clearSidebarOpenRowHighlights();
         const prevMenu = state.contextMenu;
         state.contextMenu = null;
         if (els.sidebarContextMenu) {
@@ -4530,73 +4385,8 @@ function initViewerApp() {
         }
     }
 
-    function positionFloatingMenu(menuEl, { x, y }) {
-        if (!menuEl) return;
-        menuEl.style.left = "0px";
-        menuEl.style.top = "0px";
-        const rect = menuEl.getBoundingClientRect();
-        const vw = window.innerWidth || 800;
-        const vh = window.innerHeight || 600;
-        const menuW = rect.width || 200;
-        const menuH = rect.height || 180;
-        const clampedX = Math.max(8, Math.min(vw - menuW - 8, Math.round(x)));
-        const clampedY = Math.max(8, Math.min(vh - menuH - 8, Math.round(y)));
-        menuEl.style.left = `${clampedX}px`;
-        menuEl.style.top = `${clampedY}px`;
-    }
-
-    function openSidebarSubmenu(submenuKind, triggerBtn, { focusFirst = false } = {}) {
-        if (!els.sidebarSubmenu || !state.contextMenu || !state.overview) return;
-        const sectionId = state.contextMenu.id;
-        const sectionRecord = (state.overview.docs || []).find((d) => d?.id === sectionId && d.type === "section") || {};
-        closeSidebarSubmenu();
-        triggerBtn.setAttribute("aria-expanded", "true");
-        els.sidebarSubmenu.setAttribute("data-submenu-kind", submenuKind);
-
-        if (submenuKind === "status") {
-            const currentStatus = sectionRecord.status ? String(sectionRecord.status) : "";
-            els.sidebarSubmenu.setAttribute("aria-label", "Section status");
-            els.sidebarSubmenu.innerHTML = sectionStatusMenuOptions.map((opt) => {
-                const checked = opt.value === currentStatus;
-                return `
-                    <button type="button" class="context-menu-item" role="menuitemradio" aria-checked="${String(checked)}" data-section-status="${esc(opt.value)}">
-                        <span class="context-menu-check" aria-hidden="true">${svgIcons.check}</span>
-                        <span class="context-menu-label">${esc(opt.label)}</span>
-                    </button>
-                `;
-            }).join("");
-        } else if (submenuKind === "color") {
-            const currentColor = sectionRecord.color ? String(sectionRecord.color) : "";
-            els.sidebarSubmenu.setAttribute("aria-label", "Section color");
-            els.sidebarSubmenu.innerHTML = sectionColorMenuOptions.map((opt) => {
-                const checked = opt.value === currentColor;
-                return `
-                    <button type="button" class="context-menu-item" role="menuitemradio" aria-checked="${String(checked)}" data-section-color="${esc(opt.value)}">
-                        <span class="context-menu-check" aria-hidden="true">${svgIcons.check}</span>
-                        <span class="color-swatch-dot ${opt.swatchClass}" aria-hidden="true"></span>
-                        <span class="context-menu-label">${esc(opt.label)}</span>
-                    </button>
-                `;
-            }).join("");
-        } else {
-            return;
-        }
-
-        els.sidebarSubmenu.hidden = false;
-        const parentRect = triggerBtn.getBoundingClientRect();
-        const subRect = els.sidebarSubmenu.getBoundingClientRect();
-        const subW = subRect.width || 176;
-        const vw = window.innerWidth || 800;
-        const nextX = parentRect.right + 4 + subW <= vw - 8
-            ? parentRect.right + 4
-            : Math.max(8, parentRect.left - subW - 4);
-        positionFloatingMenu(els.sidebarSubmenu, { x: nextX, y: parentRect.top - 6 });
-
-        if (focusFirst) {
-            const checkedItem = els.sidebarSubmenu.querySelector('[aria-checked="true"]:not(:disabled)');
-            const firstItem = els.sidebarSubmenu.querySelector(".context-menu-item:not(:disabled)");
-            (checkedItem || firstItem)?.focus({ preventScroll: true });
-        }
+    function renderMenuItemHtml(action, iconHtml, label, { disabled = false } = {}) {
+        return `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="${esc(action)}"${disabled ? " disabled" : ""}><span class="context-menu-icon" aria-hidden="true">${iconHtml}</span><span class="context-menu-label">${esc(label)}</span></button>`;
     }
 
     function openSidebarContextMenu({
@@ -4615,57 +4405,64 @@ function initViewerApp() {
         cancelInlineRename({ restoreFocus: false });
 
         state.contextMenu = { kind, id, pageType, title, source, triggerEl };
-        if (anchorEl && anchorEl.classList.contains("nav-row-more-btn")) {
+        if (anchorEl?.classList.contains("nav-row-more-btn")) {
             anchorEl.setAttribute("aria-expanded", "true");
         }
-        const rowEl = triggerEl?.closest?.(".nav-tree-row, .nav-section-row");
-        if (rowEl) {
-            rowEl.classList.add("has-open-menu");
-        }
+        triggerEl?.closest?.(".nav-tree-row, .nav-section-row")?.classList.add("has-open-menu");
 
         if (kind === "section") {
             els.sidebarContextMenu.innerHTML = [
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="rename"><span class="context-menu-icon" aria-hidden="true">${svgIcons.pencil}</span><span class="context-menu-label">Rename</span></button>`,
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="add-page"><span class="context-menu-icon" aria-hidden="true">${svgIcons.plus}</span><span class="context-menu-label">Add page</span></button>`,
-                `<button type="button" class="context-menu-item" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-menu-submenu="status"><span class="context-menu-icon" aria-hidden="true">${svgIcons.circleDashed}</span><span class="context-menu-label">Status</span><span class="context-menu-chevron" aria-hidden="true">${svgIcons.chevronRight}</span></button>`,
-                `<button type="button" class="context-menu-item" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-menu-submenu="color"><span class="context-menu-icon" aria-hidden="true">${svgIcons.palette}</span><span class="context-menu-label">Color</span><span class="context-menu-chevron" aria-hidden="true">${svgIcons.chevronRight}</span></button>`,
+                renderMenuItemHtml("rename", svgIcons.pencil, "Rename"),
+                renderMenuItemHtml("add-page", svgIcons.plus, "Add page"),
                 '<div class="context-menu-separator" role="separator"></div>',
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="copy-link"><span class="context-menu-icon" aria-hidden="true">${svgIcons.link}</span><span class="context-menu-label">Copy link</span></button>`,
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="open-browser"><span class="context-menu-icon" aria-hidden="true">${svgIcons.external}</span><span class="context-menu-label">Open in browser</span></button>`,
-                '<div class="context-menu-separator" role="separator"></div>',
-                `<button type="button" class="context-menu-item is-danger" role="menuitem" aria-haspopup="dialog" data-menu-action="delete-section"><span class="context-menu-icon" aria-hidden="true">${svgIcons.trash}</span><span class="context-menu-label">Delete section…</span></button>`,
+                renderMenuItemHtml("copy-link", svgIcons.link, "Copy link"),
+                renderMenuItemHtml("open-browser", svgIcons.external, "Open in browser"),
             ].join("");
         } else {
             const starsUnavailable = state.overview.starred_document_ids === null;
             const isStarred = !starsUnavailable && getStarredDocumentIds(state.overview).includes(id);
-            const starLabel = isStarred ? "Remove from Starred" : "Star";
-            const starIcon = isStarred ? svgIcons.starFill : svgIcons.starOutline;
             const isOverviewDoc = kind === "overview" || (state.overview.noodle?.overview_document_id && id === state.overview.noodle.overview_document_id);
             els.sidebarContextMenu.innerHTML = [
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="toggle-star"${starsUnavailable ? " disabled" : ""}><span class="context-menu-icon" aria-hidden="true">${starIcon}</span><span class="context-menu-label">${esc(starLabel)}</span></button>`,
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="rename"><span class="context-menu-icon" aria-hidden="true">${svgIcons.pencil}</span><span class="context-menu-label">Rename</span></button>`,
-                !isOverviewDoc
-                    ? `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="add-subpage"><span class="context-menu-icon" aria-hidden="true">${svgIcons.plus}</span><span class="context-menu-label">Add subpage</span></button>`
-                    : "",
+                renderMenuItemHtml("toggle-star", isStarred ? svgIcons.starFill : svgIcons.starOutline, isStarred ? "Remove from Starred" : "Star", { disabled: starsUnavailable }),
+                renderMenuItemHtml("rename", svgIcons.pencil, "Rename"),
+                !isOverviewDoc ? renderMenuItemHtml("add-subpage", svgIcons.plus, "Add subpage") : "",
                 '<div class="context-menu-separator" role="separator"></div>',
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="copy-link"><span class="context-menu-icon" aria-hidden="true">${svgIcons.link}</span><span class="context-menu-label">Copy link</span></button>`,
-                `<button type="button" class="context-menu-item" role="menuitem" data-menu-action="open-browser"><span class="context-menu-icon" aria-hidden="true">${svgIcons.external}</span><span class="context-menu-label">Open in browser</span></button>`,
+                renderMenuItemHtml("copy-link", svgIcons.link, "Copy link"),
+                renderMenuItemHtml("open-browser", svgIcons.external, "Open in browser"),
             ].join("");
         }
 
         els.sidebarContextMenu.hidden = false;
-        if (anchorPoint) {
-            positionFloatingMenu(els.sidebarContextMenu, anchorPoint);
-        } else if (anchorEl) {
-            const rect = anchorEl.getBoundingClientRect();
-            positionFloatingMenu(els.sidebarContextMenu, { x: rect.left, y: rect.bottom + 4 });
-        } else {
-            positionFloatingMenu(els.sidebarContextMenu, { x: 24, y: 80 });
-        }
+        els.sidebarContextMenu.style.left = "0px";
+        els.sidebarContextMenu.style.top = "0px";
+        const anchorRect = !anchorPoint && anchorEl ? anchorEl.getBoundingClientRect() : null;
+        const targetX = anchorPoint ? anchorPoint.x : anchorRect ? anchorRect.left : 24;
+        const targetY = anchorPoint ? anchorPoint.y : anchorRect ? anchorRect.bottom + 4 : 80;
+        const menuRect = els.sidebarContextMenu.getBoundingClientRect();
+        const vw = window.innerWidth || 800;
+        const vh = window.innerHeight || 600;
+        els.sidebarContextMenu.style.left = `${Math.max(8, Math.min(vw - (menuRect.width || 200) - 8, Math.round(targetX)))}px`;
+        els.sidebarContextMenu.style.top = `${Math.max(8, Math.min(vh - (menuRect.height || 160) - 8, Math.round(targetY)))}px`;
 
         if (focusFirst) {
             els.sidebarContextMenu.querySelector(".context-menu-item:not(:disabled)")?.focus({ preventScroll: true });
         }
+    }
+
+    function escapeAttrSelectorValue(raw) {
+        const str = String(raw ?? "");
+        return typeof globalThis.CSS?.escape === "function"
+            ? globalThis.CSS.escape(str)
+            : str.replace(/["\\]/g, "\\$&");
+    }
+
+    function focusSidebarRowById(id, source = "pages") {
+        if (!els.sidebarNav || !id) return;
+        const safeId = escapeAttrSelectorValue(id);
+        const selector = source === "starred"
+            ? `[data-starred-item][data-select-id="${safeId}"]`
+            : `[data-select-id="${safeId}"]:not([data-starred-item])`;
+        els.sidebarNav.querySelector(selector)?.focus({ preventScroll: true });
     }
 
     function startInlineRename({ kind, id, title, source = "pages" }) {
@@ -4688,25 +4485,14 @@ function initViewerApp() {
         }
     }
 
-    function escapeAttrSelectorValue(raw) {
-        const str = String(raw ?? "");
-        return typeof globalThis.CSS?.escape === "function"
-            ? globalThis.CSS.escape(str)
-            : str.replace(/["\\]/g, "\\$&");
-    }
-
     function cancelInlineRename({ restoreFocus = true } = {}) {
         if (!state.renamingRow || state.renamingRow.saving) return;
         const prev = state.renamingRow;
         prev.cancelled = true;
         state.renamingRow = null;
         buildSidebar({ force: true });
-        if (restoreFocus && els.sidebarNav) {
-            const safeId = escapeAttrSelectorValue(prev.id);
-            const selector = prev.source === "starred"
-                ? `[data-starred-item][data-select-id="${safeId}"]`
-                : `[data-select-id="${safeId}"]:not([data-starred-item])`;
-            els.sidebarNav.querySelector(selector)?.focus({ preventScroll: true });
+        if (restoreFocus) {
+            focusSidebarRowById(prev.id, prev.source);
         }
     }
 
@@ -4759,11 +4545,7 @@ function initViewerApp() {
                 els.pageHeaderTitle.textContent = updatedTitle;
             }
             buildSidebar({ force: true });
-            const safeRenameId = escapeAttrSelectorValue(renameSession.id);
-            const focusSelector = renameSession.source === "starred"
-                ? `[data-starred-item][data-select-id="${safeRenameId}"]`
-                : `[data-select-id="${safeRenameId}"]:not([data-starred-item])`;
-            els.sidebarNav?.querySelector(focusSelector)?.focus({ preventScroll: true });
+            focusSidebarRowById(renameSession.id, renameSession.source);
             setSyncState("", "Live");
             succeeded = true;
         } catch (error) {
@@ -4780,212 +4562,6 @@ function initViewerApp() {
                 state.pendingRefreshAfterSave = false;
                 refreshAll({ preserveScroll: true });
             }
-        }
-    }
-
-    async function handleUpdateSectionField(sectionId, patch) {
-        if (!state.overview || !sectionId || isMutatingSidebar()) return;
-        const originScope = getNoodleStorageScope(state.overview);
-        const expectedTargetUrl = state.overview?.targetUrl || null;
-        const opToken = Symbol("updateSection");
-        activeSidebarMutations.add(opToken);
-        interruptInFlightOverviewRefresh();
-        setSyncState("syncing", "Saving");
-        let succeeded = false;
-        try {
-            const response = await apiFetch(`/api/sections/${encodeURIComponent(sectionId)}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    ...patch,
-                    ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
-                }),
-            });
-            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
-                return;
-            }
-            const updatedSection = response?.section || response?.document || {};
-            const targetRow = (state.overview.docs || []).find((d) => d?.id === sectionId);
-            if (targetRow) {
-                if (Object.hasOwn(patch, "status")) {
-                    targetRow.status = Object.hasOwn(updatedSection, "status") ? updatedSection.status : patch.status;
-                }
-                if (Object.hasOwn(patch, "color")) {
-                    targetRow.color = Object.hasOwn(updatedSection, "color") ? updatedSection.color : patch.color;
-                }
-            }
-            buildSidebar({ force: true });
-            if (state.selected?.kind === "section" && state.selected?.id === sectionId && !state.isEditing) {
-                state.loadedContentKey = null;
-                await loadSelectedContent({ preserveScroll: true, gen: state.contentGen });
-            }
-            setSyncState("", "Live");
-            succeeded = true;
-        } catch (error) {
-            if (state.overview && getNoodleStorageScope(state.overview) === originScope) {
-                surfaceActionError("Could not update section", error);
-            }
-        } finally {
-            activeSidebarMutations.delete(opToken);
-            if (!isMutatingSidebar() && state.pendingRefreshAfterSave && succeeded) {
-                state.pendingRefreshAfterSave = false;
-                refreshAll({ preserveScroll: true });
-            }
-        }
-    }
-
-    function setModalBackgroundInert(inert) {
-        if (els.sidebar) {
-            els.sidebar.inert = Boolean(inert) || els.sidebar.classList.contains("collapsed");
-        }
-        if (els.mainPane) {
-            els.mainPane.inert = Boolean(inert);
-        }
-    }
-
-    function closeSectionDeleteDialog({ restoreFocus = false } = {}) {
-        const prev = state.deleteSectionDialog;
-        state.deleteSectionDialog = null;
-        setModalBackgroundInert(false);
-        if (els.sectionDeleteBackdrop) {
-            els.sectionDeleteBackdrop.hidden = true;
-            els.sectionDeleteBackdrop.innerHTML = "";
-        }
-        if (restoreFocus && prev?.triggerEl?.isConnected && typeof prev.triggerEl.focus === "function") {
-            prev.triggerEl.focus({ preventScroll: true });
-        }
-    }
-
-    function openSectionDeleteDialog(sectionId, sectionTitle, triggerEl = null) {
-        if (!els.sectionDeleteBackdrop || !state.overview || !sectionId) return;
-        const docs = Array.isArray(state.overview.docs) ? state.overview.docs : [];
-        const descendantIds = collectSectionDescendantPageIds(docs, sectionId);
-        const hasChildren = descendantIds.length > 0;
-        state.deleteSectionDialog = {
-            sectionId,
-            sectionTitle: sectionTitle || "Untitled section",
-            descendantIds,
-            triggerEl,
-            deleting: false,
-            error: null,
-        };
-        const countPhrase = descendantIds.length === 1 ? "1 page" : `${descendantIds.length} pages`;
-        const descText = hasChildren
-            ? `This section contains ${countPhrase}. Choose whether to keep its pages at the top level of this Noodle or permanently delete them.`
-            : "This empty section will be permanently deleted.";
-        const actionsHtml = hasChildren
-            ? `
-                <button type="button" class="btn" id="section-delete-cancel-btn">Cancel</button>
-                <button type="button" class="btn" data-delete-section-confirm="promote">Keep pages</button>
-                <button type="button" class="btn btn-danger" data-delete-section-confirm="delete">Delete section and pages</button>
-            `
-            : `
-                <button type="button" class="btn" id="section-delete-cancel-btn">Cancel</button>
-                <button type="button" class="btn btn-danger" data-delete-section-confirm="promote">Delete section</button>
-            `;
-
-        els.sectionDeleteBackdrop.innerHTML = `
-            <div class="modal-dialog" id="section-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="section-delete-title" aria-describedby="section-delete-desc">
-                <h2 class="modal-title" id="section-delete-title">Delete "${esc(state.deleteSectionDialog.sectionTitle)}"?</h2>
-                <p class="modal-description" id="section-delete-desc">${esc(descText)}</p>
-                <div id="section-delete-error-slot"></div>
-                <div class="modal-actions">
-                    ${actionsHtml}
-                </div>
-            </div>
-        `;
-        setModalBackgroundInert(true);
-        els.sectionDeleteBackdrop.hidden = false;
-        els.sectionDeleteBackdrop.querySelector("#section-delete-cancel-btn")?.focus({ preventScroll: true });
-    }
-
-    async function confirmDeleteSection(strategy) {
-        const dialogState = state.deleteSectionDialog;
-        if (!dialogState || dialogState.deleting || !state.overview) return;
-        if (strategy !== "promote" && strategy !== "delete") return;
-        const originScope = getNoodleStorageScope(state.overview);
-        const expectedTargetUrl = state.overview?.targetUrl || "";
-        const opToken = Symbol("deleteSection");
-        dialogState.deleting = true;
-        activeSidebarMutations.add(opToken);
-        interruptInFlightOverviewRefresh();
-        for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
-            btn.disabled = true;
-        }
-        setSyncState("syncing", "Saving");
-        let nextRefreshOptions = null;
-        try {
-            const params = new URLSearchParams({
-                descendants: strategy,
-                ...(expectedTargetUrl ? { expectedTargetUrl } : {}),
-            });
-            await apiFetch(`/api/sections/${encodeURIComponent(dialogState.sectionId)}?${params.toString()}`, {
-                method: "DELETE",
-            });
-            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
-                if (state.deleteSectionDialog === dialogState) {
-                    closeSectionDeleteDialog();
-                }
-                return;
-            }
-            const deletedDescendantSet = new Set(dialogState.descendantIds);
-            state.collapsedSectionIds.delete(dialogState.sectionId);
-            persistCollapsedSections();
-            state.unsavedDrafts.delete(dialogState.sectionId);
-            if (strategy === "delete") {
-                for (const childId of deletedDescendantSet) {
-                    state.expandedDocIds.delete(childId);
-                    state.collapsedDocIds.delete(childId);
-                    state.unsavedDrafts.delete(childId);
-                }
-                persistDocExpansion();
-            }
-            const wasSelectedSection = state.selected?.kind === "section" && state.selected?.id === dialogState.sectionId;
-            const wasDeletedDescendant = strategy === "delete" &&
-                state.selected?.kind === "doc" &&
-                deletedDescendantSet.has(state.selected.id);
-            if (state.deleteSectionDialog === dialogState) {
-                closeSectionDeleteDialog();
-            }
-
-            if (wasSelectedSection || wasDeletedDescendant) {
-                hideSelectionPill();
-                state.isEditing = false;
-                state.editSession = null;
-                state.savedLinkRange = null;
-                state.doc = null;
-                state.htmlDoc = null;
-                state.contentCommitted = false;
-                state.loadedContentKey = null;
-                state.selected = {
-                    kind: "overview",
-                    id: state.overview?.noodle?.overview_document_id || null,
-                    pageType: "document",
-                    title: state.overview?.noodle?.title || "",
-                };
-                state.pendingSelectionSync = true;
-                nextRefreshOptions = { preserveScroll: false, announceSelection: true };
-            } else {
-                nextRefreshOptions = { preserveScroll: true };
-            }
-        } catch (error) {
-            dialogState.deleting = false;
-            if (state.deleteSectionDialog === dialogState) {
-                for (const btn of els.sectionDeleteBackdrop?.querySelectorAll("button") || []) {
-                    btn.disabled = false;
-                }
-                els.sectionDeleteBackdrop?.querySelector("#section-delete-cancel-btn")?.focus({ preventScroll: true });
-                setSyncState("error", error?.status === 409 ? "Conflict" : "Error");
-                const errSlot = document.getElementById("section-delete-error-slot");
-                if (errSlot) {
-                    errSlot.innerHTML = `<div class="error-banner" role="alert">${esc(error?.message || "Could not delete section.")}</div>`;
-                }
-            }
-        } finally {
-            activeSidebarMutations.delete(opToken);
-        }
-        if (nextRefreshOptions) {
-            await refreshAll(nextRefreshOptions);
         }
     }
 
@@ -5164,57 +4740,28 @@ function initViewerApp() {
     els.sidebarNav.addEventListener("contextmenu", (event) => {
         if (els.sidebar.classList.contains("compact-rail")) return;
         const starredBtn = event.target.closest("[data-starred-item]");
-        if (starredBtn) {
-            const id = starredBtn.getAttribute("data-select-id") || "";
-            if (!id) return;
-            event.preventDefault();
-            openSidebarContextMenu({
-                kind: starredBtn.getAttribute("data-select-kind") || "doc",
-                id,
-                pageType: starredBtn.getAttribute("data-select-type") || "document",
-                title: starredBtn.getAttribute("data-select-title") || "",
-                source: "starred",
-                anchorPoint: { x: event.clientX, y: event.clientY },
-                triggerEl: starredBtn,
-                focusFirst: true,
-            });
-            return;
-        }
-        const pageRow = event.target.closest(".nav-tree-row[data-page-row-id]");
-        if (pageRow && !pageRow.classList.contains("is-renaming")) {
-            const id = pageRow.getAttribute("data-page-row-id") || "";
-            const itemBtn = pageRow.querySelector("[data-select-kind]");
-            if (!id) return;
-            event.preventDefault();
-            openSidebarContextMenu({
-                kind: "doc",
-                id,
-                pageType: itemBtn?.getAttribute("data-select-type") || "document",
-                title: itemBtn?.getAttribute("data-select-title") || "",
-                source: "pages",
-                anchorPoint: { x: event.clientX, y: event.clientY },
-                triggerEl: itemBtn || pageRow,
-                focusFirst: true,
-            });
-            return;
-        }
-        const sectionRow = event.target.closest(".nav-section-row[data-section-row-id]");
-        if (sectionRow && !sectionRow.classList.contains("is-renaming")) {
-            const id = sectionRow.getAttribute("data-section-row-id") || "";
-            const headerBtn = sectionRow.querySelector("[data-select-kind]");
-            if (!id) return;
-            event.preventDefault();
-            openSidebarContextMenu({
-                kind: "section",
-                id,
-                pageType: "section",
-                title: headerBtn?.getAttribute("data-select-title") || "",
-                source: "pages",
-                anchorPoint: { x: event.clientX, y: event.clientY },
-                triggerEl: headerBtn || sectionRow,
-                focusFirst: true,
-            });
-        }
+        const pageRow = !starredBtn ? event.target.closest(".nav-tree-row[data-page-row-id]:not(.is-renaming)") : null;
+        const sectionRow = !starredBtn && !pageRow ? event.target.closest(".nav-section-row[data-section-row-id]:not(.is-renaming)") : null;
+        const rowEl = starredBtn || pageRow || sectionRow;
+        if (!rowEl) return;
+        const itemBtn = starredBtn || rowEl.querySelector("[data-select-kind]");
+        const id = starredBtn
+            ? starredBtn.getAttribute("data-select-id")
+            : pageRow
+                ? pageRow.getAttribute("data-page-row-id")
+                : sectionRow.getAttribute("data-section-row-id");
+        if (!id) return;
+        event.preventDefault();
+        openSidebarContextMenu({
+            kind: sectionRow ? "section" : (starredBtn?.getAttribute("data-select-kind") || "doc"),
+            id,
+            pageType: sectionRow ? "section" : (itemBtn?.getAttribute("data-select-type") || "document"),
+            title: itemBtn?.getAttribute("data-select-title") || "",
+            source: starredBtn ? "starred" : "pages",
+            anchorPoint: { x: event.clientX, y: event.clientY },
+            triggerEl: itemBtn || rowEl,
+            focusFirst: true,
+        });
     });
 
     els.sidebarNav.addEventListener("input", (event) => {
@@ -5250,29 +4797,7 @@ function initViewerApp() {
     }, { passive: true });
 
     if (els.sidebarContextMenu) {
-        els.sidebarContextMenu.addEventListener("pointerover", (event) => {
-            const submenuTrigger = event.target.closest("[data-menu-submenu]");
-            if (submenuTrigger) {
-                const subKind = submenuTrigger.getAttribute("data-menu-submenu");
-                if (els.sidebarSubmenu?.hidden || els.sidebarSubmenu?.getAttribute("data-submenu-kind") !== subKind) {
-                    openSidebarSubmenu(subKind, submenuTrigger, { focusFirst: false });
-                }
-                return;
-            }
-            const regularItem = event.target.closest("[data-menu-action]");
-            if (regularItem) {
-                closeSidebarSubmenu();
-            }
-        });
-
         els.sidebarContextMenu.addEventListener("click", async (event) => {
-            const submenuTrigger = event.target.closest("[data-menu-submenu]");
-            if (submenuTrigger) {
-                event.preventDefault();
-                event.stopPropagation();
-                openSidebarSubmenu(submenuTrigger.getAttribute("data-menu-submenu"), submenuTrigger, { focusFirst: true });
-                return;
-            }
             const actionBtn = event.target.closest("[data-menu-action]");
             if (!actionBtn || actionBtn.disabled || !state.contextMenu) return;
             event.preventDefault();
@@ -5288,13 +4813,9 @@ function initViewerApp() {
             } else if (action === "add-subpage" || action === "add-page") {
                 await handleCreateDoc(ctx.id);
             } else if (action === "copy-link") {
-                const linkUrl = resolveSidebarItemWebUrl(ctx.kind, ctx.id);
-                await writeTextToClipboard(linkUrl);
+                await writeTextToClipboard(resolveSidebarItemWebUrl(ctx.kind, ctx.id));
             } else if (action === "open-browser") {
-                const linkUrl = resolveSidebarItemWebUrl(ctx.kind, ctx.id);
-                window.open(linkUrl, "_blank", "noopener,noreferrer");
-            } else if (action === "delete-section") {
-                openSectionDeleteDialog(ctx.id, ctx.title, ctx.triggerEl);
+                window.open(resolveSidebarItemWebUrl(ctx.kind, ctx.id), "_blank", "noopener,noreferrer");
             }
         });
 
@@ -5309,12 +4830,6 @@ function initViewerApp() {
                 closeSidebarContextMenu({ restoreFocus: true });
                 return;
             }
-            if (event.key === "ArrowRight" && activeItem?.hasAttribute("data-menu-submenu")) {
-                event.preventDefault();
-                event.stopPropagation();
-                openSidebarSubmenu(activeItem.getAttribute("data-menu-submenu"), activeItem, { focusFirst: true });
-                return;
-            }
             if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -5324,96 +4839,6 @@ function initViewerApp() {
                 else if (event.key === "ArrowDown") nextIdx = currIdx === -1 ? 0 : (currIdx + 1) % items.length;
                 else nextIdx = currIdx <= 0 ? items.length - 1 : currIdx - 1;
                 items[nextIdx]?.focus({ preventScroll: true });
-            }
-        });
-    }
-
-    if (els.sidebarSubmenu) {
-        els.sidebarSubmenu.addEventListener("click", async (event) => {
-            const statusBtn = event.target.closest("[data-section-status]");
-            if (statusBtn && state.contextMenu) {
-                event.preventDefault();
-                event.stopPropagation();
-                const sectionId = state.contextMenu.id;
-                const rawVal = statusBtn.getAttribute("data-section-status") || "";
-                const nextStatus = rawVal || null;
-                closeSidebarContextMenu({ restoreFocus: true });
-                await handleUpdateSectionField(sectionId, { status: nextStatus });
-                return;
-            }
-            const colorBtn = event.target.closest("[data-section-color]");
-            if (colorBtn && state.contextMenu) {
-                event.preventDefault();
-                event.stopPropagation();
-                const sectionId = state.contextMenu.id;
-                const rawVal = colorBtn.getAttribute("data-section-color") || "";
-                const nextColor = rawVal || null;
-                closeSidebarContextMenu({ restoreFocus: true });
-                await handleUpdateSectionField(sectionId, { color: nextColor });
-            }
-        });
-
-        els.sidebarSubmenu.addEventListener("keydown", (event) => {
-            const items = Array.from(els.sidebarSubmenu.querySelectorAll(".context-menu-item:not(:disabled)"));
-            const activeItem = event.target.closest(".context-menu-item");
-            const currIdx = items.indexOf(activeItem);
-            if (event.key === "Escape" || event.key === "ArrowLeft") {
-                event.preventDefault();
-                event.stopPropagation();
-                const subKind = els.sidebarSubmenu.getAttribute("data-submenu-kind");
-                closeSidebarSubmenu();
-                els.sidebarContextMenu?.querySelector(`[data-menu-submenu="${subKind}"]`)?.focus({ preventScroll: true });
-                return;
-            }
-            if (items.length > 0 && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                event.preventDefault();
-                event.stopPropagation();
-                let nextIdx = 0;
-                if (event.key === "Home") nextIdx = 0;
-                else if (event.key === "End") nextIdx = items.length - 1;
-                else if (event.key === "ArrowDown") nextIdx = currIdx === -1 ? 0 : (currIdx + 1) % items.length;
-                else nextIdx = currIdx <= 0 ? items.length - 1 : currIdx - 1;
-                items[nextIdx]?.focus({ preventScroll: true });
-            }
-        });
-    }
-
-    if (els.sectionDeleteBackdrop) {
-        els.sectionDeleteBackdrop.addEventListener("click", (event) => {
-            if (event.target === els.sectionDeleteBackdrop && !state.deleteSectionDialog?.deleting) {
-                closeSectionDeleteDialog({ restoreFocus: true });
-                return;
-            }
-            if (event.target.closest("#section-delete-cancel-btn") && !state.deleteSectionDialog?.deleting) {
-                event.preventDefault();
-                closeSectionDeleteDialog({ restoreFocus: true });
-                return;
-            }
-            const confirmBtn = event.target.closest("[data-delete-section-confirm]");
-            if (confirmBtn) {
-                event.preventDefault();
-                confirmDeleteSection(confirmBtn.getAttribute("data-delete-section-confirm"));
-            }
-        });
-
-        els.sectionDeleteBackdrop.addEventListener("keydown", (event) => {
-            if (event.key !== "Tab" || els.sectionDeleteBackdrop.hidden) return;
-            const focusable = Array.from(
-                els.sectionDeleteBackdrop.querySelectorAll("button:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)"),
-            );
-            if (focusable.length === 0) {
-                event.preventDefault();
-                return;
-            }
-            const currIdx = focusable.indexOf(document.activeElement);
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.shiftKey) {
-                const prevIdx = currIdx <= 0 ? focusable.length - 1 : currIdx - 1;
-                focusable[prevIdx]?.focus({ preventScroll: true });
-            } else {
-                const nextIdx = currIdx === -1 || currIdx >= focusable.length - 1 ? 0 : currIdx + 1;
-                focusable[nextIdx]?.focus({ preventScroll: true });
             }
         });
     }
@@ -6111,7 +5536,7 @@ function initViewerApp() {
         const target = event.target;
         if (
             state.contextMenu &&
-            !target?.closest?.("#sidebar-context-menu, #sidebar-context-submenu, [data-row-menu-kind]")
+            !target?.closest?.("#sidebar-context-menu, [data-row-menu-kind]")
         ) {
             closeSidebarContextMenu();
         }
@@ -6125,17 +5550,10 @@ function initViewerApp() {
     });
 
     document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
-            if (state.deleteSectionDialog && !state.deleteSectionDialog.deleting && els.sectionDeleteBackdrop && !els.sectionDeleteBackdrop.hidden) {
-                event.preventDefault();
-                closeSectionDeleteDialog({ restoreFocus: true });
-                return;
-            }
-            if (state.contextMenu && els.sidebarContextMenu && !els.sidebarContextMenu.hidden) {
-                event.preventDefault();
-                closeSidebarContextMenu({ restoreFocus: true });
-                return;
-            }
+        if (event.key === "Escape" && state.contextMenu && els.sidebarContextMenu && !els.sidebarContextMenu.hidden) {
+            event.preventDefault();
+            closeSidebarContextMenu({ restoreFocus: true });
+            return;
         }
         if (!state.isEditing && event.key === "Escape" && els.selectionHandoffPill && !els.selectionHandoffPill.hidden) {
             event.preventDefault();
@@ -6216,7 +5634,6 @@ function initViewerApp() {
                 } else if (payload.type === "target_updated") {
                     activeSidebarMutations.clear();
                     closeSidebarContextMenu();
-                    closeSectionDeleteDialog();
                     state.renamingRow = null;
                     focusRefreshController?.reset();
                     persistActiveDraftIfDirty();
