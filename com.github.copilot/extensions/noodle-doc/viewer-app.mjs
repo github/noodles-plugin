@@ -317,15 +317,33 @@ export function decisionStatusLabel(status, reopened = false) {
     return formatStatusLabel(status);
 }
 
+function sortDecisionEntriesChronologically(entries) {
+    const rawList = Array.isArray(entries) ? entries : [];
+    return rawList
+        .map((entry, index) => {
+            const rawTimestamp = entry?.created_at ?? entry?.createdAt ?? "";
+            const ms = rawTimestamp ? Date.parse(String(rawTimestamp)) : Number.NaN;
+            return { entry, index, ms };
+        })
+        .filter((item) => item.entry && typeof item.entry === "object")
+        .sort((a, b) => {
+            const aValid = Number.isFinite(a.ms);
+            const bValid = Number.isFinite(b.ms);
+            if (aValid && bValid && a.ms !== b.ms) return a.ms - b.ms;
+            if (aValid !== bValid) return aValid ? -1 : 1;
+            return a.index - b.index;
+        })
+        .map((item) => item.entry);
+}
+
 export function isReopenedDecision(decision, subDecisions) {
     if (!decision || typeof decision !== "object") return false;
     if (decision.status === "reopened") return true;
     if (decision.status !== "pending") return false;
     if (Array.isArray(subDecisions)) {
-        for (let i = subDecisions.length - 1; i >= 0; i--) {
-            const entry = subDecisions[i];
-            if (!entry || typeof entry !== "object") continue;
-            const kind = normalizeDecisionEntryKind(entry.kind);
+        const ordered = sortDecisionEntriesChronologically(subDecisions);
+        for (let i = ordered.length - 1; i >= 0; i--) {
+            const kind = normalizeDecisionEntryKind(ordered[i].kind);
             if (kind !== "update") return kind === "reopen";
         }
         return false;
@@ -415,21 +433,7 @@ function formatDecisionEntryTimestamp(rawDate) {
 
 export function renderDecisionDetailHtml(decision, entries = []) {
     const dec = decision && typeof decision === "object" ? decision : {};
-    const rawList = Array.isArray(entries) ? entries : [];
-    const sortedEntries = rawList
-        .map((entry, index) => {
-            const ms = entry?.created_at ? Date.parse(String(entry.created_at)) : Number.NaN;
-            return { entry, index, ms };
-        })
-        .filter((item) => item.entry && typeof item.entry === "object")
-        .sort((a, b) => {
-            const aValid = Number.isFinite(a.ms);
-            const bValid = Number.isFinite(b.ms);
-            if (aValid && bValid && a.ms !== b.ms) return a.ms - b.ms;
-            if (aValid !== bValid) return aValid ? -1 : 1;
-            return a.index - b.index;
-        })
-        .map((item) => item.entry);
+    const sortedEntries = sortDecisionEntriesChronologically(entries);
 
     let timelineHtml = "";
     if (sortedEntries.length > 0) {
@@ -1858,7 +1862,7 @@ export function extractPassageFromRange(containerEl, range, {
     };
 }
 
-export function resolvePassageRangeInContainer(containerEl, passage, doc = globalThis.document) {
+function resolveScoredPassageRangeInContainer(containerEl, passage, doc = globalThis.document) {
     if (!containerEl || !passage || typeof doc?.createRange !== "function") return null;
     const quote = String(passage.quote ?? "").replace(/\r\n/g, "\n");
     if (!quote.trim()) return null;
@@ -1923,10 +1927,27 @@ export function resolvePassageRangeInContainer(containerEl, passage, doc = globa
         const range = doc.createRange();
         range.setStart(startSeg.node, startSeg.rawOffsets[startNormIdx]);
         range.setEnd(endSeg.node, endSeg.rawOffsets[endNormIdx]);
-        return range.collapsed ? null : range;
+        return range.collapsed ? null : { range, score: bestScore };
     } catch {
         return null;
     }
+}
+
+export function resolvePassageRangeInContainer(containerEl, passage, doc = globalThis.document) {
+    return resolveScoredPassageRangeInContainer(containerEl, passage, doc)?.range ?? null;
+}
+
+export function resolveBestPassageRangeInContainers(containerEls, passage, doc = globalThis.document) {
+    if (!containerEls) return null;
+    let bestMatch = null;
+    for (const containerEl of containerEls) {
+        const candidate = resolveScoredPassageRangeInContainer(containerEl, passage, doc);
+        if (!candidate) continue;
+        if (!bestMatch || candidate.score > bestMatch.score) {
+            bestMatch = candidate;
+        }
+    }
+    return bestMatch?.range ?? null;
 }
 
 export function formatSelectionChipLabel(quote, maxChars = 32) {
@@ -2207,10 +2228,7 @@ function initViewerApp() {
                 const bodyEls = els.contentContainer.querySelectorAll(
                     ".markdown-body:not(.wysiwyg-editor-surface):not(.section-empty-overview)",
                 );
-                for (const bodyEl of bodyEls) {
-                    range = resolvePassageRangeInContainer(bodyEl, passage, document);
-                    if (range && !range.collapsed) break;
-                }
+                range = resolveBestPassageRangeInContainers(bodyEls, passage, document);
             }
             if (range && !range.collapsed) {
                 globalThis.CSS.highlights.set(persistentHighlightKey, new globalThis.Highlight(range));
@@ -4410,9 +4428,10 @@ function initViewerApp() {
         }
         triggerEl?.closest?.(".nav-tree-row, .nav-section-row")?.classList.add("has-open-menu");
 
+        const mutating = isMutatingSidebar();
         if (kind === "section") {
             els.sidebarContextMenu.innerHTML = [
-                renderMenuItemHtml("rename", svgIcons.pencil, "Rename"),
+                renderMenuItemHtml("rename", svgIcons.pencil, "Rename", { disabled: mutating }),
                 renderMenuItemHtml("add-page", svgIcons.plus, "Add page"),
                 '<div class="context-menu-separator" role="separator"></div>',
                 renderMenuItemHtml("copy-link", svgIcons.link, "Copy link"),
@@ -4424,7 +4443,7 @@ function initViewerApp() {
             const isOverviewDoc = kind === "overview" || (state.overview.noodle?.overview_document_id && id === state.overview.noodle.overview_document_id);
             els.sidebarContextMenu.innerHTML = [
                 renderMenuItemHtml("toggle-star", isStarred ? svgIcons.starFill : svgIcons.starOutline, isStarred ? "Remove from Starred" : "Star", { disabled: starsUnavailable }),
-                renderMenuItemHtml("rename", svgIcons.pencil, "Rename"),
+                renderMenuItemHtml("rename", svgIcons.pencil, "Rename", { disabled: mutating }),
                 !isOverviewDoc ? renderMenuItemHtml("add-subpage", svgIcons.plus, "Add subpage") : "",
                 '<div class="context-menu-separator" role="separator"></div>',
                 renderMenuItemHtml("copy-link", svgIcons.link, "Copy link"),
@@ -4466,7 +4485,7 @@ function initViewerApp() {
     }
 
     function startInlineRename({ kind, id, title, source = "pages" }) {
-        if (!state.overview || !id) return;
+        if (!state.overview || !id || isMutatingSidebar()) return;
         closeSidebarContextMenu();
         state.renamingRow = {
             kind,
@@ -4528,7 +4547,9 @@ function initViewerApp() {
                 return;
             }
             const updatedTitle = res?.document?.title || res?.doc?.title || nextTitle;
-            state.renamingRow = null;
+            if (state.renamingRow === renameSession) {
+                state.renamingRow = null;
+            }
             applyUpdatedTitleInSidebar(renameSession.id, updatedTitle);
             if (state.doc && state.doc.id === renameSession.id) {
                 state.doc.title = updatedTitle;

@@ -5668,6 +5668,15 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
     assert.equal(decisionStatusLabel("resolved", false), "Decided");
     assert.equal(renderDecisionStatusBadge("pending", { reopened: true }), '<span class="status-badge status-pending">Reopened</span>');
     assert.equal(isReopenedDecision(result.decision, [{ id: "1", kind: "resolution" }, { id: "2", kind: "reopen" }, { id: "3", kind: "update" }]), true);
+    assert.equal(isReopenedDecision(result.decision, [
+        { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z" },
+        { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z" },
+    ]), true);
+    const camelSortedHtml = renderDecisionDetailHtml(result.decision, [
+        { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z", markdown: "Later" },
+        { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z", markdown: "Earlier" },
+    ]);
+    assert.ok(camelSortedHtml.indexOf('data-entry-id="older"') < camelSortedHtml.indexOf('data-entry-id="newest"'));
     assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: "entry-reopen" } }), true);
     assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: decisionId } }), false);
     assert.equal(normalizeDecisionEntryKind("resolution"), "resolution");
@@ -5875,10 +5884,10 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
             },
             fetchDecision: async (_target, id) => ({
                 kind: "decision",
-                decision: { id, title: "Scrollbar Styling", status: "pending", author: { login: "evi-liu" }, markdown: "Initial question." },
+                decision: { id, title: "Scrollbar Styling", status: "pending", author: { login: "evi-liu" }, markdown: "Initial question about scrollbar track." },
                 entries: [
                     { id: "sub-1", kind: "resolution", title: "Adopt thin scrollbars", author: { login: "juliekang" }, created_at: "2026-12-09T10:00:00Z", markdown: "Resolved." },
-                    { id: "sub-2", kind: "reopen", title: "Verify dark mode thumb", author: { login: "arirose" }, created_at: "2026-12-10T11:00:00Z", markdown: "Reopened." },
+                    { id: "sub-2", kind: "reopen", title: "Verify dark mode thumb", author: { login: "arirose" }, created_at: "2026-12-10T11:00:00Z", markdown: "Reopened to verify scrollbar track in dark mode." },
                 ],
             }),
             fetchAgentParticipations: async () => ({ agentParticipations: [] }),
@@ -5956,6 +5965,13 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 await waitFor(() => document.querySelectorAll(".decision-timeline-entry").length === 2, "decision timeline");
                 const detailHeaderBadge = document.querySelector(".decision-article .doc-meta .status-badge")?.textContent;
                 const timelineBadges = [...document.querySelectorAll(".decision-entry-header .status-badge")].map((el) => el.textContent.trim());
+                const { resolveBestPassageRangeInContainers } = await import("/viewer-app.mjs");
+                const bestTimelineRange = resolveBestPassageRangeInContainers(
+                    document.querySelectorAll(".markdown-body"),
+                    { quote: "scrollbar track", prefix: "verify ", suffix: " in dark mode." },
+                    document,
+                );
+                const bestPassageEntryId = bestTimelineRange?.startContainer?.parentElement?.closest(".decision-timeline-entry")?.getAttribute("data-entry-id") || null;
 
                 document.getElementById("nav-updates-btn").click();
                 await waitFor(() => document.querySelector(".blank-slate-title")?.textContent === "No updates yet", "updates blank slate");
@@ -5976,6 +5992,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     listEntriesText,
                     detailHeaderBadge,
                     timelineBadges,
+                    bestPassageEntryId,
                     rectTspanCount: rectText?.querySelectorAll("tspan").length || 0,
                     rectFillAttr: rectText?.getAttribute("fill"),
                     outsideTextFillAttr: document.querySelector('[data-shape-id="text-note"] text')?.getAttribute("fill"),
@@ -5999,6 +6016,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     assert.equal(ui.listEntriesText, "3 entries");
     assert.equal(ui.detailHeaderBadge, "Reopened");
     assert.deepEqual(ui.timelineBadges, ["Decided", "Reopened"]);
+    assert.equal(ui.bestPassageEntryId, "sub-2");
     assert.ok(ui.rectTspanCount >= 2);
     assert.equal(ui.rectFillAttr, "var(--fg-default)");
     assert.equal(ui.outsideTextFillAttr, "var(--fg-default)");
