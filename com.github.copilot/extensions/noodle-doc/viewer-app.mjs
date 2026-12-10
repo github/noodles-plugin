@@ -184,7 +184,7 @@ export const previewCspContent = [
     "default-src 'none'",
     "script-src 'unsafe-inline'",
     "style-src 'unsafe-inline'",
-    "img-src data: blob:",
+    "img-src data:",
     "font-src data:",
     "media-src data:",
     "connect-src 'none'",
@@ -192,6 +192,7 @@ export const previewCspContent = [
     "frame-src 'none'",
     "object-src 'none'",
     "base-uri 'none'",
+    "sandbox allow-scripts",
 ].join("; ") + ";";
 
 export const previewCspMeta = `<meta http-equiv="Content-Security-Policy" content="${previewCspContent}">`;
@@ -648,6 +649,7 @@ export function buildSandboxedHtmlSrcdoc(rawHtml) {
 
 export function renderHtmlPageView({
     html = "",
+    previewUrl = "",
     title = "HTML Page",
     viewMode = "preview",
     frameRev = 0,
@@ -658,9 +660,15 @@ export function renderHtmlPageView({
             `<div class="html-code-view" role="region" aria-label="HTML source code"><pre class="html-code-pre"><code class="html-code-content">${esc(html ?? "")}</code></pre></div>`,
         ].join("");
     }
+    const revNum = Number(frameRev) || 0;
+    let previewSrc = "about:blank";
+    if (typeof previewUrl === "string" && previewUrl.startsWith("/api/html-preview?")) {
+        const sep = previewUrl.includes("?") ? "&" : "?";
+        previewSrc = `${previewUrl}${sep}_f=${revNum}`;
+    }
     return [
         '<div id="doc-inline-banner" class="full-bleed-banner-slot"></div>',
-        `<iframe class="html-preview-frame" title="${esc(`HTML preview: ${title || "HTML Page"}`)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${esc(buildSandboxedHtmlSrcdoc(html ?? ""))}" data-frame-rev="${Number(frameRev) || 0}"></iframe>`,
+        `<iframe class="html-preview-frame" title="${esc(`HTML preview: ${title || "HTML Page"}`)}" sandbox="allow-scripts" referrerpolicy="no-referrer" src="${esc(previewSrc)}" data-frame-rev="${revNum}"></iframe>`,
     ].join("");
 }
 
@@ -1204,32 +1212,10 @@ export function formatMarkdownBlockquote(quote) {
 }
 
 function initViewerApp() {
-    const tokenSessionStorageKey = "noodle-canvas-auth-token";
+    // Keep window.location.href untouched (never call history.replaceState) so Tauri's
+    // ExtensionCanvas readiness check (window.location.href === expectedUrl) completes immediately.
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    let token = hashParams.get("token") || "";
-    if (token) {
-        try {
-            window.sessionStorage.setItem(tokenSessionStorageKey, token);
-        } catch {
-            // ignore storage restrictions
-        }
-        // Scrub the credential-bearing fragment immediately so inherited srcdoc document.baseURI
-        // never exposes the Canvas auth token to sandboxed HTML preview scripts.
-        hashParams.delete("token");
-        const remainingHash = hashParams.toString();
-        const cleanUrl = `${window.location.pathname}${window.location.search}${remainingHash ? `#${remainingHash}` : ""}`;
-        try {
-            window.history.replaceState(null, "", cleanUrl);
-        } catch {
-            // ignore history errors
-        }
-    } else {
-        try {
-            token = window.sessionStorage.getItem(tokenSessionStorageKey) || "";
-        } catch {
-            token = "";
-        }
-    }
+    const token = hashParams.get("token") || "";
 
     const sidebarStorageKey = "noodle-canvas-sidebar-width";
     const defaultSidebarWidth = 240;
@@ -2131,7 +2117,7 @@ function initViewerApp() {
         };
     }
 
-    function renderHtmlDocumentSurface(doc, docId) {
+    function renderHtmlDocumentSurface(doc, docId, previewUrl = "") {
         const overview = state.overview || {};
         const displayTitle = doc.title || overview.noodle?.title || "HTML Page";
         const selectedKind = state.selected?.kind || "doc";
@@ -2143,6 +2129,7 @@ function initViewerApp() {
             id: docId,
             title: displayTitle,
             html: String(doc.html ?? ""),
+            previewUrl: typeof previewUrl === "string" ? previewUrl : "",
         };
         setMainPaneFullBleed(true);
         updatePageHeaderFrame({
@@ -2154,13 +2141,14 @@ function initViewerApp() {
         });
         els.contentContainer.innerHTML = renderHtmlPageView({
             html: state.htmlDoc.html,
+            previewUrl: state.htmlDoc.previewUrl,
             title: displayTitle,
             viewMode: state.htmlViewMode,
             frameRev: state.htmlFrameNonce,
         });
     }
 
-    function renderDocumentArticle(doc, docId, kind) {
+    function renderDocumentArticle(doc, docId, kind, { previewUrl = "" } = {}) {
         hideSelectionPill();
         const overview = state.overview || {};
         const displayTitle = doc.title || overview.noodle?.title || "Document";
@@ -2187,7 +2175,7 @@ function initViewerApp() {
         }
 
         if (kind === "html") {
-            renderHtmlDocumentSurface(doc, docId);
+            renderHtmlDocumentSurface(doc, docId, previewUrl);
             return;
         }
 
@@ -2946,7 +2934,7 @@ function initViewerApp() {
             ? baseNoodleWeb
             : `${baseNoodleWeb}/documents/${encodeURIComponent(docId)}`;
 
-        renderDocumentArticle(doc, docId, result.kind);
+        renderDocumentArticle(doc, docId, result.kind, { previewUrl: result.previewUrl || "" });
         if (result.kind === "document" && state.unsavedDrafts.has(docId)) {
             enterEditMode(state.unsavedDrafts.get(docId));
         }
@@ -3595,6 +3583,7 @@ function initViewerApp() {
                 });
                 els.contentContainer.innerHTML = renderHtmlPageView({
                     html: state.htmlDoc.html,
+                    previewUrl: state.htmlDoc.previewUrl,
                     title: state.htmlDoc.title,
                     viewMode: state.htmlViewMode,
                     frameRev: state.htmlFrameNonce,

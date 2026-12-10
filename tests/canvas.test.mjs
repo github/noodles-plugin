@@ -23,7 +23,13 @@ import {
     validateSelectedPassage,
     validateSelectionInput,
 } from "../com.github.copilot/extensions/noodle-doc/noodle-api.mjs";
-import { CanvasAuthToken, canvasTokenHeader, startNoodleCanvasServer } from "../com.github.copilot/extensions/noodle-doc/http-server.mjs";
+import {
+    CanvasAuthToken,
+    canvasTokenHeader,
+    htmlPreviewCsp,
+    startNoodleCanvasServer,
+    viewerDocumentCsp,
+} from "../com.github.copilot/extensions/noodle-doc/http-server.mjs";
 import { renderViewerHtml } from "../com.github.copilot/extensions/noodle-doc/viewer-html.mjs";
 import {
     buildMarkdownPassageEdit,
@@ -3698,19 +3704,26 @@ test("headless Chromium verifies Starred toggle, Section click vs chevron collap
     assert.equal(createdCounter, countBeforeConflict + 1);
 });
 
-test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards mode, inject opaque-origin script CSP safely, and support Preview/Code modes", () => {
-    assert.match(previewCspContent, /default-src 'none'/);
-    assert.match(previewCspContent, /script-src 'unsafe-inline'/);
-    assert.match(previewCspContent, /style-src 'unsafe-inline'/);
-    assert.match(previewCspContent, /img-src data: blob:/);
-    assert.match(previewCspContent, /connect-src 'none'/);
-    assert.match(previewCspContent, /form-action 'none'/);
-    assert.match(previewCspContent, /frame-src 'none'/);
-    assert.match(previewCspContent, /object-src 'none'/);
-    assert.match(previewCspContent, /base-uri 'none'/);
+test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards mode, render loopback /api/html-preview src safely without srcdoc, and support Preview/Code modes", () => {
+    assert.equal(viewerDocumentCsp, "frame-src 'self'; object-src 'none'; base-uri 'self';");
+    assert.match(renderViewerHtml(), /<meta http-equiv="Content-Security-Policy" content="frame-src 'self'; object-src 'none'; base-uri 'self';">/);
 
-    // 1. Controlled <!DOCTYPE html> + CSP <meta> is emitted at byte 0 ahead of every input shape,
-    // guaranteeing CSS1Compat standards mode and zero untrusted bytes before the policy is installed.
+    for (const csp of [htmlPreviewCsp, previewCspContent]) {
+        assert.match(csp, /default-src 'none'/);
+        assert.match(csp, /script-src 'unsafe-inline'/);
+        assert.match(csp, /style-src 'unsafe-inline'/);
+        assert.match(csp, /img-src data:/);
+        assert.match(csp, /font-src data:/);
+        assert.match(csp, /media-src data:/);
+        assert.match(csp, /connect-src 'none'/);
+        assert.match(csp, /form-action 'none'/);
+        assert.match(csp, /frame-src 'none'/);
+        assert.match(csp, /object-src 'none'/);
+        assert.match(csp, /base-uri 'none'/);
+        assert.match(csp, /sandbox allow-scripts;/);
+    }
+
+    // 1. Controlled <!DOCTYPE html> + CSP <meta> is emitted at byte 0 ahead of every input shape.
     const fullDoc = [
         "<!DOCTYPE html>",
         '<html lang="en" data-theme="dark">',
@@ -3734,30 +3747,29 @@ test("injectPreviewCsp and renderHtmlPageView preserve <!DOCTYPE html> standards
     const fragment = "<style>.kpi{font-weight:700}</style><div class=\"kpi\">99.9%</div><script>window.__ran = true;</script>";
     assert.equal(buildSandboxedHtmlSrcdoc(fragment), `<!DOCTYPE html>${previewCspMeta}${fragment}`);
 
-    // 3. UTF-8 BOM, <!-->, <!--->, <!-- <head> -->, and unclosed comments all appear strictly AFTER previewCspMeta.
-    for (const adversarial of [
-        "\uFEFF<!--><script>fetch('https://evil.example')</script>--><head></head>",
-        "<!---><script>fetch('https://evil.example')</script>--><!DOCTYPE html><head></head>",
-        "<!DOCTYPE html \"'><script>fetch('https://evil.example')</script>\"><head></head>",
-        "<!--<head><script>alert(1)</script>",
-    ]) {
-        const out = injectPreviewCsp(adversarial);
-        const metaIdx = out.indexOf(previewCspMeta);
-        const scriptIdx = out.indexOf("<script>");
-        assert.equal(metaIdx, "<!DOCTYPE html>".length);
-        assert.ok(scriptIdx > metaIdx, "CSP meta must precede all untrusted markup");
-    }
-
-    // 6. renderHtmlPageView uses sandbox="allow-scripts" (never allow-same-origin) in preview and escaped <pre> in code mode.
+    // 3. renderHtmlPageView uses src="/api/html-preview?..." + sandbox="allow-scripts" (never srcdoc or allow-same-origin).
     const previewMarkup = renderHtmlPageView({
         html: "<h1>Metrics</h1><script>1+1</script>",
+        previewUrl: "/api/html-preview?id=doc-1&preview_token=abc123&rev=7",
         title: "Metrics",
         viewMode: "preview",
         frameRev: 3,
     });
     assert.match(previewMarkup, /<iframe class="html-preview-frame"[^>]*sandbox="allow-scripts"/);
+    assert.match(previewMarkup, /src="\/api\/html-preview\?id=doc-1&amp;preview_token=abc123&amp;rev=7&amp;_f=3"/);
+    assert.doesNotMatch(previewMarkup, /\bsrcdoc=/);
     assert.doesNotMatch(previewMarkup, /allow-same-origin/);
     assert.match(previewMarkup, /data-frame-rev="3"/);
+
+    // Rejects arbitrary external or non-/api/html-preview URLs by falling back to about:blank
+    const unsafePreviewUrlMarkup = renderHtmlPageView({
+        html: "<h1>Metrics</h1>",
+        previewUrl: "https://evil.example/steal",
+        title: "Metrics",
+        viewMode: "preview",
+        frameRev: 1,
+    });
+    assert.match(unsafePreviewUrlMarkup, /src="about:blank"/);
 
     const codeMarkup = renderHtmlPageView({
         html: "<h1>Metrics & <script>alert(1)</script></h1>",
@@ -4112,7 +4124,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     const doodleDocId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
     const specDocId = "dddddddd-dddd-dddd-dddd-dddddddddddd";
 
-    // Local HTTP sink to prove parent frame-src 'none' blocks iframe self-navigation exfiltration.
+    // Local HTTP sink to verify external navigation/fetch is blocked inside the preview iframe.
     let exfilNavigationHits = 0;
     const exfilServer = createHttpServer((_req, res) => {
         exfilNavigationHits++;
@@ -4145,7 +4157,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         "      try { void window.parent.document.title; } catch { parentBlocked = true; }",
         "      let fetchBlocked = false;",
         `      try { await fetch("${exfilOrigin}/blocked"); } catch { fetchBlocked = true; }`,
-        "      const baseURIHasNoToken = !String(document.baseURI || '').includes('token');",
+        "      const baseURI = String(document.baseURI || '');",
+        "      const baseURIHasNoCanvasHashToken = !baseURI.includes('#token=');",
         `      try { window.location.href = "${exfilOrigin}/self-nav-leak?secret=1"; } catch {}`,
         "      window.parent.postMessage({",
         '        type: "noodle-html-probe",',
@@ -4155,7 +4168,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         "        htmlTheme: document.documentElement.getAttribute('data-theme'),",
         "        bodyClass: document.body.className,",
         "        origin: window.origin,",
-        "        baseURIHasNoToken,",
+        "        baseURIHasNoCanvasHashToken,",
         "        earlyCommentBypassed,",
         "        parentBlocked,",
         "        fetchBlocked,",
@@ -4221,7 +4234,7 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 if (id === htmlDocId || pageType === "html") {
                     return {
                         kind: "html",
-                        document: { id: htmlDocId, title: "Metrics Dashboard", html: interactiveHtmlSource },
+                        document: { id: htmlDocId, title: "Metrics Dashboard", html: interactiveHtmlSource, base_sequence: "4" },
                     };
                 }
                 if (id === doodleDocId || pageType === "doodle" || pageType === "corkboard") {
@@ -4262,6 +4275,50 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         },
     });
     t.after(() => server.close());
+
+    // Verify parent / CSP header and /api/html-preview token isolation + HTTP headers directly over HTTP!
+    const rootRes = await fetch(`${server.origin}/`);
+    assert.equal(rootRes.status, 200);
+    assert.equal(rootRes.headers.get("content-security-policy"), "frame-src 'self'; object-src 'none'; base-uri 'self';");
+
+    const htmlDocApiRes = await fetch(`${server.origin}/api/doc?id=${htmlDocId}&type=html`, {
+        headers: { [canvasTokenHeader]: server.token },
+    });
+    assert.equal(htmlDocApiRes.status, 200);
+    const htmlDocApiJson = await htmlDocApiRes.json();
+    assert.match(htmlDocApiJson.previewUrl, /^\/api\/html-preview\?id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb&preview_token=[0-9a-f]{64}&rev=4$/);
+
+    const extractedPreviewToken = new URL(htmlDocApiJson.previewUrl, server.origin).searchParams.get("preview_token");
+    assert.notEqual(extractedPreviewToken, server.token, "previewToken must be distinct from the Canvas auth token");
+
+    // Missing or invalid preview_token (including the Canvas auth token itself) is rejected with 403
+    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}`)).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}&preview_token=${"0".repeat(64)}`)).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/html-preview?id=${htmlDocId}&preview_token=${server.token}`)).status, 403);
+
+    // previewToken CANNOT authorize /api/noodle, /api/doc, or /api/select
+    assert.equal((await fetch(`${server.origin}/api/noodle`, {
+        headers: { [canvasTokenHeader]: extractedPreviewToken },
+    })).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/doc?id=${specDocId}&type=document`, {
+        headers: { [canvasTokenHeader]: extractedPreviewToken },
+    })).status, 403);
+    assert.equal((await fetch(`${server.origin}/api/select`, {
+        method: "POST",
+        headers: { [canvasTokenHeader]: extractedPreviewToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "overview" }),
+    })).status, 403);
+
+    // Valid previewUrl serves HTML with strict Content-Security-Policy + sandbox allow-scripts HTTP headers
+    const previewHttpRes = await fetch(`${server.origin}${htmlDocApiJson.previewUrl}`);
+    assert.equal(previewHttpRes.status, 200);
+    assert.equal(previewHttpRes.headers.get("content-type"), "text/html; charset=utf-8");
+    assert.equal(previewHttpRes.headers.get("content-security-policy"), htmlPreviewCsp);
+    assert.equal(previewHttpRes.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(previewHttpRes.headers.get("cache-control"), "no-store");
+    assert.equal(previewHttpRes.headers.get("x-content-type-options"), "nosniff");
+    const previewBodyText = await previewHttpRes.text();
+    assert.doesNotMatch(previewBodyText, new RegExp(server.token));
 
     const { sendCdp, sessionId: cdpSession } = await openHeadlessChromiumPage(t, chromeBin, server.url);
 
@@ -4317,6 +4374,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 const htmlChecks = {
                     probe: firstProbe,
                     sandboxAttr: iframe.getAttribute("sandbox"),
+                    hasNoSrcdoc: !iframe.hasAttribute("srcdoc"),
+                    srcPath: iframe.getAttribute("src"),
                     parentCannotReadIframe,
                     isFullBleed: mainPane.classList.contains("is-full-bleed") && contentContainer.classList.contains("is-full-bleed"),
                     containerMaxWidth: containerCs.maxWidth,
@@ -4424,12 +4483,12 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
                 document.getElementById("doodle-zoom-fit").click();
                 const afterFit = readDoodleState();
 
-                // Zoom in once, then verify parent location.hash was scrubbed at startup
+                // Zoom in once, and verify parent window.location.href kept #token=... untouched (no history.replaceState)
                 document.getElementById("doodle-zoom-in").click();
                 const zoomedBeforeBgRefresh = readDoodleState();
 
                 return {
-                    parentHashScrubbed: !window.location.hash.includes("token"),
+                    parentLocationHref: window.location.href,
                     htmlChecks,
                     codeViewHasDoctype: codeViewText.includes("<!DOCTYPE html>"),
                     codeBtnPressed,
@@ -4457,8 +4516,8 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
     const v = htmlAndDoodleRes.result.value;
 
     // HTML assertions
-    assert.equal(v.parentHashScrubbed, true);
-    assert.equal(exfilNavigationHits, 0, "Parent frame-src 'none' must block iframe self-navigation exfiltration");
+    assert.equal(v.parentLocationHref, server.url, "window.location.href must remain untouched so Tauri ExtensionCanvas readiness succeeds immediately");
+    assert.equal(exfilNavigationHits, 0, "Parent frame-src 'self' + HTTP CSP must block external iframe self-navigation and fetch");
     assert.deepEqual(v.htmlChecks.probe, {
         type: "noodle-html-probe",
         kpiText: "Interactive Metrics Ready",
@@ -4467,12 +4526,15 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         htmlTheme: "dark",
         bodyClass: "dashboard-body",
         origin: "null",
-        baseURIHasNoToken: true,
+        baseURIHasNoCanvasHashToken: true,
         earlyCommentBypassed: false,
         parentBlocked: true,
         fetchBlocked: true,
     });
     assert.equal(v.htmlChecks.sandboxAttr, "allow-scripts");
+    assert.equal(v.htmlChecks.hasNoSrcdoc, true);
+    assert.match(v.htmlChecks.srcPath, /^\/api\/html-preview\?id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb&preview_token=[0-9a-f]{64}/);
+    assert.doesNotMatch(v.htmlChecks.srcPath, new RegExp(server.token));
     assert.equal(v.htmlChecks.parentCannotReadIframe, true);
     assert.equal(v.htmlChecks.isFullBleed, true);
     assert.equal(v.htmlChecks.containerMaxWidth, "none");
