@@ -1930,10 +1930,10 @@ function initViewerApp() {
         writeIdSetToStorage(`noodle-canvas-collapsed-docs:${scope}`, state.collapsedDocIds);
     }
 
-    function autoExpandAncestorsForSelection(selection, docs = state.overview?.docs) {
+    function autoExpandAncestorsForSelection(selection, docs = state.overview?.docs, { force = false } = {}) {
         if (!selection) return;
         const selectionKey = `${selection.kind || ""}:${selection.id || ""}`;
-        if (state.lastAutoExpandedSelectionKey === selectionKey) return;
+        if (!force && state.lastAutoExpandedSelectionKey === selectionKey) return;
         state.lastAutoExpandedSelectionKey = selectionKey;
 
         let changedSections = false;
@@ -2652,7 +2652,9 @@ function initViewerApp() {
         if (headingTrigger) {
             headingTrigger.setAttribute("aria-pressed", String(/^H[1-6]$/.test(active.blockTag)));
         }
-        const normalizedBlock = /^H[1-3]$/.test(active.blockTag) ? active.blockTag : "P";
+        const normalizedBlock = ["P", "H1", "H2", "H3"].includes(active.blockTag)
+            ? active.blockTag
+            : "";
         for (const itemEl of els.editorToolbarHost.querySelectorAll(".toolbar-heading-menu-item")) {
             const cmd = String(itemEl.getAttribute("data-wysiwyg-cmd") || "").toUpperCase();
             itemEl.setAttribute("aria-checked", String(cmd === normalizedBlock));
@@ -3607,7 +3609,7 @@ function initViewerApp() {
         state.selected = { kind, id, pageType, title, ...(source ? { source } : {}) };
         state.pendingSelectionSync = true;
         state.loadedContentKey = null;
-        autoExpandAncestorsForSelection(state.selected, state.overview.docs);
+        autoExpandAncestorsForSelection(state.selected, state.overview.docs, { force: true });
         updatePageHeaderFrame({
             title,
             kind,

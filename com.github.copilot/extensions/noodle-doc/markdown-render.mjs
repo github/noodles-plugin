@@ -712,7 +712,7 @@ export function renderMarkdownToHtml(
             if (bqMatch[1].trim() === "") {
                 flushBlockquoteParagraph();
             } else {
-                bqParagraph.push(bqMatch[1].trim());
+                bqParagraph.push(bqMatch[1]);
             }
             continue;
         } else {

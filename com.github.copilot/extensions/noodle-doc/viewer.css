@@ -1434,6 +1434,11 @@ button.feed-card:hover {
     color: var(--fg-default);
 }
 
+.markdown-body a strong,
+.markdown-body a b {
+    color: inherit;
+}
+
 .wysiwyg-editor-surface strong,
 .wysiwyg-editor-surface b {
     font-weight: 600;

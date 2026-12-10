@@ -734,10 +734,11 @@ export function renderWysiwygToolbarHtml({
     headingMenuOpen = false,
 } = {}) {
     const isLive = mode !== "raw";
-    const normalizedBlock = /^H[1-3]$/.test(String(activeBlockTag || "").toUpperCase())
-        ? String(activeBlockTag).toUpperCase()
-        : "P";
-    const headingActive = /^H[1-6]$/.test(String(activeBlockTag || "").toUpperCase());
+    const rawBlock = String(activeBlockTag || "").toUpperCase();
+    const normalizedBlock = rawBlock === "DIV"
+        ? "P"
+        : (["P", "H1", "H2", "H3"].includes(rawBlock) ? rawBlock : "");
+    const headingActive = /^H[1-6]$/.test(rawBlock);
     const checkSvg = renderOcticonSvg("check", 16);
 
     const headingMenuHtml = headingMenuItems.map((entry) => {
@@ -1197,8 +1198,9 @@ export function queryActiveToolbarState(surfaceEl, doc = globalThis.document, wi
     let hasBlockquote = false;
     let hasPre = false;
     let listTag = null;
+    let seenLi = false;
     let isTaskItem = false;
-    let blockTag = "P";
+    let blockTag = null;
 
     let curr = anchor.nodeType === 1 ? anchor : anchor.parentElement;
     while (curr && curr !== surfaceEl) {
@@ -1211,16 +1213,20 @@ export function queryActiveToolbarState(surfaceEl, doc = globalThis.document, wi
         }
         if (tag === "BLOCKQUOTE") hasBlockquote = true;
         if (tag === "PRE") hasPre = true;
-        if (tag === "LI" && curr.classList?.contains("task-list-item")) {
-            isTaskItem = true;
+        if (tag === "LI" && !seenLi) {
+            seenLi = true;
+            isTaskItem = Boolean(curr.classList?.contains("task-list-item"));
         }
         if (!listTag && (tag === "UL" || tag === "OL")) {
             listTag = tag;
         }
-        if (/^H[1-6]$/.test(tag)) {
-            blockTag = tag;
+        if (!blockTag && ["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "BLOCKQUOTE"].includes(tag)) {
+            blockTag = tag === "DIV" ? "P" : tag;
         }
         curr = curr.parentElement;
+    }
+    if (!blockTag) {
+        blockTag = "P";
     }
 
     let cmdBold = false;
