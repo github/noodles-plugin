@@ -46,9 +46,9 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 Follow only the section for the host you are running in. Agents: identify
 your host first, and don't run another host's commands. If you can't run
-the install yourself, give the user that section's commands in one message
-to paste into a single terminal, followed by how to restart you. Never ask
-for or print a GitHub token in chat.
+the install yourself, or a command fails, give the user that section's
+commands in one message to paste into a single terminal, followed by how to
+restart you. Never ask for or print a GitHub token in chat.
 
 ### Copilot CLI and Copilot App
 
@@ -132,6 +132,10 @@ Set `GITHUB_PAT` in the same terminal, then start Codex from it:
 
 - **macOS/Linux:** `export GITHUB_PAT="$(gh auth token --hostname github.com)"`
 - **Windows PowerShell:** `$env:GITHUB_PAT = gh auth token --hostname github.com`
+
+Agents in Codex: your sandbox can't write Codex's config, so don't run these
+commands. Reply with them in one message for the user to paste into a
+terminal, followed by `codex` to restart.
 
 These commands don't print the token. Never paste it into a Codex chat.
 Run `codex mcp list` to check that `noodles-remote` shows `Bearer token`.
