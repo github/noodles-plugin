@@ -412,6 +412,8 @@ export function createNoodleApiClient({
             if (envelopeKey && Array.isArray(data?.[envelopeKey])) return data[envelopeKey];
             if (Array.isArray(data?.participations)) return data.participations;
             if (Array.isArray(data?.status_updates)) return data.status_updates;
+            if (Array.isArray(data?.sub_decisions)) return data.sub_decisions;
+            if (Array.isArray(data?.entries)) return data.entries;
             return [];
         } catch (error) {
             if (error instanceof NoodleApiError && error.status === 401) {
@@ -566,8 +568,23 @@ export function createNoodleApiClient({
         async fetchDecision(target, decisionId) {
             const safeDecisionId = validateIdSegment(decisionId, "decision ID");
             const encodedId = encodeURIComponent(safeDecisionId);
-            const { data: decision } = await requestWorkstreamJson(target, `/decisions/${encodedId}`, "read Noodle decision");
-            return { kind: "decision", decision };
+            const { basePath, data: decision } = await requestWorkstreamJson(
+                target,
+                `/decisions/${encodedId}`,
+                "read Noodle decision",
+            );
+            const rawEntries = await requestOptionalCollection(
+                `${basePath}/decisions/${encodedId}/sub-decisions?has_markdown=true`,
+                "list Noodle decision entries",
+                { allowForbidden: true, allowTransientFailure: true, envelopeKey: "sub_decisions" },
+            );
+            const entries = Array.isArray(rawEntries) ? rawEntries : [];
+            return {
+                kind: "decision",
+                decision,
+                entries,
+                sub_decisions: entries,
+            };
         },
 
         async fetchStatusUpdate(target, statusUpdateId) {
@@ -620,11 +637,14 @@ export function createNoodleApiClient({
         },
 
         async updateNoodleDocTitle(target, documentId, titleOrOptions = {}) {
-            const safeDocId = validateDocumentUuid(documentId);
+            const safeDocId = validateIdSegment(documentId, "document ID");
             const rawTitle = typeof titleOrOptions === "string" ? titleOrOptions : titleOrOptions?.title;
             const trimmedTitle = typeof rawTitle === "string" ? rawTitle.trim() : "";
             if (!trimmedTitle) {
                 throw new NoodleApiError("Document title must be a non-empty string.", 400);
+            }
+            if (trimmedTitle.length > 255) {
+                throw new NoodleApiError("Document title must be between 1 and 255 characters.", 400);
             }
             const encodedDocId = encodeURIComponent(safeDocId);
             const { data } = await requestWorkstreamJson(

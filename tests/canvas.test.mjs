@@ -59,11 +59,17 @@ import {
     clampDoodleZoom,
     collectContainerChainForDoc,
     computeDoodleBounds,
+    createFocusRefreshController,
     createPresencePoller,
+    decisionStatusLabel,
     DOODLE_MAX_ZOOM,
     DOODLE_MIN_ZOOM,
+    estimateDoodleTextWidth,
     extractPassageFromRange,
     fitDoodleViewport,
+    focusRefreshCooldownMs,
+    formatDecisionEntriesSummary,
+    formatDecisionEntryTransition,
     formatMarkdownBlockquote,
     formatParticipationTooltip,
     formatSectionStatusLabel,
@@ -72,10 +78,16 @@ import {
     groupAgentParticipations,
     injectPreviewCsp,
     intersectDoodleShapeOutline,
+    isReopenedDecision,
+    normalizeDecisionEntryKind,
     pickShapeLabelFill,
     presencePollIntervalMs,
     previewCspContent,
     previewCspMeta,
+    renderBlankSlateHtml,
+    renderDecisionDetailHtml,
+    renderDecisionsListHtml,
+    renderDecisionStatusBadge,
     renderDoodleHtml,
     renderHtmlPageView,
     renderPresencePills,
@@ -86,9 +98,9 @@ import {
     resolveStarredItems,
     stepDoodleZoom,
     syncSidebarCollapsedDom,
+    wrapDoodleLabelLines,
     zoomDoodleViewportAt,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
-import { renderDecisionStatusBadge } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
 const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
 const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
@@ -1149,7 +1161,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(html, /class="noodles-page-header-frame"/);
     assert.match(html, /id="sidebar-expand-btn"[^>]*\bhidden\b/);
     assert.doesNotMatch(html, /<aside[^>]*class="[^"]*\bcollapsed\b/);
-    assert.match(html, /class="sidebar-resizer"[^>]*role="separator"[^>]*aria-orientation="vertical"[^>]*aria-valuemin="160"[^>]*aria-valuemax="440"[^>]*aria-valuenow="240"/);
+    assert.match(html, /class="sidebar-resizer"[^>]*role="separator"[^>]*aria-orientation="vertical"[^>]*aria-valuemin="200"[^>]*aria-valuemax="420"[^>]*aria-valuenow="240"/);
 
     const cssText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer.css", import.meta.url), "utf8");
     assert.match(cssText, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
@@ -1165,7 +1177,8 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.workstream-top-nav\s*\{[\s\S]*?margin-bottom:\s*12px;[\s\S]*?border-bottom:\s*none;/);
     assert.match(cssText, /\.nav-group-label\s*\{[\s\S]*?font-size:\s*12px;[\s\S]*?text-transform:\s*none;/);
     assert.match(cssText, /\.nav-item\.active\s*\{[\s\S]*?background:\s*var\(--bg-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);[\s\S]*?color:\s*var\(--fg-default\);[\s\S]*?font-weight:\s*500;/);
-    assert.match(cssText, /\.sidebar:not\(\.compact-rail\)\s+\.leaf-page-label::before\s*\{[\s\S]*?width:\s*7px;[\s\S]*?height:\s*7px;[\s\S]*?border-radius:\s*9999px;/);
+    assert.match(cssText, /\.leaf-page-label::before\s*\{[\s\S]*?width:\s*7px;[\s\S]*?height:\s*7px;[\s\S]*?border-radius:\s*9999px;/);
+    assert.doesNotMatch(cssText, /compact-rail/);
     assert.match(cssText, /\.nav-section-header\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;/);
     assert.match(cssText, /\.bookmark-blue\s*\{\s*color:\s*#0969da;\s*\}/);
     assert.doesNotMatch(cssText, /Fraunces/);
@@ -1186,7 +1199,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.markdown-body code\s*\{[\s\S]*?font-size:\s*0\.875em;[\s\S]*?padding:\s*0\.125em 0\.375em;[\s\S]*?border-radius:\s*6px;/);
     assert.match(cssText, /\.markdown-body blockquote\s*\{[\s\S]*?margin:\s*20px 0;[\s\S]*?padding:\s*0 16px;[\s\S]*?border-left:\s*4px solid var\(--border-muted\);/);
     assert.match(cssText, /\.markdown-body a\s*\{[\s\S]*?text-decoration:\s*underline;[\s\S]*?text-underline-offset:\s*0\.15em;/);
-    assert.match(cssText, /\.sidebar:not\(\.collapsed\)\.compact-rail/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?min-width:\s*200px;/);
     assert.match(cssText, /@media\s*\(max-width:\s*680px\)/);
     assert.match(cssText, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto/);
     assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?width:\s*100%;[\s\S]*?text-overflow:\s*clip;[\s\S]*?mask-image:\s*linear-gradient\(to right,\s*#000 calc\(100% - 24px\),\s*transparent\);/);
@@ -5714,6 +5727,695 @@ test("headless Chromium verifies full-bleed HTML allow-scripts opaque sandbox + 
         prefix: "",
         suffix: "",
     });
+});
+
+test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/Reopened/Decided vocabulary, N entries, and unified blank slates", async () => {
+    const decisionId = "12345678-1234-4321-8765-123456789abc";
+    const apiRequests = [];
+    let subDecisionsStatus = 200;
+
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "dec-token-xyz" },
+        fetchImpl: async (url, options) => {
+            const parsed = new URL(url);
+            apiRequests.push({ method: options.method || "GET", pathAndQuery: `${parsed.pathname}${parsed.search}` });
+            if (parsed.pathname === `/orgs/example-org/workstreams/42/decisions/${decisionId}`) {
+                return new Response(JSON.stringify({
+                    id: decisionId,
+                    title: "Cache Eviction Strategy",
+                    status: "pending",
+                    owner: { login: "juliekang" },
+                    author: { login: "arirose" },
+                    target_date: "2026-12-20",
+                    markdown: "Initial proposal: use **LRU** across regional nodes.",
+                }), { status: 200, headers: { "Content-Type": "application/json" } });
+            }
+            if (parsed.pathname === `/orgs/example-org/workstreams/42/decisions/${decisionId}/sub-decisions`) {
+                assert.equal(parsed.searchParams.get("has_markdown"), "true");
+                if (subDecisionsStatus !== 200) return new Response("Unavailable", { status: subDecisionsStatus });
+                return new Response(JSON.stringify([
+                    { id: "entry-reopen", kind: "reopen", title: "Memory pressure under burst load", author: { login: "evi-liu" }, created_at: "2026-12-09T14:00:00Z", markdown: "Reopening after **OOM spikes**." },
+                    { id: "entry-resolve", kind: "resolution", title: "Ship LRU first", author: { login: "juliekang" }, created_at: "2026-12-08T10:00:00Z", markdown: "Approved LRU with `256MB` cap." },
+                    { id: "entry-update", kind: "update", title: "Untitled update", author: { login: "hubot" }, created_at: "2026-12-10T09:30:00Z", markdown: "Added **W-TinyLFU** benchmarks." },
+                ]), { status: 200, headers: { "Content-Type": "application/json" } });
+            }
+            return new Response("Not found", { status: 404 });
+        },
+    });
+
+    const orgTarget = resolveDocContext(legacyNoodleUrl);
+    const result = await client.fetchDecision(orgTarget, decisionId);
+    assert.equal(result.entries.length, 3);
+    assert.deepEqual(apiRequests, [
+        { method: "GET", pathAndQuery: `/orgs/example-org/workstreams/42/decisions/${decisionId}` },
+        { method: "GET", pathAndQuery: `/orgs/example-org/workstreams/42/decisions/${decisionId}/sub-decisions?has_markdown=true` },
+    ]);
+
+    assert.equal(decisionStatusLabel("pending", false), "Opened");
+    assert.equal(decisionStatusLabel("pending", true), "Reopened");
+    assert.equal(decisionStatusLabel("resolved", false), "Decided");
+    assert.equal(renderDecisionStatusBadge("pending", { reopened: true }), '<span class="status-badge status-pending">Reopened</span>');
+    assert.equal(isReopenedDecision(result.decision, [{ id: "1", kind: "resolution" }, { id: "2", kind: "reopen" }, { id: "3", kind: "update" }]), true);
+    assert.equal(isReopenedDecision(result.decision, [
+        { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z" },
+        { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z" },
+    ]), true);
+    const camelSortedHtml = renderDecisionDetailHtml(
+        { ...result.decision, markdown: "- [ ] Opening task" },
+        [
+            { id: "newest", kind: "reopen", createdAt: "2026-12-09T14:00:00Z", markdown: "- [x] Later task" },
+            { id: "older", kind: "resolution", createdAt: "2026-12-08T10:00:00Z", markdown: "- [ ] Earlier task" },
+        ],
+    );
+    assert.ok(camelSortedHtml.indexOf('data-entry-id="older"') < camelSortedHtml.indexOf('data-entry-id="newest"'));
+    assert.match(camelSortedHtml, /id="task-item-label-0"/);
+    assert.match(camelSortedHtml, /id="decision-entry-0-task-0"/);
+    assert.match(camelSortedHtml, /id="decision-entry-1-task-0"/);
+    assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: "entry-reopen" } }), true);
+    assert.equal(isReopenedDecision({ id: decisionId, status: "pending", latest_status_entry: { id: decisionId } }), false);
+    assert.equal(normalizeDecisionEntryKind("resolution"), "resolution");
+    assert.equal(formatDecisionEntryTransition("reopen").badgeLabel, "Reopened");
+
+    const detailHtml = renderDecisionDetailHtml(result.decision, result.entries);
+    assert.match(detailHtml, /<header class="doc-header">[\s\S]*?status-badge status-pending">Reopened<\/span>/);
+    const resolveIdx = detailHtml.indexOf('data-entry-id="entry-resolve"');
+    const reopenIdx = detailHtml.indexOf('data-entry-id="entry-reopen"');
+    const updateIdx = detailHtml.indexOf('data-entry-id="entry-update"');
+    assert.ok(resolveIdx > -1 && reopenIdx > resolveIdx && updateIdx > reopenIdx);
+    assert.match(detailHtml, /@juliekang[\s\S]*?recorded a decision[\s\S]*?status-resolved">Decided<\/span>[\s\S]*?<code>256MB<\/code>/);
+    assert.match(detailHtml, /@evi-liu[\s\S]*?reopened this decision[\s\S]*?status-pending">Reopened<\/span>[\s\S]*?<strong>OOM spikes<\/strong>/);
+    assert.doesNotMatch(detailHtml, /Untitled update/);
+    assert.match(detailHtml, /@hubot[\s\S]*?added an update[\s\S]*?<strong>W-TinyLFU<\/strong>/);
+
+    subDecisionsStatus = 503;
+    assert.deepEqual((await client.fetchDecision(orgTarget, decisionId)).entries, []);
+
+    assert.equal(formatDecisionEntriesSummary({ sub_decision_count: 0 }), "");
+    assert.equal(formatDecisionEntriesSummary({ sub_decision_count: 1 }), "2 entries");
+    assert.equal(formatDecisionEntriesSummary({ subDecisionCount: 3 }), "4 entries");
+    const listHtml = renderDecisionsListHtml({
+        decisions: [
+            { id: "d-open", title: "Fresh Question", status: "pending", sub_decision_count: 0 },
+            { id: "d-reopen", title: "Revisited Question", status: "pending", sub_decision_count: 3, latest_status_entry: { id: "sub-reopen-9" } },
+            { id: "d-decided", title: "Final Call", status: "resolved", sub_decision_count: 1 },
+        ],
+    });
+    assert.match(listHtml, /data-select-id="d-open"[\s\S]*?>Opened<\/span>/);
+    assert.doesNotMatch(listHtml, /1 entries|0 sub-decision/);
+    assert.match(listHtml, /data-select-id="d-reopen"[\s\S]*?>Reopened<\/span>[\s\S]*?>4 entries<\/span>/);
+    assert.match(listHtml, /data-select-id="d-decided"[\s\S]*?>Decided<\/span>[\s\S]*?>2 entries<\/span>/);
+
+    assert.match(renderDecisionsListHtml({ decisions: [] }), /class="blank-slate"[\s\S]*?<h2 class="blank-slate-title">No decisions yet<\/h2>/);
+    assert.match(renderUpdatesListHtml({ statusUpdates: [] }), /class="blank-slate"[\s\S]*?<p class="blank-slate-title">No updates yet<\/p>/);
+    assert.match(renderSectionViewHtml({ section: { id: "sec-1", title: "Roadmap", markdown: "Overview." }, overview: { docs: [] } }), /class="blank-slate is-outlined section-empty-pages"[\s\S]*?<h2 class="blank-slate-title">Build your section<\/h2>/);
+    assert.match(renderBlankSlateHtml({ title: "Custom", outlined: true }), /class="blank-slate is-outlined"/);
+});
+
+test("Doodle multi-line tspan wrapping, clamping, and opaque/text shape contrast rules work deterministically", () => {
+    assert.ok(estimateDoodleTextWidth("WWWW", 12, 500) > estimateDoodleTextWidth("iiii", 12, 500));
+    const wrapped = wrapDoodleLabelLines("Phase 1\nAuthentication & Session Token Validation Service", { maxWidthPx: 110, maxHeightPx: 90, fontSize: 12 });
+    assert.equal(wrapped[0], "Phase 1");
+    assert.ok(wrapped.length >= 3);
+    for (const line of wrapped) assert.ok(estimateDoodleTextWidth(line, 12, 500) <= 110.5);
+
+    const clamped = wrapDoodleLabelLines("supercalifragilisticexpialidocious_microservice_endpoint_handler_v2", { maxWidthPx: 90, maxHeightPx: 32, fontSize: 12, lineHeight: 16 });
+    assert.equal(clamped.length, 2);
+    assert.match(clamped[1], /…$/);
+
+    const boardHtml = renderDoodleHtml({
+        shapes: [
+            { id: "dark-sec", kind: "section", label: "Core Backend Services & Storage Cluster", box: { x: 0, y: 0, width: 220, height: 300 }, fill: "#1e293b" },
+            { id: "opaque-rect-in-dark-sec", kind: "rectangle", label: "Multi-word Authentication Gateway Service", box: { x: 20, y: 60, width: 130, height: 70 } },
+            { id: "opaque-sticky-in-dark-sec", kind: "sticky", label: "Follow up on token rotation", box: { x: 20, y: 150, width: 130, height: 70 } },
+            { id: "text-in-dark-sec", kind: "text", label: "Internal VPC boundary", box: { x: 30, y: 240, width: 140, height: 36 } },
+            { id: "text-outside-with-fill-prop", kind: "text", fill: "#1e293b", label: "Canvas callout note\nSecond line", box: { x: 300, y: 60, width: 150, height: 50 } },
+            { id: "diamond-wrap", kind: "diamond", fill: "#1e293b", label: "Token signature valid?", box: { x: 300, y: 150, width: 140, height: 100 } },
+        ],
+        connectors: [],
+    });
+
+    assert.match(boardHtml, /data-shape-id="dark-sec"[\s\S]*?<text x="110" y="20"[^>]*fill="#f0f6fc"[^>]*><tspan x="110" dy="0">/);
+    assert.match(boardHtml, /data-shape-id="opaque-rect-in-dark-sec"[\s\S]*?fill="var\(--bg-default\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"[^>]*><tspan[^>]*>Multi-word<\/tspan><tspan/);
+    assert.match(boardHtml, /data-shape-id="opaque-sticky-in-dark-sec"[\s\S]*?<rect[^>]*fill="var\(--bg-default\)"\s*\/>[\s\S]*?fill="var\(--bg-attention-subtle\)"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"/);
+    assert.match(boardHtml, /data-shape-id="text-in-dark-sec"[\s\S]*?<text[^>]*fill="#f0f6fc"/);
+    assert.match(boardHtml, /data-shape-id="text-outside-with-fill-prop"[\s\S]*?<text[^>]*fill="var\(--fg-default\)"[^>]*><tspan[^>]*>Canvas callout note<\/tspan><tspan[^>]*>Second line<\/tspan><\/text>/);
+    assert.match(boardHtml, /data-shape-id="diamond-wrap"[\s\S]*?<text[^>]*fill="#f0f6fc"[^>]*><tspan/);
+});
+
+test("shared /api/* route dispatcher enforces methods, Content-Type, doc-metadata rename, expectedTargetUrl guards, and focus refresh throttling", async (t) => {
+    assert.equal(focusRefreshCooldownMs, 2000);
+    let fakeNow = 10_000;
+    let idle = true;
+    let hidden = false;
+    let refreshCount = 0;
+    const focusCtrl = createFocusRefreshController({
+        isIdle: () => idle,
+        isDocumentHidden: () => hidden,
+        onRefresh: () => { refreshCount++; },
+        now: () => fakeNow,
+    });
+    assert.equal(focusCtrl.onWindowFocus(), false);
+    focusCtrl.markRefreshCompleted();
+    fakeNow += 1999;
+    assert.equal(focusCtrl.onWindowFocus(), false);
+    fakeNow += 1;
+    idle = false;
+    assert.equal(focusCtrl.onWindowFocus(), false);
+    idle = true;
+    hidden = true;
+    assert.equal(focusCtrl.onVisibilityChange(), false);
+    hidden = false;
+    assert.equal(focusCtrl.onVisibilityChange(), true);
+    assert.equal(refreshCount, 1);
+
+    const mutatedEvents = [];
+    const activeTargetUpdates = [];
+    const server = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(docUrl),
+        apiClient: {
+            updateNoodleDocTitle: async (_target, id, { title }) => ({ id, title: title.trim() }),
+            starDoc: async (_target, id) => ({ starred_document_ids: [id] }),
+        },
+        onActiveTargetChanged: (tgt) => activeTargetUpdates.push(tgt),
+        onNoodleMutated: (tgt) => mutatedEvents.push(tgt.url),
+    });
+    t.after(() => server.close());
+
+    const staleUrl = "https://github.com/planning-tracking/noodles/example-org/999";
+    const authHeaders = { [canvasTokenHeader]: server.token, "Content-Type": "application/json" };
+
+    // 404 for removed/unknown routes, 405 for unsupported method, 415 for missing JSON Content-Type
+    assert.equal((await fetch(`${server.origin}/api/sections/sec-1`, { method: "PATCH", headers: authHeaders, body: "{}" })).status, 404);
+    assert.equal((await fetch(`${server.origin}/api/doc-metadata`, { method: "POST", headers: authHeaders, body: "{}" })).status, 405);
+    assert.equal((await fetch(`${server.origin}/api/doc-metadata`, { method: "PATCH", headers: { [canvasTokenHeader]: server.token }, body: "{}" })).status, 415);
+
+    // 409 expectedTargetUrl guard on /api/doc-metadata and /api/starred-docs
+    assert.equal((await fetch(`${server.origin}/api/doc-metadata`, {
+        method: "PATCH",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "12345678-1234-1234-1234-123456789abc", title: "Stale", expectedTargetUrl: staleUrl }),
+    })).status, 409);
+    assert.equal((await fetch(`${server.origin}/api/starred-docs/doc-1?expectedTargetUrl=${encodeURIComponent(staleUrl)}`, {
+        method: "PUT",
+        headers: { [canvasTokenHeader]: server.token },
+    })).status, 409);
+
+    // Valid /api/doc-metadata rename updates activeSelection title and emits mutation callback
+    const renameRes = await fetch(`${server.origin}/api/doc-metadata`, {
+        method: "PATCH",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "12345678-1234-1234-1234-123456789abc", title: "  Streamlined Spec  ", expectedTargetUrl: docUrl }),
+    });
+    assert.equal(renameRes.status, 200);
+    assert.equal((await renameRes.json()).document.title, "Streamlined Spec");
+    assert.equal(activeTargetUpdates.at(-1)?.activeSelection?.title, "Streamlined Spec");
+    assert.equal(mutatedEvents.length, 1);
+});
+
+test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 16px Starred spacing, flat context/more menus, inline rename, decision timeline, Doodle wrapping, and focus auto-refresh", async (t) => {
+    const chromeBin = await resolveBrowserBinary();
+    if (!chromeBin || typeof WebSocket !== "function") {
+        t.skip("Chromium binary or WebSocket unavailable");
+        return;
+    }
+
+    const overviewDocId = "00000000-0000-4000-8000-000000000001";
+    const pageDocId = "11111111-1111-4111-8111-111111111111";
+    const doodleDocId = "22222222-2222-4222-8222-222222222222";
+    const secId = "33333333-3333-4333-8333-333333333333";
+    const decisionId = "66666666-6666-4666-8666-666666666666";
+
+    let overviewFetchCount = 0;
+    const recordedMutations = [];
+    const stateStore = {
+        starredIds: [pageDocId],
+        docs: [
+            { id: pageDocId, type: "document", title: "API Spec", parent_id: null, position: 0 },
+            { id: doodleDocId, type: "corkboard", title: "Auth Flow", parent_id: null, position: 1 },
+            { id: secId, type: "section", title: "Core Infra", status: "planned", color: "blue", position: 2 },
+        ],
+        docBodies: new Map([
+            [overviewDocId, {
+                id: overviewDocId,
+                title: "Polish Noodle",
+                markdown: [
+                    "# Welcome",
+                    "",
+                    "- [ ] Level 0 task with a deliberately long multi-word description that wraps cleanly onto a second visual line inside the document container without spilling underneath the checkbox",
+                    "  - [x] Level 1 nested task",
+                    "    - [ ] Level 2 nested task",
+                    "      - [ ] Level 3 nested task",
+                ].join("\n"),
+                base_sequence: "1",
+            }],
+            [pageDocId, { id: pageDocId, title: "API Spec", markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nInitial spec line ${idx + 1}.`).join("\n\n"), base_sequence: "10" }],
+            [secId, { id: secId, type: "section", title: "Core Infra", markdown: "", base_sequence: "2" }],
+        ]),
+    };
+
+    const server = await startNoodleCanvasServer({
+        initialTarget: resolveDocContext(noodleUrl),
+        apiClient: {
+            fetchNoodleOverview: async () => {
+                overviewFetchCount++;
+                return {
+                    owner: "example-org",
+                    number: 42,
+                    ownerType: "organization",
+                    noodle: { id: "noodle-polish-42", number: 42, title: "Polish Noodle", overview_document_id: overviewDocId, html_url: "https://noodles.github.com/example-org/42" },
+                    docs: stateStore.docs.map((d) => ({ ...d })),
+                    decisions: [{ id: decisionId, title: "Scrollbar Styling", status: "pending", sub_decision_count: 2, latest_status_entry: { id: "sub-2" }, author: { login: "evi-liu" } }],
+                    statusUpdates: [],
+                    agentParticipations: [],
+                    starred_document_ids: [...stateStore.starredIds],
+                };
+            },
+            fetchDoc: async (_target, id, pageType) => {
+                if (pageType === "corkboard" || pageType === "doodle") {
+                    return {
+                        kind: "doodle",
+                        document: {
+                            id,
+                            title: "Auth Flow",
+                            shapes: [
+                                { id: "sec-dark", kind: "section", label: "Protected Edge Zone", box: { x: 0, y: 0, width: 260, height: 220 }, fill: "#1e293b" },
+                                { id: "rect-default", kind: "rectangle", label: "Session Token Verifier Service", box: { x: 30, y: 50, width: 120, height: 70 } },
+                                { id: "text-note", kind: "text", fill: "#1e293b", label: "Public ingress traffic", box: { x: 320, y: 70, width: 120, height: 40 } },
+                            ],
+                            connectors: [],
+                        },
+                    };
+                }
+                return { kind: pageType === "section" ? "section" : "document", document: { ...(stateStore.docBodies.get(id) || { id, title: "Doc", markdown: "", base_sequence: "1" }) } };
+            },
+            fetchDecision: async (_target, id) => ({
+                kind: "decision",
+                decision: { id, title: "Scrollbar Styling", status: "pending", author: { login: "evi-liu" }, markdown: "Initial question about scrollbar track." },
+                entries: [
+                    { id: "sub-1", kind: "resolution", title: "Adopt thin scrollbars", author: { login: "juliekang" }, created_at: "2026-12-09T10:00:00Z", markdown: "Resolved." },
+                    { id: "sub-2", kind: "reopen", title: "Verify dark mode thumb", author: { login: "arirose" }, created_at: "2026-12-10T11:00:00Z", markdown: "Reopened to verify scrollbar track in dark mode." },
+                ],
+            }),
+            fetchAgentParticipations: async () => ({ agentParticipations: [] }),
+            starDoc: async (_target, id) => {
+                recordedMutations.push({ op: "star", id });
+                if (!stateStore.starredIds.includes(id)) stateStore.starredIds.push(id);
+                return { starred_document_ids: [...stateStore.starredIds] };
+            },
+            unstarDoc: async (_target, id) => {
+                recordedMutations.push({ op: "unstar", id });
+                stateStore.starredIds = stateStore.starredIds.filter((x) => x !== id);
+                return { starred_document_ids: [...stateStore.starredIds] };
+            },
+            updateNoodleDocTitle: async (_target, id, { title }) => {
+                recordedMutations.push({ op: "rename", id, title });
+                const row = stateStore.docs.find((d) => d.id === id);
+                if (row) row.title = title;
+                const body = stateStore.docBodies.get(id);
+                if (body) body.title = title;
+                return { id, title };
+            },
+            createDoc: async (_target, opts) => {
+                const created = { id: "77777777-7777-4777-8777-777777777777", type: "document", title: opts.title || "Untitled", parent_id: opts.parent_document_id || null, position: 99 };
+                recordedMutations.push({ op: "createDoc", parent_id: created.parent_id });
+                stateStore.docs.push(created);
+                stateStore.docBodies.set(created.id, { ...created, markdown: "", base_sequence: "1" });
+                return created;
+            },
+        },
+    });
+    t.after(() => server.close());
+
+    const { sendCdp, sessionId } = await openHeadlessChromiumPage(t, chromeBin, server.url);
+    await sendCdp("Emulation.setDeviceMetricsOverride", { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false }, sessionId);
+
+    // Phase A + B: Scrollbar (light & dark), 16x16 +/... icons, 16px Starred spacing, Decisions timeline, BlankSlate, and Doodle wrapping/contrast
+    const uiChecks = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (pred, label) => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        await new Promise((r) => requestAnimationFrame(r));
+                    }
+                };
+                await waitFor(() => document.getElementById("create-root-page-btn") && document.getElementById("sync-status")?.hidden, "initial load");
+
+                const sidebarNav = document.getElementById("sidebar-nav");
+                const lightCs = window.getComputedStyle(sidebarNav);
+                const lightScrollbar = [lightCs.scrollbarWidth, lightCs.scrollbarColor];
+                document.documentElement.setAttribute("data-color-mode", "dark");
+                const darkCs = window.getComputedStyle(sidebarNav);
+                const darkScrollbar = [darkCs.scrollbarWidth, darkCs.scrollbarColor];
+                document.documentElement.removeAttribute("data-color-mode");
+
+                const rootPlusBtn = document.getElementById("create-root-page-btn");
+                const rootPlusRect = rootPlusBtn.getBoundingClientRect();
+                const rootPlusSvgRect = rootPlusBtn.querySelector("svg").getBoundingClientRect();
+                const rowAddSvgRect = document.querySelector(".nav-row-add-btn svg").getBoundingClientRect();
+                const rowMoreSvgRect = document.querySelector(".nav-row-more-btn svg").getBoundingClientRect();
+                const starredToPagesGap = Math.round(
+                    document.getElementById("sidebar-pages-group").getBoundingClientRect().top -
+                    document.getElementById("sidebar-starred-group").getBoundingClientRect().bottom,
+                );
+
+                // Sidebar resize clamp at 200px (never enters compact-rail)
+                const sidebarEl = document.getElementById("sidebar");
+                const resizerEl = document.getElementById("sidebar-resizer");
+                resizerEl.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 240, bubbles: true }));
+                window.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, bubbles: true }));
+                window.dispatchEvent(new PointerEvent("pointerup", { clientX: 40, bubbles: true }));
+                const clampedSidebarState = {
+                    cssVar: document.documentElement.style.getPropertyValue("--sidebar-width"),
+                    width: Math.round(sidebarEl.getBoundingClientRect().width),
+                    ariaNow: resizerEl.getAttribute("aria-valuenow"),
+                    hasCompactRail: sidebarEl.classList.contains("compact-rail"),
+                };
+                resizerEl.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+
+                // Nested task-list 24px step offsets, multi-line hanging indent, & WYSIWYG round-trip
+                const mdBody = document.querySelector(".markdown-body");
+                const mdLeft = Math.round(mdBody.getBoundingClientRect().left);
+                const taskCheckboxOffsets = [...mdBody.querySelectorAll("input.task-list-item-checkbox")]
+                    .map((cb) => Math.round(cb.getBoundingClientRect().left) - mdLeft);
+                const lineRects = [...document.getElementById("task-item-label-0").getClientRects()];
+                const taskWrappedLineOffsets = lineRects.slice(0, 2).map((r) => Math.round(r.left) - mdLeft);
+
+                document.querySelector(".doc-title").click();
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter overview edit");
+                const editorSurface = document.getElementById("wysiwyg-editor-surface");
+                const editorCb0 = editorSurface.querySelector("input.task-list-item-checkbox");
+                editorCb0.checked = true;
+                editorCb0.dispatchEvent(new Event("change", { bubbles: true }));
+                const { serializeEditableDomToMarkdown } = await import("/assets/viewer-editor.mjs");
+                const wysiwygRoundTripMd = serializeEditableDomToMarkdown(editorSurface.innerHTML);
+                document.getElementById("cancel-edit-btn").click();
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "cancel overview edit");
+
+                document.getElementById("nav-decisions-btn").click();
+                await waitFor(() => document.querySelector('button.feed-card[data-select-kind="decision"]'), "decisions list");
+                const card = document.querySelector('button.feed-card[data-select-kind="decision"]');
+                const listBadgeText = card.querySelector(".status-badge")?.textContent;
+                const listEntriesText = card.querySelector(".decision-entries-count")?.textContent;
+                card.click();
+                await waitFor(() => document.querySelectorAll(".decision-timeline-entry").length === 2, "decision timeline");
+                const detailHeaderBadge = document.querySelector(".decision-article .doc-meta .status-badge")?.textContent;
+                const timelineBadges = [...document.querySelectorAll(".decision-entry-header .status-badge")].map((el) => el.textContent.trim());
+                const { resolveBestPassageRangeInContainers } = await import("/assets/viewer-app.mjs");
+                const bestTimelineRange = resolveBestPassageRangeInContainers(
+                    document.querySelectorAll(".markdown-body"),
+                    { quote: "scrollbar track", prefix: "verify ", suffix: " in dark mode." },
+                    document,
+                );
+                const bestPassageEntryId = bestTimelineRange?.startContainer?.parentElement?.closest(".decision-timeline-entry")?.getAttribute("data-entry-id") || null;
+
+                document.getElementById("nav-updates-btn").click();
+                await waitFor(() => document.querySelector(".blank-slate-title")?.textContent === "No updates yet", "updates blank slate");
+
+                document.querySelector(\`#sidebar-pages-group [data-select-id="${doodleDocId}"]\`).click();
+                await waitFor(() => document.getElementById("doodle-svg"), "doodle svg");
+                const rectText = document.querySelector('[data-shape-id="rect-default"] text');
+
+                return {
+                    lightScrollbar,
+                    darkScrollbar,
+                    rootPlusBtnSize: [Math.round(rootPlusRect.width), Math.round(rootPlusRect.height)],
+                    rootPlusSvgSize: [Math.round(rootPlusSvgRect.width), Math.round(rootPlusSvgRect.height)],
+                    rowAddSvgSize: [Math.round(rowAddSvgRect.width), Math.round(rowAddSvgRect.height)],
+                    rowMoreSvgSize: [Math.round(rowMoreSvgRect.width), Math.round(rowMoreSvgRect.height)],
+                    starredToPagesGap,
+                    clampedSidebarState,
+                    taskCheckboxOffsets,
+                    taskWrappedLineCount: lineRects.length,
+                    taskWrappedLineOffsets,
+                    wysiwygRoundTripMd,
+                    listBadgeText,
+                    listEntriesText,
+                    detailHeaderBadge,
+                    timelineBadges,
+                    bestPassageEntryId,
+                    rectTspanCount: rectText?.querySelectorAll("tspan").length || 0,
+                    rectFillAttr: rectText?.getAttribute("fill"),
+                    outsideTextFillAttr: document.querySelector('[data-shape-id="text-note"] text')?.getAttribute("fill"),
+                };
+            })()
+        `,
+    }, sessionId);
+
+    assert.equal(uiChecks.exceptionDetails, undefined);
+    const ui = uiChecks.result.value;
+    assert.equal(ui.lightScrollbar[0], "thin");
+    assert.match(ui.lightScrollbar[1], /rgba\(0,\s*0,\s*0,\s*0\)|transparent/);
+    assert.equal(ui.darkScrollbar[0], "thin");
+    assert.match(ui.darkScrollbar[1], /rgba\(0,\s*0,\s*0,\s*0\)|transparent/);
+    assert.deepEqual(ui.rootPlusBtnSize, [28, 28]);
+    assert.deepEqual(ui.rootPlusSvgSize, [16, 16]);
+    assert.deepEqual(ui.rowAddSvgSize, [16, 16]);
+    assert.deepEqual(ui.rowMoreSvgSize, [16, 16]);
+    assert.equal(ui.starredToPagesGap, 16);
+    assert.deepEqual(ui.clampedSidebarState, {
+        cssVar: "200px",
+        width: 200,
+        ariaNow: "200",
+        hasCompactRail: false,
+    });
+    assert.deepEqual(ui.taskCheckboxOffsets, [0, 24, 48, 72]);
+    assert.ok(ui.taskWrappedLineCount >= 2);
+    assert.deepEqual(ui.taskWrappedLineOffsets, [24, 24]);
+    assert.match(ui.wysiwygRoundTripMd, /^- \[x\] Level 0 task[\s\S]*\n  - \[x\] Level 1 nested task\n    - \[ \] Level 2 nested task\n      - \[ \] Level 3 nested task/m);
+    assert.equal(ui.listBadgeText, "Reopened");
+    assert.equal(ui.listEntriesText, "3 entries");
+    assert.equal(ui.detailHeaderBadge, "Reopened");
+    assert.deepEqual(ui.timelineBadges, ["Decided", "Reopened"]);
+    assert.equal(ui.bestPassageEntryId, "sub-2");
+    assert.ok(ui.rectTspanCount >= 2);
+    assert.equal(ui.rectFillAttr, "var(--fg-default)");
+    assert.equal(ui.outsideTextFillAttr, "var(--fg-default)");
+
+    // Phase C: Flat contextmenu + "..." menu for Page & Section rows (Unstar, Rename Escape + Enter, Section Rename & Add page)
+    const menuCheck = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (pred, label) => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        await new Promise((r) => requestAnimationFrame(r));
+                    }
+                };
+                const menu = document.getElementById("sidebar-context-menu");
+
+                // 1. Right-click Starred row -> Remove from Starred
+                document.querySelector(\`[data-starred-item][data-select-id="${pageDocId}"]\`)
+                    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 140 }));
+                await waitFor(() => !menu.hidden, "starred contextmenu open");
+                const pageActions = [...menu.querySelectorAll("[data-menu-action]")].map((b) => b.textContent.trim());
+                menu.querySelector('[data-menu-action="toggle-star"]').click();
+                await waitFor(() => !document.getElementById("sidebar-starred-group"), "starred group removed");
+
+                // 2. Page "..." -> Rename -> Escape cancels -> Rename -> Enter commits
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "page more menu open");
+                menu.querySelector('[data-menu-action="rename"]').click();
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "page rename input");
+                const cancelInput = document.getElementById("sidebar-inline-rename-input");
+                cancelInput.value = "Aborted";
+                cancelInput.dispatchEvent(new Event("input", { bubbles: true }));
+                cancelInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                await waitFor(() => !document.getElementById("sidebar-inline-rename-input"), "escape cancelled");
+                const titleAfterCancel = document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"] .nav-item-title\`)?.textContent;
+
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "reopen page menu");
+                menu.querySelector('[data-menu-action="rename"]').click();
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "page rename input 2");
+                const saveInput = document.getElementById("sidebar-inline-rename-input");
+                saveInput.value = "API Spec v2";
+                saveInput.dispatchEvent(new Event("input", { bubbles: true }));
+                saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+                saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+                const imeKeptInputOpen = Boolean(document.getElementById("sidebar-inline-rename-input"));
+                saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                await waitFor(() => document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"] .nav-item-title\`)?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden, "page rename saved");
+
+                // 3. Right-click Section row -> flat menu items -> Rename section -> Add page in section
+                document.querySelector(\`[data-section-row-id="${secId}"]\`)
+                    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 240 }));
+                await waitFor(() => !menu.hidden, "section contextmenu open");
+                const sectionActions = [...menu.querySelectorAll("[data-menu-action]")].map((b) => b.textContent.trim());
+                menu.querySelector('[data-menu-action="rename"]').click();
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "section rename input");
+                const secInput = document.getElementById("sidebar-inline-rename-input");
+                secInput.value = "Core Platform";
+                secInput.dispatchEvent(new Event("input", { bubbles: true }));
+                secInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                await waitFor(() => document.querySelector(\`[data-section-row-id="${secId}"] .nav-section-title\`)?.textContent === "Core Platform" && document.getElementById("sync-status")?.hidden, "section rename saved");
+
+                document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secId}"]\`).click();
+                await waitFor(() => !menu.hidden, "section more menu open");
+                menu.querySelector('[data-menu-action="add-page"]').click();
+                await waitFor(() => document.querySelector('#sidebar-pages-group [data-select-id="77777777-7777-4777-8777-777777777777"]') && document.getElementById("sync-status")?.hidden, "child page created in section");
+
+                // 4. Copy link restores focus to trigger; pointer-clicking another sidebar action while renaming succeeds on first click
+                const secMoreBtn = document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secId}"]\`);
+                secMoreBtn.click();
+                await waitFor(() => !menu.hidden, "section menu for copy link");
+                menu.querySelector('[data-menu-action="copy-link"]').click();
+                await waitFor(() => menu.hidden, "copy-link closed menu");
+                const copyLinkRestoredTrigger = document.activeElement?.getAttribute("data-row-menu-id") === "${secId}";
+
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "page menu before intra-sidebar click");
+                menu.querySelector('[data-menu-action="rename"]').click();
+                await waitFor(() => Boolean(document.getElementById("sidebar-inline-rename-input")), "rename input active");
+                const activeRenameInput = document.getElementById("sidebar-inline-rename-input");
+                const targetSectionMore = document.querySelector(\`[data-row-menu-kind="section"][data-row-menu-id="${secId}"]\`);
+                targetSectionMore.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+                activeRenameInput.blur();
+                targetSectionMore.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+                targetSectionMore.click();
+                await waitFor(() => !menu.hidden && !document.getElementById("sidebar-inline-rename-input"), "first click opened section menu while cancelling rename");
+                closeMenu: {
+                    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                }
+                await waitFor(() => menu.hidden, "section menu closed");
+
+                return { pageActions, sectionActions, titleAfterCancel, copyLinkRestoredTrigger, imeKeptInputOpen };
+            })()
+        `,
+    }, sessionId);
+
+    assert.equal(menuCheck.exceptionDetails, undefined);
+    assert.deepEqual(menuCheck.result.value, {
+        pageActions: ["Remove from Starred", "Rename", "Add subpage", "Copy link", "Open in browser"],
+        sectionActions: ["Rename", "Add page", "Copy link", "Open in browser"],
+        titleAfterCancel: "API Spec",
+        copyLinkRestoredTrigger: true,
+        imeKeptInputOpen: true,
+    });
+    assert.deepEqual(recordedMutations, [
+        { op: "unstar", id: pageDocId },
+        { op: "rename", id: pageDocId, title: "API Spec v2" },
+        { op: "rename", id: secId, title: "Core Platform" },
+        { op: "createDoc", parent_id: secId },
+    ]);
+
+    // Phase D: Throttled focus & visibilitychange auto-refresh (skips within 2000ms, while editing, or while menu open; preserves scrollTop when idle)
+    const selectSpecStep = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (pred) => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("timeout");
+                        await new Promise((r) => requestAnimationFrame(r));
+                    }
+                };
+                document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"]\`).click();
+                await waitFor(() => document.querySelector(".doc-title")?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden);
+                const mainPane = document.getElementById("main-pane");
+                mainPane.scrollTop = 260;
+                return mainPane.scrollTop;
+            })()
+        `,
+    }, sessionId);
+    const savedScrollTop = selectSpecStep.result.value;
+    assert.ok(savedScrollTop > 100);
+
+    stateStore.docBodies.set(pageDocId, {
+        id: pageDocId,
+        title: "API Spec v2",
+        markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nExternally updated spec line ${idx + 1}.`).join("\n\n"),
+        base_sequence: "11",
+    });
+    const countBeforeFocus = overviewFetchCount;
+
+    const focusGuardsAndIdleRefresh = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (pred, label) => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        await new Promise((r) => requestAnimationFrame(r));
+                    }
+                };
+                // 1. Immediate focus (< 2000ms) is throttled
+                window.dispatchEvent(new Event("focus"));
+                await new Promise((r) => requestAnimationFrame(r));
+                const throttledSkipped = !document.querySelector(".markdown-body")?.textContent?.includes("Externally updated");
+
+                // 2. Editing skips focus refresh even after +3000ms and disables sidebar Rename for the edited doc
+                document.querySelector(".doc-title").click();
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter edit");
+                const menu = document.getElementById("sidebar-context-menu");
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "menu open while editing");
+                const renameDisabledWhileEditing = menu.querySelector('[data-menu-action="rename"]')?.disabled === true;
+                document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                await waitFor(() => menu.hidden, "close menu while editing");
+                const realNow = Date.now;
+                Date.now = () => realNow() + 3000;
+                try {
+                    window.dispatchEvent(new Event("focus"));
+                    await new Promise((r) => requestAnimationFrame(r));
+                } finally {
+                    Date.now = realNow;
+                }
+                document.getElementById("cancel-edit-btn").click();
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "cancel edit");
+
+                // 3. Open sidebar menu skips focus/visibility refresh
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "menu open");
+                Date.now = () => realNow() + 3000;
+                try {
+                    window.dispatchEvent(new Event("focus"));
+                    document.dispatchEvent(new Event("visibilitychange"));
+                    await new Promise((r) => requestAnimationFrame(r));
+                } finally {
+                    Date.now = realNow;
+                }
+                document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                await waitFor(() => menu.hidden, "menu closed");
+                const busySkipped = !document.querySelector(".markdown-body")?.textContent?.includes("Externally updated");
+
+                // 4. Idle focus after +3000ms refreshes in place while preserving scrollTop!
+                document.getElementById("main-pane").scrollTop = ${savedScrollTop};
+                Date.now = () => realNow() + 3000;
+                try {
+                    window.dispatchEvent(new Event("focus"));
+                    await waitFor(() => document.querySelector(".markdown-body")?.textContent?.includes("Externally updated spec line 1."), "idle focus refresh");
+                } finally {
+                    Date.now = realNow;
+                }
+                return {
+                    throttledSkipped,
+                    busySkipped,
+                    renameDisabledWhileEditing,
+                    scrollTopAfterRefresh: document.getElementById("main-pane").scrollTop,
+                };
+            })()
+        `,
+    }, sessionId);
+
+    assert.equal(focusGuardsAndIdleRefresh.exceptionDetails, undefined);
+    assert.deepEqual(focusGuardsAndIdleRefresh.result.value, {
+        throttledSkipped: true,
+        busySkipped: true,
+        renameDisabledWhileEditing: true,
+        scrollTopAfterRefresh: savedScrollTop,
+    });
+    assert.equal(overviewFetchCount, countBeforeFocus + 1);
 });
 
 
