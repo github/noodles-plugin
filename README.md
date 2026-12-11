@@ -134,14 +134,16 @@ Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
 server. Check your token's scopes with the GitHub CLI steps under
 [Claude Code](#claude-code). Then run this in a terminal, not in a Codex
 chat. It installs the plugin, saves your `gh` token in Codex's config, and
-resumes your last Codex conversation:
+continues your last Codex conversation in a new session:
 
 ```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && t="$(gh auth token --hostname github.com)" && codex mcp remove noodles-remote && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" && codex --no-daemon resume --last "continue"
+codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && t="$(gh auth token --hostname github.com)" && codex mcp remove noodles-remote && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" && codex --no-daemon fork --last "continue"
 ```
 
-On Windows, run it in Git Bash. If you have no earlier Codex conversation,
-start `codex` instead of using the final `resume` command. `--no-daemon`
+On Windows, run it in Git Bash. `fork` copies your last conversation, so it
+works while that conversation is still open in another window, which
+`resume` doesn't allow. If you have no earlier Codex conversation, run
+`codex --no-daemon` instead of the final `fork` command. `--no-daemon`
 starts a fresh Codex process instead of reusing Codex's background server,
 which may still have the old settings.
 
