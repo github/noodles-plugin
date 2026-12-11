@@ -9,11 +9,11 @@ Pi connects to Noodles through the community
 - GitHub.com credentials authorized for the Noodles you use
 - Docker only if you use the optional GitHub server example below
 
-Authenticate GitHub CLI, then check the
+Authenticate GitHub CLI with the Noodles scope, then check the
 [authorization guidance](../README.md#authorization):
 
 ```sh
-gh auth login --hostname github.com
+gh auth login --hostname github.com --scopes write:noodles
 ```
 
 ## Install

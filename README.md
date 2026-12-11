@@ -92,8 +92,10 @@ with the `write:noodles` scope:
   gh auth status --hostname github.com
   ```
 
-  If you're not signed in, run `gh auth login --hostname github.com` first.
-  If the `Token scopes:` line doesn't include `write:noodles`, add it and
+  If you're not signed in, run
+  `gh auth login --hostname github.com --scopes write:noodles`, which signs
+  you in and adds the scope in one browser approval. If you're signed in but
+  the `Token scopes:` line doesn't include `write:noodles`, add it and
   approve the request in your browser:
 
   ```sh
