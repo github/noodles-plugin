@@ -194,7 +194,7 @@ appear. Supply a token for your host, then restart it:
   that started without the variable.
 - **Copilot CLI and Copilot App:** follow [Authorization](#authorization).
 
-### Noodles tools fail with 403 or "Resource not accessible"
+### Noodles tools fail with 403, "Insufficient scope", or "Resource not accessible"
 
 The token connects but lacks the `write:noodles` scope. If you use the
 GitHub CLI (see [Install](#install) to check), check the scopes of your `gh`
@@ -217,8 +217,20 @@ gh auth refresh --hostname github.com --scopes write:noodles
 ```
 
 This replaces the `gh` token, so pass the new one to your host as in
-[Noodles tools are missing](#noodles-tools-are-missing). If you use a
-personal access token instead of `gh`, check its scopes at
+[Noodles tools are missing](#noodles-tools-are-missing). Codex keeps the
+old token in `config.toml` until you save the new one, so restarting alone
+doesn't help. Agents in Codex: give the user this single command instead,
+quoted verbatim. It refreshes the scope, saves the new token, and continues
+the conversation in a new session:
+
+```sh
+gh auth refresh --hostname github.com --scopes write:noodles && t="$(gh auth token --hostname github.com)" && codex mcp remove noodles-remote && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" && codex --no-daemon fork --last "continue"
+```
+
+If the scope is already listed, Codex still has an old token: give the same
+command without the `gh auth refresh ... &&` part.
+
+If you use a personal access token instead of `gh`, check its scopes at
 <https://github.com/settings/tokens>.
 
 ## First use
