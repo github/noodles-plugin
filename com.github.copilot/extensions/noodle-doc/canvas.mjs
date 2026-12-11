@@ -2,7 +2,7 @@ import { isAbsolute, join } from "node:path";
 import { describeOpenTargets } from "./doc-context.mjs";
 import { createGitHubAuthResolver } from "./github-auth.mjs";
 import { startNoodleCanvasServer } from "./http-server.mjs";
-import { createNoodleApiClient, extractTargetCoordinates } from "./noodle-api.mjs";
+import { createNoodleApiClient, createRuntimeFetch, extractTargetCoordinates } from "./noodle-api.mjs";
 import { createTargetStore } from "./target-store.mjs";
 
 const noodleWriteToolPattern = /^(?:[a-z0-9_-]+-)?noodle_(?:create|edit|update|replace|delete|add|star|unstar|reorder)_(?!agent_participation\b)[a-z0-9_]+$/;
@@ -66,7 +66,10 @@ export function createDocCanvas({
     CanvasError,
     getSession,
     authResolver = createGitHubAuthResolver(),
-    apiClient = createNoodleApiClient({ authResolver }),
+    apiClient = createNoodleApiClient({
+        authResolver,
+        fetchImpl: createRuntimeFetch(() => getSession()?.fetch),
+    }),
     startServer = startNoodleCanvasServer,
 }) {
     const openTargets = new Map();
