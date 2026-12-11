@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { exec as execShell, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -29,6 +29,10 @@ test("plugin manifests expose the skill, Canvas, and hosted MCP server", async (
     assert.equal("skills" in portable, false);
     assert.equal(claude.skills, "./skills/");
     assert.equal(claude.mcpServers, "./mcp/claude.mcp.json");
+    assert.deepEqual(Object.keys(claude.userConfig), ["github_token"]);
+    assert.equal(claude.userConfig.github_token.type, "string");
+    assert.equal(claude.userConfig.github_token.required, true);
+    assert.equal(claude.userConfig.github_token.sensitive, true);
     const remote = {
         type: "streamable-http",
         url: "https://api.githubcopilot.com/mcp/x/noodles",
@@ -42,52 +46,10 @@ test("plugin manifests expose the skill, Canvas, and hosted MCP server", async (
             "noodles-remote": {
                 ...remote,
                 type: "http",
-                headersHelper: "node mcp/claude-headers-helper.mjs",
+                headers: { Authorization: "Bearer ${user_config.github_token}" },
             },
         },
     });
-});
-
-test("Claude headers helper runs the configured command with GITHUB_PAT", async () => {
-    const config = await readJSON("mcp/claude.mcp.json");
-    const { stdout } = await promisify(execShell)(config.mcpServers["noodles-remote"].headersHelper, {
-        cwd: root,
-        env: { ...process.env, GITHUB_PAT: "test-pat" },
-    });
-    assert.deepEqual(JSON.parse(stdout), { Authorization: "Bearer test-pat" });
-});
-
-test("Claude headers helper falls back to gh and rejects an empty or failed lookup", {
-    skip: process.platform === "win32",
-}, async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), "noodles-auth-test-"));
-    t.after(() => rm(directory, { recursive: true, force: true }));
-    await writeFile(join(directory, "gh"), `#!/bin/sh
-[ "$*" = "auth token --hostname github.com" ] || exit 2
-case "$GH_RESULT" in
-    valid) printf 'test-gh-token\\n' ;;
-    empty) printf '  \\n' ;;
-    failed) printf 'test-partial-output\\n'; exit 1 ;;
-esac
-`, { mode: 0o700 });
-    const run = (pat, ghResult) => exec(process.execPath, ["mcp/claude-headers-helper.mjs"], {
-        cwd: root,
-        env: { ...process.env, PATH: directory, GITHUB_PAT: pat, GH_RESULT: ghResult },
-    });
-    assert.deepEqual(JSON.parse((await run("test-pat", "valid")).stdout), { Authorization: "Bearer test-pat" });
-    assert.deepEqual(JSON.parse((await run("", "valid")).stdout), { Authorization: "Bearer test-gh-token" });
-    for (const result of ["empty", "failed"]) {
-        await assert.rejects(run("", result), { code: 1, stdout: "", stderr: /Noodles MCP: Set GITHUB_PAT/ });
-    }
-});
-
-test("Claude headers helper exits without writing a header if gh is missing", async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), "noodles-auth-no-gh-"));
-    t.after(() => rm(directory, { recursive: true, force: true }));
-    await assert.rejects(exec(process.execPath, ["mcp/claude-headers-helper.mjs"], {
-        cwd: root,
-        env: { ...process.env, PATH: directory, GITHUB_PAT: "" },
-    }), { code: 1, stdout: "", stderr: /Noodles MCP: Set GITHUB_PAT/ });
 });
 
 test("marketplaces resolve to the plugin root with matching versions", async () => {
@@ -153,7 +115,7 @@ test("release packaging is architecture-neutral and complete", async (t) => {
     assert.deepEqual(files(zipListing), files(tarListing));
     assert.deepEqual(files(tarListing), [
         "LICENSE", "README.md", "assets/logo.svg", "docs/pi.md", "plugin.json", "mcp.json",
-        "mcp/claude.mcp.json", "mcp/claude-headers-helper.mjs",
+        "mcp/claude.mcp.json",
         ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".github/plugin/marketplace.json",
         "skills/noodles/SKILL.md",
         ...(await readdir(join(root, "skills/noodles/reference"))).map((name) => `skills/noodles/reference/${name}`),

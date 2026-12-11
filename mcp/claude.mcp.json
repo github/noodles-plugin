@@ -3,7 +3,9 @@
     "noodles-remote": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/x/noodles",
-      "headersHelper": "node mcp/claude-headers-helper.mjs"
+      "headers": {
+        "Authorization": "Bearer ${user_config.github_token}"
+      }
     }
   }
 }

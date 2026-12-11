@@ -22,7 +22,8 @@ Follow the on-screen authorization prompt. To update access:
   gh auth refresh --hostname github.com --scopes write:noodles
   ```
 
-  Follow the prompt. Claude Code and Pi can use this credential.
+  Follow the prompt. Pi can use this credential, and you can paste it into
+  Claude Code with `gh auth token --hostname github.com`.
 - **Copilot CLI:** `/login` does not request the Noodles scope. After
   refreshing the `gh` credential above, start Copilot in the same shell:
 
@@ -67,16 +68,21 @@ Check the connection under **Customize > Installed**.
 claude plugin marketplace add https://github.com/github/noodles-plugin.git && claude plugin install noodles@github-noodles
 ```
 
-Claude Code needs `node` on its `PATH` to run the plugin's token helper. The
-helper uses `GITHUB_PAT` if available. Otherwise, make sure Claude Code can find
-`gh`, run `gh auth login --hostname github.com` to save a login, and add the
-Noodles scope as described in [Authorization](#authorization). Claude Code
-doesn't pass `GH_TOKEN` or `GITHUB_TOKEN` to plugin helpers, so those variables
-alone aren't enough.
+Then start Claude Code and run `/plugin configure noodles@github-noodles` to
+enter a GitHub token. The VS Code extension asks for the token after install.
+Claude Code saves it in your system's secure credential store. Use a token
+with the `write:noodles` scope:
 
-Use `/mcp` in Claude Code to check the connection. If no credential is available,
-the helper reports a setup error. For write operations, the selected token
-needs `write:noodles` (or equivalent permissions).
+- **GitHub CLI:** after adding the Noodles scope as described in
+  [Authorization](#authorization), run `gh auth token --hostname github.com`
+  and paste the output.
+- **Personal access token:** create a
+  [classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles)
+  and paste it.
+
+Run the same `/plugin configure` command to replace the token later.
+
+Use `/mcp` in Claude Code to check the connection.
 
 ### Pi
 
