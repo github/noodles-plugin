@@ -44,6 +44,9 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 ## Install
 
+Follow only the section for the host you are running in. Agents: identify
+your host first, and don't run another host's commands.
+
 ### Copilot CLI and Copilot App
 
 ```sh
