@@ -82,11 +82,21 @@ with the `write:noodles` scope:
   ```
 
   Approve the request in your browser. Then run
-  `gh auth token --hostname github.com` in the same shell and paste the
-  output into the plugin's token dialog, not into chat.
+  `gh auth token --hostname github.com` in the same shell, in a separate
+  terminal outside Claude Code.
 - **Personal access token:** create a
   [classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles)
-  and paste it.
+  and copy it.
+
+To paste without adding the token to the conversation, type
+`/plugin configure noodles@github-noodles` directly into Claude Code and
+wait for the configuration dialog. Paste only into its masked **GitHub
+token** field and save. This field is configuration input, not a chat
+message.
+
+**Never run `! gh auth token` in Claude Code or ask Claude to retrieve the
+token:** shell-command output is added to the session history. Do not paste
+the token into the chat input, even if Claude asks for it.
 
 Run the same `/plugin configure` command to replace the token later.
 
