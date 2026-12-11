@@ -85,10 +85,13 @@ claude plugin marketplace add https://github.com/github/noodles-plugin.git && cl
 ```
 
 Then start Claude Code and run `/plugin configure noodles@github-noodles` to
-enter a GitHub token. The VS Code extension asks for the token after install.
-Claude Code saves it in your system's secure credential store, or in
-`~/.claude/.credentials.json` (readable only by your user) if no credential
-store is available. Use a token with the `write:noodles` scope:
+enter a GitHub token. If Claude Code was already running when you installed
+the plugin, run `/reload-plugins` first; until then, `/plugin configure`
+doesn't know about the plugin. The VS Code extension asks for the token
+after install. Claude Code saves the token in your system's secure
+credential store, or in `~/.claude/.credentials.json` (readable only by
+your user) if no credential store is available. Use a token with the
+`write:noodles` scope:
 
 - **GitHub CLI:** In a separate terminal outside Claude Code, check your
   login and its scopes:
@@ -129,7 +132,13 @@ the token into the chat input, even if Claude asks for it.
 
 Run the same `/plugin configure` command to replace the token later.
 
-Use `/mcp` in Claude Code to check the connection.
+After saving the token, run `/reload-plugins` so Claude Code connects to
+`noodles-remote` without restarting the session. Use `/mcp` to check the
+connection.
+
+Agents in Claude Code: give the user these steps in one message, in order:
+`/reload-plugins`, the token steps above,
+`/plugin configure noodles@github-noodles`, then `/reload-plugins` again.
 
 ### Codex
 
@@ -192,7 +201,9 @@ for or print a token in chat.
 The server rejects requests without a token (HTTP 401), so its tools don't
 appear. Supply a token for your host, then restart it:
 
-- **Claude Code:** run `/plugin configure noodles@github-noodles`.
+- **Claude Code:** run `/reload-plugins` if you just installed the plugin,
+  then `/plugin configure noodles@github-noodles`, then `/reload-plugins`
+  again instead of restarting.
 - **Codex:** run the setup command in [Codex](#codex). If you use
   `GITHUB_PAT` instead, start Codex with `--no-daemon` from the terminal
   where it's set. Without that flag, Codex may reuse a background server
