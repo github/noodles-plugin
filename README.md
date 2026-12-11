@@ -46,9 +46,12 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 Follow only the section for the host you are running in. Agents: identify
 your host first, and don't run another host's commands. If you can't run
-the install yourself, or a command fails, give the user that section's
-commands in one message to paste into a single terminal, followed by how to
-restart you. Never ask for or print a GitHub token in chat.
+the install yourself, or a command fails, copy that section's commands
+verbatim into one message for the user to paste into a single terminal,
+followed by how to restart you. Don't just link to this README. Never ask
+for or print a GitHub token in chat. Commands that fetch the token, such as
+`gh auth token` inside `$(...)`, are safe to show because they run in the
+user's terminal.
 
 Agents: before giving token steps, check for the GitHub CLI with
 `gh --version`. If it's found, use the GitHub CLI steps. If it isn't, ask
@@ -161,8 +164,10 @@ which don't receive your terminal's environment.
 
 Agents in Codex: your sandbox can't write Codex's config, and `gh` can fail
 there even when the user's login works. Don't run these commands or `gh`
-checks yourself. Reply with the command in one message for the user to
-paste into a terminal.
+checks yourself. Instead, copy the setup command above verbatim into your
+reply as a code block for the user to paste into a terminal. Don't just point
+to this README. The command contains no token: `gh auth token` runs only in
+the user's terminal, so showing the command in chat is safe.
 
 ### Pi
 
