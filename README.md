@@ -132,13 +132,14 @@ the token into the chat input, even if Claude asks for it.
 
 Run the same `/plugin configure` command to replace the token later.
 
-After saving the token, run `/reload-plugins` so Claude Code connects to
-`noodles-remote` without restarting the session. Use `/mcp` to check the
-connection.
+After saving the token, restart Claude Code so it loads `noodles-remote`.
+To keep your conversation, exit and run `claude --continue` in the same
+directory. Use `/mcp` to check the connection.
 
 Agents in Claude Code: give the user these steps in one message, in order:
-`/reload-plugins`, the token steps above,
-`/plugin configure noodles@github-noodles`, then `/reload-plugins` again.
+`/reload-plugins` if the plugin was installed during this session, the token
+steps above, `/plugin configure noodles@github-noodles`, then restart with
+`claude --continue`.
 
 ### Codex
 
@@ -202,8 +203,8 @@ The server rejects requests without a token (HTTP 401), so its tools don't
 appear. Supply a token for your host, then restart it:
 
 - **Claude Code:** run `/reload-plugins` if you just installed the plugin,
-  then `/plugin configure noodles@github-noodles`, then `/reload-plugins`
-  again instead of restarting.
+  then `/plugin configure noodles@github-noodles`, then restart with
+  `claude --continue`.
 - **Codex:** run the setup command in [Codex](#codex). If you use
   `GITHUB_PAT` instead, start Codex with `--no-daemon` from the terminal
   where it's set. Without that flag, Codex may reuse a background server
