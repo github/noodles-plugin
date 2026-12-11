@@ -576,6 +576,54 @@ test("Noodle API requests use the runtime fetch when available and keep auth, re
     assert.ok(cancelled.includes(first.requestId));
 });
 
+test("runtime fetch sends create and save requests with method, JSON content type, and UTF-8 body", async () => {
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    const sent = [];
+    const runtimeFetch = {
+        create: async () => ({ requestId: `req-${sent.length}` }),
+        send: async (params) => {
+            sent.push(params);
+            return { responseMode: "text", status: 200, headers: [], bodyText: JSON.stringify({ id: docId, type: "document" }) };
+        },
+    };
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-secret-token" },
+        fetchImpl: createRuntimeFetch(() => runtimeFetch, () => assert.fail("fallback fetch must not run")),
+    });
+    const target = resolveDocContext("https://github.com/orgs/example-org/planning/workstreams/42");
+    const markdown = "Café ✓ — 日本語 🍜\n";
+    await client.createDoc(target, { title: "Plan ✓", markdown });
+    await client.replaceNoodleDocMarkdown(target, docId, { markdown, expectedBaseSequence: 7 });
+    await client.updateNoodleDocTitle(target, docId, "Résumé 🍜");
+
+    const decoded = sent.map(({ method, url, headers, body }) => ({
+        method,
+        path: new URL(url).pathname,
+        contentType: headers.find(({ name }) => name === "Content-Type")?.value,
+        body: JSON.parse(Buffer.from(body, "base64").toString("utf8")),
+    }));
+    assert.deepEqual(decoded, [
+        {
+            method: "POST",
+            path: "/orgs/example-org/workstreams/42/docs",
+            contentType: "application/json",
+            body: { title: "Plan ✓", type: "document", parent_document_id: null, markdown },
+        },
+        {
+            method: "PATCH",
+            path: `/orgs/example-org/workstreams/42/docs/${docId}/markdown`,
+            contentType: "application/json",
+            body: { operation: { type: "replace_document", markdown }, expected_base_sequence: "7" },
+        },
+        {
+            method: "PATCH",
+            path: `/orgs/example-org/workstreams/42/docs/${docId}`,
+            contentType: "application/json",
+            body: { title: "Résumé 🍜" },
+        },
+    ]);
+});
+
 test("runtime fetch falls back to Node fetch when unavailable and maps transport failures to network errors", async () => {
     const fallbackCalls = [];
     const fallback = async (url) => {
