@@ -57,7 +57,8 @@ Agents: before giving token steps, check for the GitHub CLI with
 `gh --version`. If it's found, use the GitHub CLI steps. If it isn't, ask
 the user to confirm in their own terminal, since your `PATH` may differ.
 Then offer to [install the GitHub CLI](https://cli.github.com) or to create a
-[classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles).
+[classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles).
+Also select `repo` if you need access to linked private issues or pull requests.
 
 ### Copilot CLI and Copilot App
 
@@ -85,8 +86,9 @@ claude plugin marketplace add https://github.com/github/noodles-plugin.git && cl
 
 Then start Claude Code and run `/plugin configure noodles@github-noodles` to
 enter a GitHub token. The VS Code extension asks for the token after install.
-Claude Code saves it in your system's secure credential store. Use a token
-with the `write:noodles` scope:
+Claude Code saves it in your system's secure credential store, or in
+`~/.claude/.credentials.json` (readable only by your user) if no credential
+store is available. Use a token with the `write:noodles` scope:
 
 - **GitHub CLI:** In a separate terminal outside Claude Code, check your
   login and its scopes:
@@ -111,8 +113,9 @@ with the `write:noodles` scope:
 
   Then run `gh auth token --hostname github.com` in the same terminal.
 - **Personal access token:** create a
-  [classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles)
-  and copy it.
+  [classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
+  and copy it. Also select `repo` if you need access to linked private issues
+  or pull requests.
 
 To paste without adding the token to the conversation, type
 `/plugin configure noodles@github-noodles` directly into Claude Code and
@@ -131,13 +134,14 @@ Use `/mcp` in Claude Code to check the connection.
 ### Codex
 
 Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
-server. Check your token's scopes with the GitHub CLI steps under
-[Claude Code](#claude-code). Then run this in a terminal, not in a Codex
-chat. It installs the plugin, saves your `gh` token in Codex's config, and
+server. The setup command below needs the GitHub CLI installed and signed
+in (see the `gh --version` check under [Install](#install)). Check your
+token's scopes with the GitHub CLI steps under [Claude Code](#claude-code).
+Then run this in a terminal, not in a Codex chat. It installs the plugin, saves your `gh` token in Codex's config, and
 continues your last Codex conversation in a new session:
 
 ```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && t="$(gh auth token --hostname github.com)" && codex mcp remove noodles-remote && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" && codex --no-daemon fork --last "continue"
+codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && (umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
 ```
 
 On Windows, run it in Git Bash. `fork` copies your last conversation, so it
@@ -147,8 +151,9 @@ works while that conversation is still open in another window, which
 starts a fresh Codex process instead of reusing Codex's background server,
 which may still have the old settings.
 
-The command doesn't print the token, but Codex stores it in plain text in
-`config.toml`. Run the command again to replace the token after it changes.
+The command doesn't print the token and stops if `gh` returns none. Codex
+stores the token in plain text in `config.toml`; the command restricts that
+file to your user. Run the command again to replace the token after it changes.
 Never paste the token into a Codex chat. Run `codex mcp list` to check that
 `noodles-remote` shows `Bearer token`.
 
@@ -219,16 +224,27 @@ gh auth refresh --hostname github.com --scopes write:noodles
 This replaces the `gh` token, so pass the new one to your host as in
 [Noodles tools are missing](#noodles-tools-are-missing). Codex keeps the
 old token in `config.toml` until you save the new one, so restarting alone
-doesn't help. Agents in Codex: give the user this single command instead,
-quoted verbatim. It refreshes the scope, saves the new token, and continues
-the conversation in a new session:
+doesn't help. Agents in Codex: give the user the single command below that
+matches how they set up Codex, quoted verbatim. If you don't know, ask, or
+have them run `codex mcp list`: a `Bearer Token Env Var` of `GITHUB_PAT`
+means they use `GITHUB_PAT`; `-` means the token is saved in `config.toml`.
+
+If the token is saved in `config.toml`, this refreshes the scope, saves the
+new token, and continues the conversation in a new session:
 
 ```sh
-gh auth refresh --hostname github.com --scopes write:noodles && t="$(gh auth token --hostname github.com)" && codex mcp remove noodles-remote && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" && codex --no-daemon fork --last "continue"
+gh auth refresh --hostname github.com --scopes write:noodles && (umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
 ```
 
-If the scope is already listed, Codex still has an old token: give the same
-command without the `gh auth refresh ... &&` part.
+If they use `GITHUB_PAT`, this refreshes the scope and continues the
+conversation with the new token, without changing Codex's config:
+
+```sh
+gh auth refresh --hostname github.com --scopes write:noodles && (t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && GITHUB_PAT="$t" codex --no-daemon fork --last "continue")
+```
+
+If the scope is already listed, Codex still has an old token: give the
+matching command without the `gh auth refresh ... &&` part.
 
 If you use a personal access token instead of `gh`, check its scopes at
 <https://github.com/settings/tokens>.
