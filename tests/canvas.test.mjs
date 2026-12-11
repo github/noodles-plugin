@@ -6069,6 +6069,9 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 const saveInput = document.getElementById("sidebar-inline-rename-input");
                 saveInput.value = "API Spec v2";
                 saveInput.dispatchEvent(new Event("input", { bubbles: true }));
+                saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+                saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+                const imeKeptInputOpen = Boolean(document.getElementById("sidebar-inline-rename-input"));
                 saveInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
                 await waitFor(() => document.querySelector(\`#sidebar-pages-group [data-select-id="${pageDocId}"] .nav-item-title\`)?.textContent === "API Spec v2" && document.getElementById("sync-status")?.hidden, "page rename saved");
 
@@ -6114,7 +6117,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 }
                 await waitFor(() => menu.hidden, "section menu closed");
 
-                return { pageActions, sectionActions, titleAfterCancel, copyLinkRestoredTrigger };
+                return { pageActions, sectionActions, titleAfterCancel, copyLinkRestoredTrigger, imeKeptInputOpen };
             })()
         `,
     }, sessionId);
@@ -6125,6 +6128,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
         sectionActions: ["Rename", "Add page", "Copy link", "Open in browser"],
         titleAfterCancel: "API Spec",
         copyLinkRestoredTrigger: true,
+        imeKeptInputOpen: true,
     });
     assert.deepEqual(recordedMutations, [
         { op: "unstar", id: pageDocId },
@@ -6182,9 +6186,15 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 await new Promise((r) => requestAnimationFrame(r));
                 const throttledSkipped = !document.querySelector(".markdown-body")?.textContent?.includes("Externally updated");
 
-                // 2. Editing skips focus refresh even after +3000ms
+                // 2. Editing skips focus refresh even after +3000ms and disables sidebar Rename for the edited doc
                 document.querySelector(".doc-title").click();
                 await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter edit");
+                const menu = document.getElementById("sidebar-context-menu");
+                document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
+                await waitFor(() => !menu.hidden, "menu open while editing");
+                const renameDisabledWhileEditing = menu.querySelector('[data-menu-action="rename"]')?.disabled === true;
+                document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                await waitFor(() => menu.hidden, "close menu while editing");
                 const realNow = Date.now;
                 Date.now = () => realNow() + 3000;
                 try {
@@ -6198,7 +6208,6 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
 
                 // 3. Open sidebar menu skips focus/visibility refresh
                 document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${pageDocId}"]\`).click();
-                const menu = document.getElementById("sidebar-context-menu");
                 await waitFor(() => !menu.hidden, "menu open");
                 Date.now = () => realNow() + 3000;
                 try {
@@ -6224,6 +6233,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                 return {
                     throttledSkipped,
                     busySkipped,
+                    renameDisabledWhileEditing,
                     scrollTopAfterRefresh: document.getElementById("main-pane").scrollTop,
                 };
             })()
@@ -6234,6 +6244,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     assert.deepEqual(focusGuardsAndIdleRefresh.result.value, {
         throttledSkipped: true,
         busySkipped: true,
+        renameDisabledWhileEditing: true,
         scrollTopAfterRefresh: savedScrollTop,
     });
     assert.equal(overviewFetchCount, countBeforeFocus + 1);

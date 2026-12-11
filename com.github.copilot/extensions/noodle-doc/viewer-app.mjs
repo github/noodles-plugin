@@ -2026,6 +2026,12 @@ function initViewerApp() {
     };
     const activeSidebarMutations = new Set();
     const isMutatingSidebar = () => activeSidebarMutations.size > 0;
+    const isRenameBlockedForItem = (id) => (
+        isMutatingSidebar() ||
+        Boolean(state.editSession?.saving) ||
+        state.savingTask ||
+        Boolean(state.isEditing && state.doc?.id === id)
+    );
 
     const els = {
         appShell: document.getElementById("app-shell"),
@@ -3346,7 +3352,10 @@ function initViewerApp() {
     }
 
     function enterEditMode(existingDraft = null, { focusTarget = "body" } = {}) {
-        if (!state.doc || !state.doc.id || state.savingTask) return;
+        if (!state.doc || !state.doc.id || state.savingTask || isMutatingSidebar()) return;
+        if (state.renamingRow?.id === state.doc.id) {
+            cancelInlineRename({ restoreFocus: false });
+        }
         hideSelectionPill();
         if (typeof window.getSelection === "function") {
             window.getSelection()?.removeAllRanges();
@@ -4481,10 +4490,10 @@ function initViewerApp() {
         }
         resolvedTriggerEl?.closest?.(".nav-tree-row, .nav-section-row")?.classList.add("has-open-menu");
 
-        const mutating = isMutatingSidebar();
+        const renameBlocked = isRenameBlockedForItem(id);
         if (kind === "section") {
             els.sidebarContextMenu.innerHTML = [
-                renderMenuItemHtml("rename", svgIcons.pencil, "Rename", { disabled: mutating }),
+                renderMenuItemHtml("rename", svgIcons.pencil, "Rename", { disabled: renameBlocked }),
                 renderMenuItemHtml("add-page", svgIcons.plus, "Add page"),
                 '<div class="context-menu-separator" role="separator"></div>',
                 renderMenuItemHtml("copy-link", svgIcons.link, "Copy link"),
@@ -4496,7 +4505,7 @@ function initViewerApp() {
             const isOverviewDoc = kind === "overview" || (state.overview.noodle?.overview_document_id && id === state.overview.noodle.overview_document_id);
             els.sidebarContextMenu.innerHTML = [
                 renderMenuItemHtml("toggle-star", isStarred ? svgIcons.starFill : svgIcons.starOutline, isStarred ? "Remove from Starred" : "Star", { disabled: starsUnavailable }),
-                renderMenuItemHtml("rename", svgIcons.pencil, "Rename", { disabled: mutating }),
+                renderMenuItemHtml("rename", svgIcons.pencil, "Rename", { disabled: renameBlocked }),
                 !isOverviewDoc ? renderMenuItemHtml("add-subpage", svgIcons.plus, "Add subpage") : "",
                 '<div class="context-menu-separator" role="separator"></div>',
                 renderMenuItemHtml("copy-link", svgIcons.link, "Copy link"),
@@ -4538,7 +4547,7 @@ function initViewerApp() {
     }
 
     function startInlineRename({ kind, id, title, source = "pages" }) {
-        if (!state.overview || !id || isMutatingSidebar()) return;
+        if (!state.overview || !id || isRenameBlockedForItem(id)) return;
         closeSidebarContextMenu();
         state.renamingRow = {
             kind,
@@ -4571,6 +4580,10 @@ function initViewerApp() {
     async function commitInlineRename() {
         const renameSession = state.renamingRow;
         if (!renameSession || renameSession.saving || renameSession.cancelled || !state.overview) return;
+        if (isRenameBlockedForItem(renameSession.id)) {
+            cancelInlineRename({ restoreFocus: true });
+            return;
+        }
         const inputEl = document.getElementById("sidebar-inline-rename-input");
         const nextTitle = String(inputEl?.value ?? renameSession.draftTitle ?? "").replace(/[\r\n]+/g, " ").trim();
         if (!nextTitle || nextTitle === renameSession.initialTitle.trim()) {
@@ -4585,7 +4598,7 @@ function initViewerApp() {
         interruptInFlightOverviewRefresh();
         if (inputEl) inputEl.disabled = true;
         setSyncState("syncing", "Saving");
-        let succeeded = false;
+        let scopeChanged = false;
         try {
             const res = await apiFetch("/api/doc-metadata", {
                 method: "PATCH",
@@ -4597,6 +4610,7 @@ function initViewerApp() {
                 }),
             });
             if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                scopeChanged = true;
                 return;
             }
             const updatedTitle = res?.document?.title || res?.doc?.title || nextTitle;
@@ -4621,18 +4635,26 @@ function initViewerApp() {
             buildSidebar({ force: true });
             focusSidebarRowById(renameSession.id, renameSession.source);
             setSyncState("", "Live");
-            succeeded = true;
         } catch (error) {
+            if (!state.overview || getNoodleStorageScope(state.overview) !== originScope) {
+                scopeChanged = true;
+                return;
+            }
             if (state.renamingRow === renameSession) {
                 state.renamingRow = null;
             }
-            if (state.overview && getNoodleStorageScope(state.overview) === originScope) {
-                buildSidebar({ force: true });
-                surfaceActionError("Could not rename item", error);
-            }
+            buildSidebar({ force: true });
+            surfaceActionError("Could not rename item", error);
         } finally {
             activeSidebarMutations.delete(opToken);
-            if (!isMutatingSidebar() && state.pendingRefreshAfterSave && succeeded) {
+            if (
+                !scopeChanged &&
+                !isMutatingSidebar() &&
+                state.pendingRefreshAfterSave &&
+                !state.savingTask &&
+                !state.editSession?.saving &&
+                !state.togglingStar
+            ) {
                 state.pendingRefreshAfterSave = false;
                 refreshAll({ preserveScroll: true });
             }
@@ -4869,6 +4891,7 @@ function initViewerApp() {
 
     els.sidebarNav.addEventListener("keydown", (event) => {
         if (event.target?.id === "sidebar-inline-rename-input" && state.renamingRow) {
+            if (event.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -5502,7 +5525,7 @@ function initViewerApp() {
             return;
         }
         if (!state.doc || !state.doc.id) return;
-        if (state.savingTask) {
+        if (state.savingTask || isMutatingSidebar()) {
             checkbox.checked = !checkbox.checked;
             return;
         }
