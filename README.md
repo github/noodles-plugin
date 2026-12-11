@@ -50,6 +50,12 @@ the install yourself, or a command fails, give the user that section's
 commands in one message to paste into a single terminal, followed by how to
 restart you. Never ask for or print a GitHub token in chat.
 
+Agents: before giving token steps, check for the GitHub CLI with
+`gh --version`. If it's found, use the GitHub CLI steps. If it isn't, ask
+the user to confirm in their own terminal, since your `PATH` may differ.
+Then offer to [install the GitHub CLI](https://cli.github.com) or to create a
+[classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles).
+
 ### Copilot CLI and Copilot App
 
 ```sh
@@ -163,9 +169,10 @@ appear. Supply a token for your host, then restart it:
 
 ### Noodles tools fail with 403 or "Resource not accessible"
 
-The token connects but lacks the `write:noodles` scope. Check the scopes of
-your `gh` login. This prints a masked token, so it's safe to run in the
-harness with `!` where supported:
+The token connects but lacks the `write:noodles` scope. If you use the
+GitHub CLI (see [Install](#install) to check), check the scopes of your `gh`
+login. This prints a masked token, so it's safe to run in the harness with
+`!` where supported:
 
 ```sh
 ! gh auth status --hostname github.com
