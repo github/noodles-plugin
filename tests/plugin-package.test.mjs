@@ -91,7 +91,9 @@ test("version updates keep every plugin manifest in lockstep", async (t) => {
     }
 });
 
-test("release packaging is architecture-neutral and complete", async (t) => {
+test("release packaging is architecture-neutral and complete", {
+    skip: process.platform === "win32" && "release packaging runs on Linux",
+}, async (t) => {
     const output = await mkdtemp(join(tmpdir(), "noodles-package-test-"));
     const caller = await mkdtemp(join(tmpdir(), "noodles-package-caller-"));
     t.after(() => rm(output, { recursive: true, force: true }));
