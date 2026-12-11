@@ -11,7 +11,7 @@
     "github_token": {
       "type": "string",
       "title": "GitHub token",
-      "description": "Using GitHub CLI? In a separate terminal, run `gh auth refresh --hostname github.com --scopes write:noodles` and approve the request. Then run `gh auth token --hostname github.com` there and paste the output only into this masked field, not chat. Never run `! gh auth token` in Claude Code: its output enters session history. Or create a classic token at https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles",
+      "description": "Using GitHub CLI? In a separate terminal, run `gh auth status --hostname github.com`. If `write:noodles` isn't listed under Token scopes, run `gh auth refresh --hostname github.com --scopes write:noodles` and approve the request. Then run `gh auth token --hostname github.com` there and paste the output only into this masked field, not chat. Never run `! gh auth token` in Claude Code: its output enters session history. Or create a classic token at https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles",
       "required": true,
       "sensitive": true
     }

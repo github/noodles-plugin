@@ -73,17 +73,22 @@ enter a GitHub token. The VS Code extension asks for the token after install.
 Claude Code saves it in your system's secure credential store. Use a token
 with the `write:noodles` scope:
 
-- **GitHub CLI:** If you're not signed in to `gh` yet, run
-  `gh auth login --hostname github.com`. Then add the scope to your stored
-  login from a shell where `GH_TOKEN` and `GITHUB_TOKEN` are unset:
+- **GitHub CLI:** In a separate terminal outside Claude Code, with
+  `GH_TOKEN` and `GITHUB_TOKEN` unset, check your login and its scopes:
+
+  ```sh
+  gh auth status --hostname github.com
+  ```
+
+  If you're not signed in, run `gh auth login --hostname github.com` first.
+  If the `Token scopes:` line doesn't include `write:noodles`, add it and
+  approve the request in your browser:
 
   ```sh
   gh auth refresh --hostname github.com --scopes write:noodles
   ```
 
-  Approve the request in your browser. Then run
-  `gh auth token --hostname github.com` in the same shell, in a separate
-  terminal outside Claude Code.
+  Then run `gh auth token --hostname github.com` in the same terminal.
 - **Personal access token:** create a
   [classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles)
   and copy it.
