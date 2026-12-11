@@ -13,6 +13,7 @@ import { createGitHubAuthResolver, filterCredentialEnv, validateOpaqueToken } fr
 import {
     buildActiveTarget,
     createNoodleApiClient,
+    createRuntimeFetch,
     extractTargetCoordinates,
     maxSelectedPassageAffixChars,
     maxSelectedPassageQuoteChars,
@@ -122,7 +123,7 @@ test("Doc and Noodle targets use their distinct MCP locator contracts", () => {
     assert.equal(doc.url, docUrl);
     assert.equal(doc.noodleUrl, noodleUrl);
     assert.equal(doc.readTool, "noodle_get_doc");
-    assert.deepEqual(doc.requiredToolInputProperties, ["owner_type"]);
+    assert.deepEqual(doc.requiredToolInputProperties, ["url"]);
     assert.deepEqual(doc.locator, {
         url: noodleUrl, document_id: "12345678-1234-1234-1234-123456789abc",
     });
@@ -160,7 +161,7 @@ test("neutral links remain neutral and explicit organization links preserve owne
     for (const owner of ["orgs", "users"]) {
         const target = resolveDocContext(`https://noodles.github.com/${owner}/42`);
         assert.deepEqual(target.locator, { url: `https://github.com/planning-tracking/noodles/${owner}/42` });
-        assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
+        assert.deepEqual(target.requiredToolInputProperties, ["url"]);
     }
 });
 
@@ -199,7 +200,7 @@ test("neutral targets stay URL-based in source and prompt context after restorat
         for (const target of [source, prompt]) {
             assert.deepEqual(target.locator, expected);
             assert.deepEqual(target.readArguments, expected);
-            assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
+            assert.deepEqual(target.requiredToolInputProperties, ["url"]);
         }
     }
 });
@@ -540,6 +541,64 @@ test("GitHub auth resolver prefers @github/copilot-app, falls back to env and gh
     assert.equal(validateOpaqueToken("bad token"), null);
     assert.equal(validateOpaqueToken(""), null);
     assert.deepEqual(filterCredentialEnv({ GH_TOKEN: "x", github_token: "y", HOME: "/tmp" }), { HOME: "/tmp" });
+});
+
+test("Noodle API requests use the runtime fetch when available and keep auth, redirect, and ETag behavior", async () => {
+    const metadataUrl = "https://api.github.com/orgs/example-org/workstreams/42";
+    const sent = [];
+    const cancelled = [];
+    const runtimeFetch = {
+        create: async () => ({ requestId: `req-${sent.length}-${Math.random()}` }),
+        send: async (params) => {
+            sent.push(params);
+            if (params.url !== metadataUrl) return { responseMode: "text", status: 200, headers: [], bodyText: "[]" };
+            return sent.filter((entry) => entry.url === metadataUrl).length === 1
+                ? { responseMode: "text", status: 200, headers: [{ name: "ETag", value: '"v1"' }], bodyText: JSON.stringify({ number: 42, title: "Roadmap" }) }
+                : { responseMode: "text", status: 304, headers: [], bodyText: "" };
+        },
+        cancel: async ({ requestId }) => { cancelled.push(requestId); },
+    };
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-secret-token" },
+        fetchImpl: createRuntimeFetch(() => runtimeFetch, () => assert.fail("fallback fetch must not run")),
+    });
+    const target = resolveDocContext("https://github.com/orgs/example-org/planning/workstreams/42");
+    assert.equal((await client.fetchNoodleOverview(target)).noodle.title, "Roadmap");
+    assert.equal((await client.fetchNoodleOverview(target)).noodle.title, "Roadmap");
+    const [first, second] = sent.filter((entry) => entry.url === metadataUrl);
+    assert.equal(first.method, "GET");
+    assert.equal(first.redirect, "manual");
+    assert.equal(first.responseMode, "text");
+    assert.equal(first.credentialContextId, undefined);
+    assert.ok(first.headers.some(({ name, value }) => name === "Authorization" && value === "Bearer test-secret-token"));
+    assert.ok(second.headers.some(({ name, value }) => name === "If-None-Match" && value === '"v1"'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(cancelled.includes(first.requestId));
+});
+
+test("runtime fetch falls back to Node fetch when unavailable and maps transport failures to network errors", async () => {
+    const fallbackCalls = [];
+    const fallback = async (url) => {
+        fallbackCalls.push(url);
+        return new Response("{}", { status: 200 });
+    };
+    await createRuntimeFetch(() => undefined, fallback)("https://api.github.com/a");
+    await createRuntimeFetch(() => ({ create: async () => { throw new Error("method not found"); }, send: async () => assert.fail() }), fallback)(
+        "https://api.github.com/b",
+    );
+    assert.deepEqual(fallbackCalls, ["https://api.github.com/a", "https://api.github.com/b"]);
+
+    const client = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-secret-token" },
+        fetchImpl: createRuntimeFetch(() => ({
+            create: async () => ({ requestId: "req" }),
+            send: async () => { throw new Error("transport failure"); },
+        }), () => assert.fail("fallback fetch must not run after a send")),
+    });
+    await assert.rejects(
+        client.fetchNoodleOverview(resolveDocContext("https://github.com/orgs/example-org/planning/workstreams/42")),
+        (error) => error instanceof NoodleApiError && error.status === 502 && /^Network error while trying to read Noodle metadata/.test(error.message),
+    );
 });
 
 test("Noodle API client resolves organization and personal Noodles, Docs, HTML Docs, Doodles, and Decisions", async () => {
@@ -3464,7 +3523,7 @@ test("rehydrateSavedPanels restores exact loopback port, token, and activeSelect
 
     // Verify 0o600 permissions and persisted per-instance state before explicit close.
     if (process.platform !== "win32") {
-        assert.equal((await stat(targetFile)).mode & 0o777, 0o600);
+        if (process.platform !== "win32") assert.equal((await stat(targetFile)).mode & 0o777, 0o600);
     }
     const persistedBeforeRestart = JSON.parse(await readFile(targetFile, "utf8"));
     assert.equal(persistedBeforeRestart.panels["panel-live"].port, originalPort);

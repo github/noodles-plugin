@@ -53,7 +53,7 @@ export function resolveDocContext(value) {
         displayTitle: `${owner} / Noodle ${number}${documentId ? " / Doc" : ""}`,
         locator,
         readTool: documentId ? "noodle_get_doc" : "noodle_get",
-        requiredToolInputProperties: ownerType === "organization" ? ["owner"] : ["owner_type"],
+        requiredToolInputProperties: ownerType === "organization" ? ["owner"] : ownerType === "user" ? ["owner_type"] : ["url"],
         // noodle_get names the Noodle number noodle_number rather than workstream_number.
         readArguments: documentId || !ownerType ? locator : {
             owner,

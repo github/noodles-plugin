@@ -245,6 +245,49 @@ function classifyStatusError(operation, status) {
     }
 }
 
+const runtimeFetchBodyLimitBytes = 64 * 1024 * 1024;
+
+// Prefer the host runtime's shared network stack (used by Copilot App itself) over Node's fetch.
+export function createRuntimeFetch(getRuntimeFetch, fallbackFetch = globalThis.fetch) {
+    return async (url, init = {}) => {
+        const runtimeFetch = getRuntimeFetch?.();
+        if (typeof runtimeFetch?.create !== "function" || typeof runtimeFetch?.send !== "function") {
+            return fallbackFetch(url, init);
+        }
+        let requestId;
+        try {
+            ({ requestId } = await runtimeFetch.create());
+        } catch {
+            // Older runtimes lack the fetch RPC; nothing has been sent yet.
+            return fallbackFetch(url, init);
+        }
+        try {
+            const result = await runtimeFetch.send({
+                requestId,
+                url,
+                method: init.method ?? "GET",
+                responseMode: "text",
+                redirect: init.redirect ?? "follow",
+                headers: Object.entries(init.headers ?? {}).map(([name, value]) => ({ name, value: String(value) })),
+                ...(init.body !== undefined ? { body: Buffer.from(String(init.body), "utf8").toString("base64") } : {}),
+                bodyLimitBytes: runtimeFetchBodyLimitBytes,
+            });
+            const headers = new Headers();
+            for (const { name, value } of result.headers ?? []) headers.append(name, value);
+            const bodyText = result.bodyText ?? "";
+            return {
+                status: result.status,
+                ok: result.status >= 200 && result.status < 300,
+                headers,
+                json: async () => JSON.parse(bodyText),
+                text: async () => bodyText,
+            };
+        } finally {
+            void Promise.resolve(runtimeFetch.cancel?.({ requestId })).catch(() => {});
+        }
+    };
+}
+
 export function createNoodleApiClient({
     authResolver,
     fetchImpl = globalThis.fetch,
