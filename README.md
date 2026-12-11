@@ -5,7 +5,7 @@ spec, or implement a change from a Doc.
 
 ## Prerequisites
 
-- A supported host: Copilot CLI, Copilot App, Claude Code, or Pi.
+- A supported host: Copilot CLI, Copilot App, Claude Code, Codex, or Pi.
 - GitHub.com credentials with access to the Noodle and any linked repositories.
 
 ### Authorization
@@ -110,6 +110,32 @@ the token into the chat input, even if Claude asks for it.
 Run the same `/plugin configure` command to replace the token later.
 
 Use `/mcp` in Claude Code to check the connection.
+
+### Codex
+
+Run this in a terminal, not in a Codex chat:
+
+```sh
+codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles
+```
+
+Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
+server. Check your token's scopes with the GitHub CLI steps under
+[Claude Code](#claude-code), then add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.noodles-remote]
+url = "https://api.githubcopilot.com/mcp/x/noodles"
+bearer_token_env_var = "GITHUB_PAT"
+```
+
+Set `GITHUB_PAT` in the terminal where you start Codex, then restart Codex:
+
+- **macOS/Linux:** `export GITHUB_PAT="$(gh auth token --hostname github.com)"`
+- **Windows PowerShell:** `$env:GITHUB_PAT = gh auth token --hostname github.com`
+
+These commands don't print the token. Never paste it into a Codex chat.
+Run `codex mcp list` to check that `noodles-remote` shows `Bearer token`.
 
 ### Pi
 
