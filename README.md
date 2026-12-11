@@ -128,23 +128,39 @@ Use `/mcp` in Claude Code to check the connection.
 Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
 server. Check your token's scopes with the GitHub CLI steps under
 [Claude Code](#claude-code). Then run this in a terminal, not in a Codex
-chat, to install the plugin and read the token from `GITHUB_PAT`:
+chat. It installs the plugin, saves your `gh` token in Codex's config, and
+resumes your last Codex conversation:
 
 ```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles --bearer-token-env-var GITHUB_PAT
+codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && t="$(gh auth token --hostname github.com)" && codex mcp remove noodles-remote && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" && codex --no-daemon resume --last "continue"
 ```
 
-Set `GITHUB_PAT` in the same terminal, then start Codex from it:
+On Windows, run it in Git Bash. If you have no earlier Codex conversation,
+start `codex` instead of using the final `resume` command. `--no-daemon`
+starts a fresh Codex process instead of reusing Codex's background server,
+which may still have the old settings.
 
-- **macOS/Linux:** `export GITHUB_PAT="$(gh auth token --hostname github.com)"`
-- **Windows PowerShell:** `$env:GITHUB_PAT = gh auth token --hostname github.com`
+The command doesn't print the token, but Codex stores it in plain text in
+`config.toml`. Run the command again to replace the token after it changes.
+Never paste the token into a Codex chat. Run `codex mcp list` to check that
+`noodles-remote` shows `Bearer token`.
 
-Agents in Codex: your sandbox can't write Codex's config, so don't run these
-commands. Reply with them in one message for the user to paste into a
-terminal, followed by `codex` to restart.
+To keep the token out of `config.toml`, replace everything after
+`codex plugin add noodles@github-noodles` with
+`codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles --bearer-token-env-var GITHUB_PAT`.
+Then always start Codex like this, from a terminal:
 
-These commands don't print the token. Never paste it into a Codex chat.
-Run `codex mcp list` to check that `noodles-remote` shows `Bearer token`.
+```sh
+GITHUB_PAT="$(gh auth token --hostname github.com)" codex --no-daemon
+```
+
+This doesn't work in the ChatGPT desktop app or the Codex IDE extension,
+which don't receive your terminal's environment.
+
+Agents in Codex: your sandbox can't write Codex's config, and `gh` can fail
+there even when the user's login works. Don't run these commands or `gh`
+checks yourself. Reply with the command in one message for the user to
+paste into a terminal.
 
 ### Pi
 
@@ -163,8 +179,10 @@ The server rejects requests without a token (HTTP 401), so its tools don't
 appear. Supply a token for your host, then restart it:
 
 - **Claude Code:** run `/plugin configure noodles@github-noodles`.
-- **Codex:** set `GITHUB_PAT` in the terminal you start Codex from, as in
-  [Codex](#codex). It isn't shared between terminal windows.
+- **Codex:** run the setup command in [Codex](#codex). If you use
+  `GITHUB_PAT` instead, start Codex with `--no-daemon` from the terminal
+  where it's set. Without that flag, Codex may reuse a background server
+  that started without the variable.
 - **Copilot CLI and Copilot App:** follow [Authorization](#authorization).
 
 ### Noodles tools fail with 403 or "Resource not accessible"
@@ -177,6 +195,9 @@ login. This prints a masked token, so it's safe to run in the harness with
 ```sh
 ! gh auth status --hostname github.com
 ```
+
+In Codex, run `gh auth status --hostname github.com` in your own terminal
+instead, because `gh` can fail inside Codex's sandbox.
 
 Agents: if `Token scopes:` doesn't include `write:noodles`, give the user
 this command to run in a separate terminal, because it opens a browser
