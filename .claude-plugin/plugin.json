@@ -11,7 +11,7 @@
     "github_token": {
       "type": "string",
       "title": "GitHub token",
-      "description": "GitHub token with the write:noodles scope. Paste the output of `gh auth token`, or create a classic token at https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles",
+      "description": "Using GitHub CLI? In your terminal, run `gh auth refresh --hostname github.com --scopes write:noodles` and approve the request. Then paste the output of `gh auth token --hostname github.com` here. Or create a classic token at https://github.com/settings/tokens/new?scopes=write:noodles,repo&description=Noodles",
       "required": true,
       "sensitive": true
     }
