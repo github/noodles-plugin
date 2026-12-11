@@ -47,7 +47,7 @@ export function renderViewerHtml({
                 </button>
             </div>
         </nav>
-        <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="160" aria-valuemax="440" aria-valuenow="240" tabindex="0"></div>
+        <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="420" aria-valuenow="240" tabindex="0"></div>
     </aside>
     <main class="main-pane" id="main-pane">
         <header class="noodles-page-header-frame" id="page-header-frame">

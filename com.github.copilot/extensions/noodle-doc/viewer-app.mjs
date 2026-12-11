@@ -1978,10 +1978,8 @@ function initViewerApp() {
 
     const sidebarStorageKey = "noodle-canvas-sidebar-width";
     const defaultSidebarWidth = 240;
-    const minSidebarWidth = 160;
-    const maxSidebarWidth = 440;
-    const compactRailThreshold = 120;
-    const compactRailWidth = 48;
+    const minSidebarWidth = 200;
+    const maxSidebarWidth = 420;
 
     const state = {
         overview: null,
@@ -2075,24 +2073,6 @@ function initViewerApp() {
     let presencePoller = null;
 
     function applySidebarWidth(widthPx, persist = false) {
-        const wasCompact = els.sidebar.classList.contains("compact-rail");
-        const num = Number(widthPx);
-        if (Number.isFinite(num) && num < compactRailThreshold) {
-            els.sidebar.classList.add("compact-rail");
-            document.documentElement.style.setProperty("--sidebar-width", `${compactRailWidth}px`);
-            if (els.sidebarResizer) {
-                els.sidebarResizer.setAttribute("aria-valuenow", String(compactRailWidth));
-            }
-            if (persist) {
-                try {
-                    window.localStorage.setItem(sidebarStorageKey, "compact");
-                } catch {
-                    // ignore storage errors
-                }
-            }
-            return;
-        }
-        els.sidebar.classList.remove("compact-rail");
         const clamped = clampSidebarWidth(widthPx);
         document.documentElement.style.setProperty("--sidebar-width", `${clamped}px`);
         if (els.sidebarResizer) {
@@ -2104,17 +2084,12 @@ function initViewerApp() {
             } catch {
                 // ignore storage errors
             }
-            if (wasCompact && isSidebarVisible()) {
-                presencePoller?.onSidebarExpanded();
-            }
         }
     }
 
     try {
         const savedWidth = window.localStorage.getItem(sidebarStorageKey);
-        if (savedWidth === "compact") {
-            applySidebarWidth(compactRailWidth, false);
-        } else if (savedWidth) {
+        if (savedWidth && savedWidth !== "compact") {
             applySidebarWidth(Number(savedWidth), false);
         } else {
             applySidebarWidth(defaultSidebarWidth, false);
@@ -4664,21 +4639,13 @@ function initViewerApp() {
     if (els.sidebarCollapseBtn) {
         els.sidebarCollapseBtn.addEventListener("click", () => {
             state.userToggledSidebar = true;
-            if (els.sidebar.classList.contains("compact-rail")) {
-                applySidebarWidth(defaultSidebarWidth, true);
-                setSidebarCollapsed(false);
-            } else {
-                setSidebarCollapsed(true);
-            }
+            setSidebarCollapsed(true);
         });
     }
 
     if (els.sidebarExpandBtn) {
         els.sidebarExpandBtn.addEventListener("click", () => {
             state.userToggledSidebar = true;
-            if (els.sidebar.classList.contains("compact-rail")) {
-                applySidebarWidth(defaultSidebarWidth, true);
-            }
             setSidebarCollapsed(false);
         });
     }
@@ -4722,14 +4689,13 @@ function initViewerApp() {
         });
 
         els.sidebarResizer.addEventListener("keydown", (event) => {
-            const isCompact = els.sidebar.classList.contains("compact-rail");
             const currentWidth = els.sidebar.getBoundingClientRect().width || defaultSidebarWidth;
             if (event.key === "ArrowLeft") {
                 event.preventDefault();
                 applySidebarWidth(currentWidth - 16, true);
             } else if (event.key === "ArrowRight") {
                 event.preventDefault();
-                applySidebarWidth(isCompact ? minSidebarWidth : currentWidth + 16, true);
+                applySidebarWidth(currentWidth + 16, true);
             }
         });
     }
@@ -4857,7 +4823,6 @@ function initViewerApp() {
     });
 
     els.sidebarNav.addEventListener("contextmenu", (event) => {
-        if (els.sidebar.classList.contains("compact-rail")) return;
         const starredBtn = event.target.closest("[data-starred-item]");
         const pageRow = !starredBtn ? event.target.closest(".nav-tree-row[data-page-row-id]:not(.is-renaming)") : null;
         const sectionRow = !starredBtn && !pageRow ? event.target.closest(".nav-section-row[data-section-row-id]:not(.is-renaming)") : null;

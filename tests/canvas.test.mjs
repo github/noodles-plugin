@@ -1054,7 +1054,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(html, /class="noodles-page-header-frame"/);
     assert.match(html, /id="sidebar-expand-btn"[^>]*\bhidden\b/);
     assert.doesNotMatch(html, /<aside[^>]*class="[^"]*\bcollapsed\b/);
-    assert.match(html, /class="sidebar-resizer"[^>]*role="separator"[^>]*aria-orientation="vertical"[^>]*aria-valuemin="160"[^>]*aria-valuemax="440"[^>]*aria-valuenow="240"/);
+    assert.match(html, /class="sidebar-resizer"[^>]*role="separator"[^>]*aria-orientation="vertical"[^>]*aria-valuemin="200"[^>]*aria-valuemax="420"[^>]*aria-valuenow="240"/);
 
     const cssText = await readFile(new URL("../com.github.copilot/extensions/noodle-doc/viewer.css", import.meta.url), "utf8");
     assert.match(cssText, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
@@ -1070,7 +1070,8 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.workstream-top-nav\s*\{[\s\S]*?margin-bottom:\s*12px;[\s\S]*?border-bottom:\s*none;/);
     assert.match(cssText, /\.nav-group-label\s*\{[\s\S]*?font-size:\s*12px;[\s\S]*?text-transform:\s*none;/);
     assert.match(cssText, /\.nav-item\.active\s*\{[\s\S]*?background:\s*var\(--bg-selected,\s*rgba\(208,\s*215,\s*222,\s*0\.38\)\);[\s\S]*?color:\s*var\(--fg-default\);[\s\S]*?font-weight:\s*500;/);
-    assert.match(cssText, /\.sidebar:not\(\.compact-rail\)\s+\.leaf-page-label::before\s*\{[\s\S]*?width:\s*7px;[\s\S]*?height:\s*7px;[\s\S]*?border-radius:\s*9999px;/);
+    assert.match(cssText, /\.leaf-page-label::before\s*\{[\s\S]*?width:\s*7px;[\s\S]*?height:\s*7px;[\s\S]*?border-radius:\s*9999px;/);
+    assert.doesNotMatch(cssText, /compact-rail/);
     assert.match(cssText, /\.nav-section-header\s*\{[\s\S]*?min-height:\s*32px;[\s\S]*?border-radius:\s*8px;[\s\S]*?font-size:\s*13px;[\s\S]*?font-weight:\s*400;/);
     assert.match(cssText, /\.bookmark-blue\s*\{\s*color:\s*#0969da;\s*\}/);
     assert.doesNotMatch(cssText, /Fraunces/);
@@ -1091,7 +1092,7 @@ test("modular viewer shell, Markdown renderer, and presence helpers render safel
     assert.match(cssText, /\.markdown-body code\s*\{[\s\S]*?font-size:\s*0\.875em;[\s\S]*?padding:\s*0\.125em 0\.375em;[\s\S]*?border-radius:\s*6px;/);
     assert.match(cssText, /\.markdown-body blockquote\s*\{[\s\S]*?margin:\s*20px 0;[\s\S]*?padding:\s*0 16px;[\s\S]*?border-left:\s*4px solid var\(--border-muted\);/);
     assert.match(cssText, /\.markdown-body a\s*\{[\s\S]*?text-decoration:\s*underline;[\s\S]*?text-underline-offset:\s*0\.15em;/);
-    assert.match(cssText, /\.sidebar:not\(\.collapsed\)\.compact-rail/);
+    assert.match(cssText, /\.sidebar\s*\{[\s\S]*?min-width:\s*200px;/);
     assert.match(cssText, /@media\s*\(max-width:\s*680px\)/);
     assert.match(cssText, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto/);
     assert.match(cssText, /\.nav-item-title\s*\{[\s\S]*?width:\s*100%;[\s\S]*?text-overflow:\s*clip;[\s\S]*?mask-image:\s*linear-gradient\(to right,\s*#000 calc\(100% - 24px\),\s*transparent\);/);
@@ -5847,7 +5848,19 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
             { id: secId, type: "section", title: "Core Infra", status: "planned", color: "blue", position: 2 },
         ],
         docBodies: new Map([
-            [overviewDocId, { id: overviewDocId, title: "Polish Noodle", markdown: "# Welcome\n\nOverview content.", base_sequence: "1" }],
+            [overviewDocId, {
+                id: overviewDocId,
+                title: "Polish Noodle",
+                markdown: [
+                    "# Welcome",
+                    "",
+                    "- [ ] Level 0 task with a deliberately long multi-word description that wraps cleanly onto a second visual line inside the document container without spilling underneath the checkbox",
+                    "  - [x] Level 1 nested task",
+                    "    - [ ] Level 2 nested task",
+                    "      - [ ] Level 3 nested task",
+                ].join("\n"),
+                base_sequence: "1",
+            }],
             [pageDocId, { id: pageDocId, title: "API Spec", markdown: Array.from({ length: 24 }, (_, idx) => `## Paragraph ${idx + 1}\n\nInitial spec line ${idx + 1}.`).join("\n\n"), base_sequence: "10" }],
             [secId, { id: secId, type: "section", title: "Core Infra", markdown: "", base_sequence: "2" }],
         ]),
@@ -5962,6 +5975,39 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     document.getElementById("sidebar-starred-group").getBoundingClientRect().bottom,
                 );
 
+                // Sidebar resize clamp at 200px (never enters compact-rail)
+                const sidebarEl = document.getElementById("sidebar");
+                const resizerEl = document.getElementById("sidebar-resizer");
+                resizerEl.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 240, bubbles: true }));
+                window.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, bubbles: true }));
+                window.dispatchEvent(new PointerEvent("pointerup", { clientX: 40, bubbles: true }));
+                const clampedSidebarState = {
+                    cssVar: document.documentElement.style.getPropertyValue("--sidebar-width"),
+                    width: Math.round(sidebarEl.getBoundingClientRect().width),
+                    ariaNow: resizerEl.getAttribute("aria-valuenow"),
+                    hasCompactRail: sidebarEl.classList.contains("compact-rail"),
+                };
+                resizerEl.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+
+                // Nested task-list 24px step offsets, multi-line hanging indent, & WYSIWYG round-trip
+                const mdBody = document.querySelector(".markdown-body");
+                const mdLeft = Math.round(mdBody.getBoundingClientRect().left);
+                const taskCheckboxOffsets = [...mdBody.querySelectorAll("input.task-list-item-checkbox")]
+                    .map((cb) => Math.round(cb.getBoundingClientRect().left) - mdLeft);
+                const lineRects = [...document.getElementById("task-item-label-0").getClientRects()];
+                const taskWrappedLineOffsets = lineRects.slice(0, 2).map((r) => Math.round(r.left) - mdLeft);
+
+                document.querySelector(".doc-title").click();
+                await waitFor(() => Boolean(document.getElementById("wysiwyg-editor-surface")), "enter overview edit");
+                const editorSurface = document.getElementById("wysiwyg-editor-surface");
+                const editorCb0 = editorSurface.querySelector("input.task-list-item-checkbox");
+                editorCb0.checked = true;
+                editorCb0.dispatchEvent(new Event("change", { bubbles: true }));
+                const { serializeEditableDomToMarkdown } = await import("/assets/viewer-editor.mjs");
+                const wysiwygRoundTripMd = serializeEditableDomToMarkdown(editorSurface.innerHTML);
+                document.getElementById("cancel-edit-btn").click();
+                await waitFor(() => !document.getElementById("wysiwyg-editor-surface"), "cancel overview edit");
+
                 document.getElementById("nav-decisions-btn").click();
                 await waitFor(() => document.querySelector('button.feed-card[data-select-kind="decision"]'), "decisions list");
                 const card = document.querySelector('button.feed-card[data-select-kind="decision"]');
@@ -5994,6 +6040,11 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     rowAddSvgSize: [Math.round(rowAddSvgRect.width), Math.round(rowAddSvgRect.height)],
                     rowMoreSvgSize: [Math.round(rowMoreSvgRect.width), Math.round(rowMoreSvgRect.height)],
                     starredToPagesGap,
+                    clampedSidebarState,
+                    taskCheckboxOffsets,
+                    taskWrappedLineCount: lineRects.length,
+                    taskWrappedLineOffsets,
+                    wysiwygRoundTripMd,
                     listBadgeText,
                     listEntriesText,
                     detailHeaderBadge,
@@ -6018,6 +6069,16 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     assert.deepEqual(ui.rowAddSvgSize, [16, 16]);
     assert.deepEqual(ui.rowMoreSvgSize, [16, 16]);
     assert.equal(ui.starredToPagesGap, 16);
+    assert.deepEqual(ui.clampedSidebarState, {
+        cssVar: "200px",
+        width: 200,
+        ariaNow: "200",
+        hasCompactRail: false,
+    });
+    assert.deepEqual(ui.taskCheckboxOffsets, [0, 24, 48, 72]);
+    assert.ok(ui.taskWrappedLineCount >= 2);
+    assert.deepEqual(ui.taskWrappedLineOffsets, [24, 24]);
+    assert.match(ui.wysiwygRoundTripMd, /^- \[x\] Level 0 task[\s\S]*\n  - \[x\] Level 1 nested task\n    - \[ \] Level 2 nested task\n      - \[ \] Level 3 nested task/m);
     assert.equal(ui.listBadgeText, "Reopened");
     assert.equal(ui.listEntriesText, "3 entries");
     assert.equal(ui.detailHeaderBadge, "Reopened");
