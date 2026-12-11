@@ -145,6 +145,45 @@ Run `codex mcp list` to check that `noodles-remote` shows `Bearer token`.
 Pi uses manual configuration through a community adapter. See
 [Pi setup](docs/pi.md).
 
+## Troubleshooting
+
+A missing token and a token without the Noodles scope fail differently.
+Agents: work out which case applies before suggesting a fix, and never ask
+for or print a token in chat.
+
+### Noodles tools are missing
+
+The server rejects requests without a token (HTTP 401), so its tools don't
+appear. Supply a token for your host, then restart it:
+
+- **Claude Code:** run `/plugin configure noodles@github-noodles`.
+- **Codex:** set `GITHUB_PAT` in the terminal you start Codex from, as in
+  [Codex](#codex). It isn't shared between terminal windows.
+- **Copilot CLI and Copilot App:** follow [Authorization](#authorization).
+
+### Noodles tools fail with 403 or "Resource not accessible"
+
+The token connects but lacks the `write:noodles` scope. Check the scopes of
+your `gh` login. This prints a masked token, so it's safe to run in the
+harness with `!` where supported:
+
+```sh
+! gh auth status --hostname github.com
+```
+
+Agents: if `Token scopes:` doesn't include `write:noodles`, give the user
+this command to run in a separate terminal, because it opens a browser
+prompt:
+
+```sh
+gh auth refresh --hostname github.com --scopes write:noodles
+```
+
+This replaces the `gh` token, so pass the new one to your host as in
+[Noodles tools are missing](#noodles-tools-are-missing). If you use a
+personal access token instead of `gh`, check its scopes at
+<https://github.com/settings/tokens>.
+
 ## First use
 
 Paste a Noodle URL and describe the task.
