@@ -217,6 +217,10 @@ test("personal targets preserve their owner type across saved target restoration
     const path = join(await workspace(t), "target.json");
     await createTargetStore(path, "session-a").select(`${legacyPersonalUrl}/documents/${docId}`);
     assert.deepEqual(await createTargetStore(path, "session-a").read(), target);
+    const optionsPath = join(await workspace(t), "target-options.json");
+    const viaOptions = await createTargetStore(optionsPath, "session-a").select(`${normalizedPersonalUrl}/documents/${docId}`, { ownerType: "user" });
+    assert.deepEqual(viaOptions, target);
+    assert.deepEqual(await createTargetStore(optionsPath, "session-a").read(), target);
 });
 
 test("neutral targets stay URL-based in source and prompt context after restoration", async (t) => {
@@ -6533,6 +6537,7 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
         createCanvas: (c) => c,
         CanvasError,
         getSession: () => rehydrateSession,
+        apiClient: {},
         startServer: async (opts) => {
             const srv = await startNoodleCanvasServer(opts);
             trackedRehydrateServers.push(srv);

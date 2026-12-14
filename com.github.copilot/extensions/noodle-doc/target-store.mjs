@@ -212,7 +212,7 @@ export function createTargetStore(path, sessionId) {
 
     return {
         read,
-        select: (url) => enqueue(() => select(url)),
+        select: (url, options) => enqueue(() => select(url, options)),
         readPanels: () => enqueue(() => readPanels()),
         savePanel: (instanceId, panelState) => enqueue(() => savePanel(instanceId, panelState)),
         removePanel: (instanceId) => enqueue(() => removePanel(instanceId)),
