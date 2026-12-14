@@ -123,10 +123,21 @@ missing from your `PATH`, say so. Otherwise install it with approval:
 - **Linux:** have them open <https://cli.github.com> and follow the
   instructions for their distribution.
 
-Then have them run
-`gh auth login --hostname github.com --web --scopes write:noodles` in
-their terminal to sign in through the browser, and continue with the
-GitHub CLI setup for your host.
+Then sign them in without a terminal. Request approval to run
+`gh auth login --hostname github.com --web --git-protocol https --scopes write:noodles`
+yourself (use `gh auth refresh --hostname github.com --scopes write:noodles`
+if they're already signed in without the scope). Without a terminal, it
+prints a one-time code and <https://github.com/login/device>, then waits
+until the user approves. Keep it running, in the background if your host
+would otherwise block until it exits. Send the user the code and the
+link, open the link for them (`open` on macOS, `start` on Windows), and
+tell them to enter the code and approve. The code only works for this
+sign-in and isn't a token, so it's safe to show. When the command exits,
+continue with the GitHub CLI setup for your host.
+
+If you can't keep the command running, on macOS write it to a temporary
+`.command` file and `open` it, which runs it in a new Terminal window.
+Otherwise, give them the command to run in a terminal.
 
 **Option 2:** send this, replacing the last step with your host's steps
 for entering the token, numbered and copied in full (for example, steps
