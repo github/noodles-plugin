@@ -74,17 +74,17 @@ only if it supports the required authentication.
 
 Before any token step, finish installing the plugin and check whether
 `gh --version` works. Then ask the user how to provide a GitHub token with
-the `write:noodles` permission, and wait for their answer. Use your host's
-question or choice prompt if it's available; otherwise send the two
-options below as a short numbered list. Don't describe either option's
+the `write:noodles` permission, and wait for their answer. Use a choice
+prompt only if it waits for the answer before your turn continues, such
+as Claude Code's question prompt. Otherwise, make the two options below a
+short numbered list at the end of your message and end your turn; the
+user replies with a number. Don't describe either option's
 steps until they choose. Don't choose for them, don't assume they know
 what a token is, and never ask them to paste a token into chat.
 
 Ask only after every earlier setup command has finished and you've
-checked its result. Don't run installs in the background while the
-question is open: in some hosts, such as the ChatGPT desktop app, a
-command finishing dismisses the open question. If the user says the
-question disappeared, ask again as a numbered chat message.
+checked its result. If the user says a question disappeared, ask again as
+a numbered chat message.
 
 If `gh` works, the options are:
 
@@ -277,9 +277,11 @@ Agents in Codex, including the ChatGPT desktop app:
    (or the marketplace source the user named). Do this first, even if
    `gh` is missing, and wait for it to finish.
 2. Ask the token question under
-   [Agent-assisted setup](#agent-assisted-setup). Use the
-   `request_user_input` choice prompt if it's available; in Codex it may be
-   limited to Plan mode, so otherwise send a numbered list.
+   [Agent-assisted setup](#agent-assisted-setup) as a numbered list at
+   the end of your message. Don't use `request_user_input_async`: its
+   question card closes when your turn ends, before the user can answer.
+   The blocking `request_user_input` prompt is fine where it's available,
+   such as Plan mode.
 3. For option 1, once `gh` works and has `write:noodles`, request approval
    for the setup command below, starting from `(set +x;` if step 1 already
    installed the plugin.
