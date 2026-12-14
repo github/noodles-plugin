@@ -34,6 +34,41 @@ function safeImageSrc(rawUrl) {
     return "";
 }
 
+function normalizeNoodleWebUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return "";
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return "";
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.origin !== "https://noodles.github.com" || parsed.username || parsed.password) {
+            return "";
+        }
+        const match = /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname);
+        if (!match || !Number.isSafeInteger(Number(match[2]))) {
+            return "";
+        }
+        const [, owner, num, docSegment] = match;
+        return docSegment
+            ? `https://noodles.github.com/${owner}/${num}/documents/${encodeURIComponent(decodeURIComponent(docSegment))}`
+            : `https://noodles.github.com/${owner}/${num}`;
+    } catch {
+        return "";
+    }
+}
+
+export function resolveNoodleWebUrl(overview, { documentId = null } = {}) {
+    const baseCandidate =
+        normalizeNoodleWebUrl(overview?.noodleUrl) ||
+        normalizeNoodleWebUrl(overview?.noodle?.html_url);
+    const baseWebUrl = baseCandidate
+        ? baseCandidate.replace(/\/documents\/[^/]+$/, "")
+        : "https://noodles.github.com";
+    if (!documentId) {
+        return baseWebUrl;
+    }
+    return `${baseWebUrl}/documents/${encodeURIComponent(documentId)}`;
+}
+
 function safeClassToken(value) {
     const token = String(value ?? "").trim();
     return /^[a-zA-Z0-9_-]+$/.test(token) ? token : "";
@@ -3740,8 +3775,7 @@ function initViewerApp() {
         setMainPaneFullBleed(false);
         state.doc = null;
         state.htmlDoc = null;
-        const webUrl = overview?.noodle?.html_url || overview?.noodleUrl || "https://noodles.github.com";
-        els.externalLink.href = webUrl;
+        els.externalLink.href = resolveNoodleWebUrl(overview);
         updatePageHeaderFrame({
             title: "Decisions",
             kind: "decisions",
@@ -3755,8 +3789,7 @@ function initViewerApp() {
         setMainPaneFullBleed(false);
         state.doc = null;
         state.htmlDoc = null;
-        const webUrl = overview?.noodle?.html_url || overview?.noodleUrl || "https://noodles.github.com";
-        els.externalLink.href = webUrl;
+        els.externalLink.href = resolveNoodleWebUrl(overview);
         updatePageHeaderFrame({
             title: "Updates",
             kind: "updates",
@@ -3826,8 +3859,7 @@ function initViewerApp() {
             if (preserveScroll && state.loadedContentKey === payloadKey) return true;
             state.loadedContentKey = payloadKey;
 
-            const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
-            els.externalLink.href = `${baseNoodleWeb}/documents/${encodeURIComponent(selected.id)}`;
+            els.externalLink.href = resolveNoodleWebUrl(overview, { documentId: selected.id });
             renderSectionArticle(mergedSection);
             if (state.doc && state.unsavedDrafts.has(selected.id)) {
                 enterEditMode(state.unsavedDrafts.get(selected.id));
@@ -3848,8 +3880,7 @@ function initViewerApp() {
             state.doc = null;
             state.htmlDoc = null;
 
-            const webUrl = overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com";
-            els.externalLink.href = webUrl;
+            els.externalLink.href = resolveNoodleWebUrl(overview);
             updatePageHeaderFrame({
                 title: upd.title || "Status Update",
                 kind: "status_update",
@@ -3889,8 +3920,7 @@ function initViewerApp() {
             state.doc = null;
             state.htmlDoc = null;
 
-            const webUrl = overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com";
-            els.externalLink.href = webUrl;
+            els.externalLink.href = resolveNoodleWebUrl(overview);
             updatePageHeaderFrame({
                 title: dec.title || "Decision",
                 kind: "decision",
@@ -3925,8 +3955,7 @@ function initViewerApp() {
             setMainPaneFullBleed(false);
             state.doc = null;
             state.htmlDoc = null;
-            const webUrl = overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com";
-            els.externalLink.href = webUrl;
+            els.externalLink.href = resolveNoodleWebUrl(overview);
             const fallbackTitle = overview.noodle?.title || "Noodle / Doc";
             updatePageHeaderFrame({
                 title: fallbackTitle,
@@ -3965,10 +3994,9 @@ function initViewerApp() {
         if (preserveScroll && state.loadedContentKey === payloadKey) return true;
         state.loadedContentKey = payloadKey;
 
-        const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
-        els.externalLink.href = selected.kind === "overview"
-            ? baseNoodleWeb
-            : `${baseNoodleWeb}/documents/${encodeURIComponent(docId)}`;
+        els.externalLink.href = resolveNoodleWebUrl(overview, {
+            documentId: selected.kind === "overview" ? null : docId,
+        });
 
         renderDocumentArticle(doc, docId, result.kind, { previewUrl: result.previewUrl || "" });
         if (result.kind === "document" && state.unsavedDrafts.has(docId)) {
@@ -4358,15 +4386,10 @@ function initViewerApp() {
 
     function resolveSidebarItemWebUrl(kind, id) {
         const overview = state.overview || {};
-        const baseNoodleWeb = (overview.noodle?.html_url || overview.noodleUrl || "https://noodles.github.com").replace(/\/$/, "");
         if (kind === "overview" || (overview.noodle?.overview_document_id && id === overview.noodle.overview_document_id)) {
-            return baseNoodleWeb;
+            return resolveNoodleWebUrl(overview);
         }
-        const matched = Array.isArray(overview.docs) ? overview.docs.find((d) => d?.id === id) : null;
-        if (typeof matched?.html_url === "string" && /^https:\/\//i.test(matched.html_url)) {
-            return matched.html_url;
-        }
-        return id ? `${baseNoodleWeb}/documents/${encodeURIComponent(id)}` : baseNoodleWeb;
+        return resolveNoodleWebUrl(overview, { documentId: id || null });
     }
 
     function getSidebarElementSelector(el) {

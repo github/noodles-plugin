@@ -423,7 +423,7 @@ export function createDocCanvas({
                 properties: {
                     url: {
                         type: "string",
-                        description: "Organization or personal Noodle or Doc URL on GitHub. Omit to restore this session's saved target.",
+                        description: "Noodle or Doc URL at https://noodles.github.com/<owner>/<number> (optionally followed by /documents/<Doc ID>). Omit to restore this session's saved target.",
                     },
                 },
                 additionalProperties: false,

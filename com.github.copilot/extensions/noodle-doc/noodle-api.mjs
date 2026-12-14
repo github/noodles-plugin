@@ -28,25 +28,23 @@ export class NoodleApiError extends Error {
 }
 
 export function extractTargetCoordinates(target) {
-    const locator = target?.locator ?? {};
-    if (typeof locator.owner === "string" && Number.isSafeInteger(locator.workstream_number)) {
-        return {
-            owner: locator.owner,
-            number: locator.workstream_number,
-            ownerType: locator.owner_type === "user" ? "user" : "organization",
-            documentId: typeof locator.document_id === "string" ? locator.document_id : undefined,
-        };
+    const rawUrl = target?.noodleUrl ?? target?.locator?.url;
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
     }
-    const parsed = new URL(target.noodleUrl);
-    const match = /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)$/.exec(parsed.pathname);
-    if (!match) {
+    const match = parsed.origin === "https://noodles.github.com" && !parsed.username && !parsed.password
+        ? /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)\/?$/.exec(parsed.pathname)
+        : null;
+    if (!match || !Number.isSafeInteger(Number(match[2]))) {
         throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
     }
     return {
         owner: match[1],
         number: Number(match[2]),
-        ownerType: undefined,
-        documentId: typeof locator.document_id === "string" ? locator.document_id : undefined,
+        documentId: typeof target?.locator?.document_id === "string" ? target.locator.document_id : undefined,
     };
 }
 
@@ -363,10 +361,7 @@ export function createNoodleApiClient({
         }
     }
 
-    async function resolveOwnerType(owner, explicitOwnerType) {
-        if (explicitOwnerType === "organization" || explicitOwnerType === "user") {
-            return explicitOwnerType;
-        }
+    async function resolveOwnerType(owner) {
         const key = owner.toLowerCase();
         if (resolvedOwnerTypes.has(key)) {
             return resolvedOwnerTypes.get(key);
@@ -386,13 +381,13 @@ export function createNoodleApiClient({
 
     async function requestWorkstreamJson(target, subPath, operation, options) {
         const coords = extractTargetCoordinates(target);
-        let ownerType = await resolveOwnerType(coords.owner, coords.ownerType);
+        let ownerType = await resolveOwnerType(coords.owner);
         let basePath = workstreamBasePath(coords.owner, coords.number, ownerType);
         try {
             const data = await requestJson(`${basePath}${subPath}`, operation, options);
             return { coords, ownerType, basePath, data };
         } catch (error) {
-            if (!coords.ownerType && error instanceof NoodleApiError && error.status === 404) {
+            if (error instanceof NoodleApiError && error.status === 404) {
                 const fallbackType = ownerType === "organization" ? "user" : "organization";
                 const fallbackBasePath = workstreamBasePath(coords.owner, coords.number, fallbackType);
                 const data = await requestJson(`${fallbackBasePath}${subPath}`, operation, options);
@@ -473,7 +468,7 @@ export function createNoodleApiClient({
                     title: noodle?.title ?? `${coords.owner} / Noodle ${coords.number}`,
                     description: noodle?.description ?? null,
                     overview_document_id: noodle?.overview_document_id ?? null,
-                    html_url: noodle?.html_url ?? `https://noodles.github.com/${coords.owner}/${coords.number}`,
+                    html_url: `https://noodles.github.com/${coords.owner}/${coords.number}`,
                     updated_at: noodle?.updated_at ?? null,
                     owner: noodle?.owner ? { login: noodle.owner.login } : { login: coords.owner },
                 },
@@ -596,7 +591,7 @@ export function createNoodleApiClient({
 
         async fetchAgentParticipations(target) {
             const coords = extractTargetCoordinates(target);
-            const ownerType = await resolveOwnerType(coords.owner, coords.ownerType);
+            const ownerType = await resolveOwnerType(coords.owner);
             const basePath = workstreamBasePath(coords.owner, coords.number, ownerType);
             const agentParticipations = await requestOptionalCollection(
                 `${basePath}/agent-participations`,
@@ -865,11 +860,7 @@ export function buildActiveTarget(initialTarget, selection) {
         const updated = resolveDocContext(baseUrl);
         const coords = extractTargetCoordinates(initialTarget);
         const sectionLocator = {
-            ...(coords.ownerType ? {
-                owner: coords.owner,
-                ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
-                workstream_number: coords.number,
-            } : { url: baseUrl }),
+            url: baseUrl,
             document_id: selection.id,
         };
         return withSelectedPassage({
@@ -941,11 +932,7 @@ export function buildActiveTarget(initialTarget, selection) {
         const coords = extractTargetCoordinates(initialTarget);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
         const decisionLocator = {
-            ...(coords.ownerType ? {
-                owner: coords.owner,
-                ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
-                workstream_number: coords.number,
-            } : { url: baseUrl }),
+            url: baseUrl,
             decision_id: selection.id,
         };
         return withSelectedPassage({
