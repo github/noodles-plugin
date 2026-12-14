@@ -312,13 +312,17 @@ their task. Rules for every step:
   `codex mcp add`, or `codex mcp remove`. Never run
   `codex mcp get --json` or print `config.toml`, because both show the
   token.
-- **Approval:** run commands marked *(approval)* outside the sandbox with
-  escalated permissions, so the host shows the user an approval prompt.
-  Always request it; don't decide ahead of time that approval is
-  unavailable. If the host refuses without showing a prompt, send
-  message A and end your turn. If the user denies the prompt, stop and
-  say which step they denied.
-- **Messages:** send messages B–F word for word, filling in only the
+- **Approval:** there is no separate approval tool. Requesting escalated
+  execution *is* the approval request: run each command marked
+  *(approval)* with escalated permissions (in Codex, set
+  `sandbox_permissions` to `require_escalated` and give a one-line
+  justification), and the app shows the user the prompt. Do this
+  immediately, without first telling the user what you're about to do or
+  deciding whether approval is available. Only after the escalated call
+  returns may you conclude anything: if it was refused without the user
+  seeing a prompt, send message A; if the user denied it, say which step
+  they denied. Either way, end your turn.
+- **Messages:** send messages A–F word for word, filling in only the
   parts in angle brackets. Put nothing after them, and end your turn.
   Never ask the user to paste a token into chat.
 - **Failures:** if a command fails, send
