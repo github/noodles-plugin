@@ -46,6 +46,15 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 ### Agent-assisted setup
 
+These are the general rules. The install commands and token steps are in
+your host's section below, so read both this section and yours:
+
+- [Copilot CLI and Copilot App](#copilot-cli-and-copilot-app)
+- [Claude Code](#claude-code), including Claude Desktop's local **Code** tab
+- [Codex](#codex), including the ChatGPT desktop app and its
+  [settings steps](#chatgpt-desktop-app)
+- [Pi](#pi)
+
 Follow only the section for your host, OS, and shell. Prefer asking the
 user to **approve setup in the host** over asking them to paste commands.
 Only install or edit configuration on the machine and in the user profile
