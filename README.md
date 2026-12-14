@@ -91,20 +91,24 @@ If `gh` works, the options are:
 If it doesn't, option 1 is
 **Install the GitHub CLI and set up the token automatically**.
 
-After the user chooses, send the steps for that option in a new message,
-word for word, with every link. Don't refer to steps in an earlier message:
+After the user chooses option 1, do its steps yourself: request approval
+for each command and run it, outside the sandbox if it needs network
+access or writes outside the workspace. Don't send the user commands to
+run unless the host refused approval or a step must happen in their
+browser. After they choose option 2, send its steps in a new message, word
+for word, with every link. Don't refer to steps in an earlier message:
 some hosts hide the question after it's answered.
 
 **Option 1, `gh` works:** check that the login has the `write:noodles`
 scope, then request approval for your host's GitHub CLI setup. If the
-scope is missing, have them run
-`gh auth refresh --hostname github.com --scopes write:noodles`.
+scope is missing, refresh it with the sign-in steps below.
 
 **Option 1, `gh` missing:** If `gh` might already be installed but
 missing from your `PATH`, say so. Otherwise install it with approval:
 
 - **macOS with Homebrew** (`brew --version` works): `brew install gh`.
-- **macOS without Homebrew:** run the command below. Don't send the user
+- **macOS without Homebrew:** request approval to run the command below
+  yourself. Don't send the user
   to the macOS download on <https://cli.github.com>: it's a bare binary
   with no installer, and macOS blocks it when opened from Finder. The
   command downloads the release for the Mac's architecture, checks its
