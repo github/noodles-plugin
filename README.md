@@ -76,6 +76,12 @@ has one; otherwise send the options as a short numbered list. Don't choose
 for them, don't assume they know what a token is, and never ask them to
 paste a token into chat.
 
+Ask only after every earlier setup command has finished and you've
+checked its result. Don't run installs in the background while the
+question is open: in some hosts, such as the ChatGPT desktop app, a
+command finishing dismisses the open question. If the user says the
+question disappeared, ask again as a numbered chat message.
+
 If `gh` works, the options are:
 
 1. **Use the GitHub CLI to set up the token automatically (recommended)**
