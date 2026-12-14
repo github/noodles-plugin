@@ -53,7 +53,9 @@ the host actually uses.
 
 Check what's already configured and skip completed steps. Explain what
 will change, then use the host's approval mechanism for installation,
-credential changes, and configuration writes. Group related steps when
+credential changes, and configuration writes. To ask for approval, run the
+command so the host shows its approval prompt; don't end your turn by
+describing commands you could have requested. Group related steps when
 they can share one approval. If the sandbox blocks setup, request
 permission to run outside it if supported; don't ask the user to disable
 it. Leave browser consent, masked settings fields, and restarts to the
@@ -61,8 +63,8 @@ user. For hosted chat without local access, use the host's connector UI
 only if it supports the required authentication.
 
 Before any token step, check for `gh` with `gh --version`. If it works,
-use the GitHub CLI steps for your host. If it doesn't, don't require it.
-In one message, let the user choose how to provide a token:
+use the GitHub CLI steps for your host. If it doesn't, don't require it or
+choose for the user. In one message, let them choose how to provide a token:
 
 - **Create a token in the browser:** open
   [this classic token link](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
@@ -182,17 +184,31 @@ directory. Use `/mcp` to check the connection.
 
 ### Codex
 
+Agents in Codex, including the ChatGPT desktop app:
+
+1. Install the plugin by requesting approval for
+   `codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles`
+   (or the marketplace source the user named).
+2. If `gh` works, request approval for the setup command below, starting
+   from `(set +x;` if step 1 already installed the plugin.
+3. If it doesn't, give the token options under [Install](#install), then
+   the steps for your app: [ChatGPT desktop app](#chatgpt-desktop-app)
+   settings, or the [Codex CLI command](#without-the-github-cli). If you
+   can't tell which app you're in, include both.
+
+Saving the token in plain text in `config.toml` is the supported setup.
+Tell the user, but don't refuse because of it or switch to the
+`GITHUB_PAT` option below unless they ask for it.
+
 Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
 server. The setup command below needs the GitHub CLI installed and signed
-in (see the `gh --version` check under [Install](#install)). Without it,
-use the [ChatGPT desktop app](#chatgpt-desktop-app) settings in that app,
-or [enter a token in the Codex CLI](#without-the-github-cli). Check your
-token's scopes with the GitHub CLI steps under [Claude Code](#claude-code).
-This installs the plugin and saves your `gh` token in Codex's user
-configuration. Agents in local Codex: ask for approval to run setup on the
-same host as Codex, outside the sandbox if needed. Explain that the token
-will be stored in plain text before asking for approval. If you can't get
-approval, give the user the setup command to run in a terminal.
+in. Without it, use the [ChatGPT desktop app](#chatgpt-desktop-app)
+settings in that app, or [enter a token in the Codex CLI](#without-the-github-cli).
+Check your token's scopes with the GitHub CLI steps under
+[Claude Code](#claude-code). The command installs the plugin and saves your
+`gh` token in Codex's user configuration. Agents: run it on the same host
+as Codex, outside the sandbox if needed. If you can't get approval, give
+the user the command to run in a terminal.
 
 ```sh
 codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && (set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml")
@@ -277,10 +293,8 @@ Then:
 
 Use the same steps to replace the token later.
 
-Agents in the ChatGPT desktop app: if `gh` isn't available or you can't
-get approval to run the setup command, install the plugin with approval.
-Then give the user the token options under [Install](#install) and these
-steps in one message. Never ask for the token in chat.
+Agents in the ChatGPT desktop app: follow the steps at the start of
+[Codex](#codex). Never ask for the token in chat.
 
 ### Pi
 
