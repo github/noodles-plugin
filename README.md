@@ -275,7 +275,12 @@ Agents in Codex, including the ChatGPT desktop app:
 1. Install the plugin by requesting approval for
    `codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles`
    (or the marketplace source the user named). Do this first, even if
-   `gh` is missing, and wait for it to finish.
+   `gh` is missing, and wait for it to finish. Then run `codex mcp list`.
+   If `noodles-remote` isn't listed, request approval to run
+   `codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles`,
+   so the server exists for the token step and shows on the app's
+   **MCPs** tab. Don't remove an existing entry: it may already hold a
+   token.
 2. Ask the token question under
    [Agent-assisted setup](#agent-assisted-setup) as a numbered list at
    the end of your message. Don't use `request_user_input_async`: its
