@@ -332,9 +332,9 @@ Then:
 2. In the ChatGPT desktop app, open **Settings**. Under **Integrations**,
    select **Plugins**, then switch to the **MCPs** tab.
 3. Click the gear icon next to `noodles-remote`.
-4. Under **Headers**, add a header. Name it `Authorization`. For its
-   value, type `Bearer`, a space, and then paste your token, like
-   `Bearer ghp_xxxxxxxxxxxx`. Click **Save**.
+4. Under **Headers**, add a header. Name it `Authorization`. Set its
+   value to `Bearer YOUR_TOKEN`: the word `Bearer`, a space, and then the
+   token you copied in place of `YOUR_TOKEN`. Click **Save**.
 5. Still on the **MCPs** tab, turn `noodles-remote` off and back on, then
    click the refresh icon that appears to reload it.
 
