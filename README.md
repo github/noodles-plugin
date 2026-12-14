@@ -64,18 +64,30 @@ only if it supports the required authentication.
 
 Before any token step, check for `gh` with `gh --version`. If it works,
 use the GitHub CLI steps for your host. If it doesn't, don't require it or
-choose for the user. In one message, let them choose how to provide a token:
+choose for the user. Send this message, replacing the last line with your
+host's numbered token steps copied in full, then wait for their choice:
 
-- **Create a token in the browser:** open
-  [this classic token link](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
-  (`write:noodles` is preselected; also select `repo` for linked private
-  issues or pull requests), then enter it where your host's section says.
-- **Use a token they already have** with `write:noodles`, entered the same
-  way.
-- **Install the [GitHub CLI](https://cli.github.com)** and use the GitHub
-  CLI steps. If `gh` might be installed but missing from your `PATH`, say so.
+> The GitHub CLI (`gh`) isn't available here, so I can't get a token for
+> you automatically. Choose how to provide one:
+>
+> 1. **Install the GitHub CLI.** I'll ask you to approve installing it
+>    (`brew install gh` on macOS with Homebrew,
+>    `winget install --id GitHub.cli` on Windows, or see
+>    <https://cli.github.com>). Then run
+>    `gh auth login --hostname github.com --web --scopes write:noodles` in
+>    your terminal to sign in through your browser, and I'll finish setup.
+>    If you already have `gh`, it may just be missing from my `PATH`.
+> 2. **Create a token in your browser.** Open
+>    <https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles>
+>    (`write:noodles` is already selected; also select `repo` if you need
+>    linked private issues or pull requests), click **Generate token**, and
+>    copy it.
+> 3. **Use a token you already have** that includes `write:noodles`.
+>
+> For 2 or 3, enter the token here, not in chat: *(your host's steps)*
 
-Then give the token steps for your host.
+If they choose option 1, request approval to install `gh`, then continue
+with the GitHub CLI steps after they sign in.
 
 Never ask for or print a token in chat. Only use `gh auth token` inside a
 command that passes it to the host without exposing it in output, logs, or
@@ -191,9 +203,10 @@ Agents in Codex, including the ChatGPT desktop app:
    (or the marketplace source the user named).
 2. If `gh` works, request approval for the setup command below, starting
    from `(set +x;` if step 1 already installed the plugin.
-3. If it doesn't, give the token options under [Install](#install), then
-   the steps for your app: [ChatGPT desktop app](#chatgpt-desktop-app)
-   settings, or the [Codex CLI command](#without-the-github-cli). If you
+3. If it doesn't, send the token-choice message under
+   [Agent-assisted setup](#agent-assisted-setup). For the host steps, copy
+   steps 2–5 of [ChatGPT desktop app](#chatgpt-desktop-app) in the app, or
+   the [Codex CLI command](#without-the-github-cli) in the CLI. If you
    can't tell which app you're in, include both.
 
 Saving the token in plain text in `config.toml` is the supported setup.
