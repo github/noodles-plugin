@@ -100,14 +100,30 @@ scope, then request approval for your host's GitHub CLI setup. If the
 scope is missing, have them run
 `gh auth refresh --hostname github.com --scopes write:noodles`.
 
-**Option 1, `gh` missing:** check for a package manager. On macOS, if
-`brew --version` works, request approval to run `brew install gh`. On
-Windows, if `winget --version` works, request approval to run
-`winget install --id GitHub.cli`. Otherwise, have them open
-<https://cli.github.com>, click the download for their OS (such as
-**Download for macOS** or **Download for Windows**), and run the
-installer. If `gh` might already be installed but missing from your
-`PATH`, say so. Then have them run
+**Option 1, `gh` missing:** If `gh` might already be installed but
+missing from your `PATH`, say so. Otherwise install it with approval:
+
+- **macOS with Homebrew** (`brew --version` works): `brew install gh`.
+- **macOS without Homebrew:** run the command below. Don't send the user
+  to the macOS download on <https://cli.github.com>: it's a bare binary
+  with no installer, and macOS blocks it when opened from Finder. The
+  command downloads the release for the Mac's architecture, checks its
+  checksum, and installs `gh` in `~/.local/bin`:
+
+  ```sh
+  (set -e; v="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)"; [ -n "$v" ]; a="$(uname -m)"; [ "$a" = x86_64 ] && a=amd64; f="gh_${v}_macOS_${a}.zip"; d="$(mktemp -d)"; cd "$d"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/$f"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/gh_${v}_checksums.txt"; grep " $f\$" "gh_${v}_checksums.txt" | shasum -a 256 -c -; unzip -q "$f"; mkdir -p "$HOME/.local/bin"; cp "${f%.zip}/bin/gh" "$HOME/.local/bin/gh"; chmod +x "$HOME/.local/bin/gh"; "$HOME/.local/bin/gh" --version)
+  ```
+
+  If `~/.local/bin` isn't on the `PATH`, use `~/.local/bin/gh` in place
+  of `gh` in every later command, including the sign-in and setup
+  commands.
+- **Windows:** if `winget --version` works, `winget install --id GitHub.cli`.
+  Otherwise, have them open <https://cli.github.com>, click
+  **Download for Windows**, and run the installer.
+- **Linux:** have them open <https://cli.github.com> and follow the
+  instructions for their distribution.
+
+Then have them run
 `gh auth login --hostname github.com --web --scopes write:noodles` in
 their terminal to sign in through the browser, and continue with the
 GitHub CLI setup for your host.
