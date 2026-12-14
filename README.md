@@ -51,6 +51,13 @@ user to **approve setup in the host** over asking them to paste commands.
 Only install or edit configuration on the machine and in the user profile
 the host actually uses.
 
+When Noodles is missing, set it up before the user's task, in the same
+turn. Don't end your turn by reporting which setup steps you haven't done
+yet: do the next one. Read-only checks such as `gh --version` and
+`codex mcp list` don't need approval. Your turn should end only with an
+approval prompt, the token-choice message below, or a step only the user
+can do, such as browser sign-in or a restart.
+
 Check what's already configured and skip completed steps. Explain what
 will change, then use the host's approval mechanism for installation,
 credential changes, and configuration writes. To ask for approval, run the
