@@ -36,9 +36,11 @@ export function resolveDocContext(value) {
     const ownerType = url.hostname !== "github.com" ? undefined
         : url.pathname.startsWith("/orgs/") ? "organization"
         : url.pathname.startsWith("/users/") ? "user" : undefined;
-    const noodleUrl = ownerType
-        ? `https://github.com/${ownerType === "user" ? "users" : "orgs"}/${owner}/planning/workstreams/${number}`
-        : `https://github.com/planning-tracking/noodles/${owner}/${number}`;
+    const noodleUrl = url.hostname === "noodles.github.com"
+        ? `https://noodles.github.com/${owner}/${number}`
+        : ownerType
+            ? `https://github.com/${ownerType === "user" ? "users" : "orgs"}/${owner}/planning/workstreams/${number}`
+            : `https://github.com/planning-tracking/noodles/${owner}/${number}`;
     const locator = {
         ...(ownerType ? {
             owner,

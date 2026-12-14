@@ -37,9 +37,22 @@ export function extractTargetCoordinates(target) {
             documentId: typeof locator.document_id === "string" ? locator.document_id : undefined,
         };
     }
-    const parsed = new URL(target.noodleUrl);
-    const match = /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)$/.exec(parsed.pathname);
-    if (!match) {
+    const rawUrl = target?.noodleUrl ?? locator.url;
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
+    }
+    if (parsed.username || parsed.password) {
+        throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
+    }
+    const match = parsed.origin === "https://noodles.github.com"
+        ? /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)\/?$/.exec(parsed.pathname)
+        : parsed.origin === "https://github.com"
+            ? /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)\/?$/.exec(parsed.pathname)
+            : null;
+    if (!match || !Number.isSafeInteger(Number(match[2]))) {
         throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
     }
     return {
@@ -473,7 +486,17 @@ export function createNoodleApiClient({
                     title: noodle?.title ?? `${coords.owner} / Noodle ${coords.number}`,
                     description: noodle?.description ?? null,
                     overview_document_id: noodle?.overview_document_id ?? null,
-                    html_url: noodle?.html_url ?? `https://noodles.github.com/${coords.owner}/${coords.number}`,
+                    html_url: (() => {
+                        if (typeof noodle?.html_url !== "string") return "";
+                        const trimmed = noodle.html_url.trim();
+                        if (!trimmed) return "";
+                        try {
+                            const parsed = new URL(trimmed);
+                            return parsed.protocol === "https:" && !parsed.username && !parsed.password ? trimmed : "";
+                        } catch {
+                            return "";
+                        }
+                    })() || `https://noodles.github.com/${coords.owner}/${coords.number}`,
                     updated_at: noodle?.updated_at ?? null,
                     owner: noodle?.owner ? { login: noodle.owner.login } : { login: coords.owner },
                 },

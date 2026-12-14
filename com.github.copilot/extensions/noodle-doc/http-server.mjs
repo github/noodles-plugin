@@ -267,16 +267,34 @@ export async function startNoodleCanvasServer({
         {
             match: (p) => p === "/api/noodle",
             methods: {
-                GET: async () => ({
-                    status: 200,
-                    payload: {
-                        ...(await apiClient.fetchNoodleOverview(currentTarget)),
-                        targetUrl: currentTarget.url,
-                        noodleUrl: currentTarget.noodleUrl,
-                        requestedDocumentId: extractTargetCoordinates(currentTarget).documentId ?? null,
-                        activeSelection,
-                    },
-                }),
+                GET: async () => {
+                    const requestTarget = currentTarget;
+                    try {
+                        return {
+                            status: 200,
+                            payload: {
+                                ...(await apiClient.fetchNoodleOverview(requestTarget)),
+                                targetUrl: requestTarget.url,
+                                noodleUrl: requestTarget.noodleUrl,
+                                requestedDocumentId: extractTargetCoordinates(requestTarget).documentId ?? null,
+                                activeSelection,
+                            },
+                        };
+                    } catch (error) {
+                        const status = error instanceof NoodleApiError ? error.status : 500;
+                        const message = error instanceof NoodleApiError
+                            ? error.message
+                            : "Unexpected error while loading Noodle content.";
+                        return {
+                            status,
+                            payload: {
+                                error: message,
+                                targetUrl: requestTarget?.url ?? "",
+                                noodleUrl: requestTarget?.noodleUrl ?? "",
+                            },
+                        };
+                    }
+                },
             },
         },
         {
