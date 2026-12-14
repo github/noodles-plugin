@@ -310,7 +310,7 @@ as Codex, outside the sandbox if needed. If you can't get approval, give
 the user the command to run in a terminal.
 
 ```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && (set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml")
+codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && (set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml")
 ```
 
 On Windows, use Git Bash, not PowerShell, for this command. Verify that
@@ -358,7 +358,7 @@ terminal. It asks for the token without showing it and saves it in
 `config.toml`:
 
 ```sh
-(set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && printf 'GitHub token: ' && IFS= read -rs t && echo && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
+(set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && printf 'GitHub token: ' && IFS= read -rs t && echo && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
 ```
 
 Agents: this command reads from the keyboard, so you can't run it for the
@@ -456,14 +456,14 @@ If the token is saved in `config.toml`, this refreshes the scope, saves the
 new token, and continues the conversation in a new session:
 
 ```sh
-gh auth refresh --hostname github.com --scopes write:noodles && (umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
+gh auth refresh --hostname github.com --scopes write:noodles && (set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
 ```
 
 If they use `GITHUB_PAT`, this refreshes the scope and continues the
 conversation with the new token, without changing Codex's config:
 
 ```sh
-gh auth refresh --hostname github.com --scopes write:noodles && (t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && GITHUB_PAT="$t" codex --no-daemon fork --last "continue")
+gh auth refresh --hostname github.com --scopes write:noodles && (set +x; t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && GITHUB_PAT="$t" codex --no-daemon fork --last "continue")
 ```
 
 If the scope is already listed, Codex still has an old token: give the
