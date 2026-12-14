@@ -74,7 +74,10 @@ Check what's already configured and skip completed steps. Explain what
 will change, then use the host's approval mechanism for installation,
 credential changes, and configuration writes. To ask for approval, run the
 command so the host shows its approval prompt; don't end your turn by
-describing commands you could have requested. Group related steps when
+describing commands you could have requested. Don't assume approval is
+unavailable: request it (in Codex, by running the command with escalated
+sandbox permissions) and treat it as unavailable only if the host rejects
+the request or says approvals are off. Group related steps when
 they can share one approval. If the sandbox blocks setup, request
 permission to run outside it if supported; don't ask the user to disable
 it. Leave browser consent, masked settings fields, and restarts to the
@@ -186,8 +189,11 @@ can't update that credential. Don't silently switch credential sources.
 
 If approval, local access, or interactive sign-in isn't available, explain
 what's blocked and give the remaining commands and clicks in one message,
-including how to restart. Don't ask the user to redo successful steps or
-just send them a link to this README.
+including how to restart. If approvals are off, say the user can turn them
+on in the host's approval or permission setting and ask again. Copy each
+command in full, with the user's marketplace source filled in. Don't ask
+the user to redo successful steps, summarize the steps, or just send them
+a link to this README.
 
 ### Copilot CLI and Copilot App
 
