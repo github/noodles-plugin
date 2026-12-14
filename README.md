@@ -151,6 +151,13 @@ tell them to enter the code and approve. The code only works for this
 sign-in and isn't a token, so it's safe to show. When the command exits,
 continue with the GitHub CLI setup for your host.
 
+One sign-in is enough: `--scopes write:noodles` already requests the
+scope, so don't follow `gh auth login` with `gh auth refresh`. Refresh only
+if a scope check that succeeded shows `write:noodles` missing. If the
+check itself fails, for example with a DNS or network error in the
+sandbox, rerun the same check outside the sandbox instead of signing in
+again.
+
 If you can't keep the command running, on macOS write it to a temporary
 `.command` file and `open` it, which runs it in a new Terminal window.
 Otherwise, give them the command to run in a terminal.
@@ -298,7 +305,14 @@ Agents in Codex, including the ChatGPT desktop app:
    such as Plan mode.
 3. For option 1, once `gh` works and has `write:noodles`, request approval
    for the setup command below, starting from `(set +x;` if step 1 already
-   installed the plugin.
+   installed the plugin. Change `config.toml` only with that command. It
+   replaces any existing `noodles-remote` entry, so it's safe to run again.
+   Don't edit the file any other way (no edit tool, `sed`, `echo`, or
+   `>>`), and don't run `codex mcp add` after it. If it fails, stop and
+   tell the user what failed instead of retrying it another way. If a
+   `codex` command reports a `duplicate key` in `config.toml`, request
+   approval for the repair command under
+   [Troubleshooting](#troubleshooting).
 4. For option 2, fill in the host steps with steps 2–5 of
    [ChatGPT desktop app](#chatgpt-desktop-app) in the app, or the
    [Codex CLI command](#without-the-github-cli) in the CLI. If you can't
@@ -480,6 +494,23 @@ matching command without the `gh auth refresh ... &&` part.
 
 If you use a personal access token instead of `gh`, check its scopes at
 <https://github.com/settings/tokens>.
+
+### Codex reports a duplicate key in `config.toml`
+
+If a `codex` command fails with `duplicate key` at
+`[mcp_servers.noodles-remote]`, `config.toml` has more than one
+`noodles-remote` entry, and every `codex` command fails until it's fixed.
+This keeps the last entry, which holds the newest token, removes the
+others, and saves the old file as `config.toml.bak`. It prints only the
+section names, not their values:
+
+```sh
+f="${CODEX_HOME:-$HOME/.codex}/config.toml"; cp -p "$f" "$f.bak" && awk -v n="$(grep -Ec '^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$' "$f")" '/^[[:space:]]*\[/{if($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$/)k++; s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/) && k<n} !s' "$f.bak" > "$f.tmp" && mv "$f.tmp" "$f" && chmod 600 "$f" && grep -n '^[[:space:]]*\[' "$f"
+```
+
+Once `codex mcp list` works again, delete the backup, which also holds the
+token: `rm "${CODEX_HOME:-$HOME/.codex}/config.toml.bak"`. Then reload
+`noodles-remote` as in step 5 of [ChatGPT desktop app](#chatgpt-desktop-app).
 
 ## First use
 
