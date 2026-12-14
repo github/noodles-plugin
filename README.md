@@ -69,12 +69,13 @@ it. Leave browser consent, masked settings fields, and restarts to the
 user. For hosted chat without local access, use the host's connector UI
 only if it supports the required authentication.
 
-Before any token step, check whether `gh --version` works. Then ask the
-user how to provide a GitHub token with the `write:noodles` permission,
-and wait for their answer. Use your host's question or choice prompt if it
-has one; otherwise send the options as a short numbered list. Don't choose
-for them, don't assume they know what a token is, and never ask them to
-paste a token into chat.
+Before any token step, finish installing the plugin and check whether
+`gh --version` works. Then ask the user how to provide a GitHub token with
+the `write:noodles` permission, and wait for their answer. Use your host's
+question or choice prompt if it's available; otherwise send the two
+options below as a short numbered list. Don't describe either option's
+steps until they choose. Don't choose for them, don't assume they know
+what a token is, and never ask them to paste a token into chat.
 
 Ask only after every earlier setup command has finished and you've
 checked its result. Don't run installs in the background while the
@@ -239,9 +240,12 @@ Agents in Codex, including the ChatGPT desktop app:
 
 1. Install the plugin by requesting approval for
    `codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles`
-   (or the marketplace source the user named).
+   (or the marketplace source the user named). Do this first, even if
+   `gh` is missing, and wait for it to finish.
 2. Ask the token question under
-   [Agent-assisted setup](#agent-assisted-setup).
+   [Agent-assisted setup](#agent-assisted-setup). Use the
+   `request_user_input` choice prompt if it's available; in Codex it may be
+   limited to Plan mode, so otherwise send a numbered list.
 3. For option 1, once `gh` works and has `write:noodles`, request approval
    for the setup command below, starting from `(set +x;` if step 1 already
    installed the plugin.
