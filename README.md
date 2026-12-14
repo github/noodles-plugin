@@ -79,9 +79,9 @@ will change, then use the host's approval mechanism for installation,
 credential changes, and configuration writes. To ask for approval, run the
 command so the host shows its approval prompt; don't end your turn by
 describing commands you could have requested. Don't assume approval is
-unavailable: request it (in Codex, by running the command with escalated
-sandbox permissions) and treat it as unavailable only if the host rejects
-the request or says approvals are off. Group related steps when
+unavailable: request it the way your host does, and treat it as
+unavailable only if the host rejects the request or says approvals are
+off. Group related steps when
 they can share one approval. If the sandbox blocks setup, request
 permission to run outside it if supported; don't ask the user to disable
 it. Leave browser consent, masked settings fields, and restarts to the
