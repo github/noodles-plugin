@@ -302,8 +302,14 @@ Agents in Codex, including the ChatGPT desktop app: follow the
 
 #### Codex agent runbook
 
-Do these steps in order, in the same turn as the user's request, before
-their task. Rules for every step:
+Before running anything, read this whole runbook, from here to
+**End of the Codex agent runbook**. It's about 150 lines, so don't read
+only part of it. Do these steps in order, in the same turn as the user's
+request, before their task. Run only the commands in this runbook. Other
+commands in this README, such as the scope checks under
+[Troubleshooting](#troubleshooting), aren't part of setup.
+
+Rules for every step:
 
 - **Commands:** run each command exactly as written. The only change you
   may make is replacing `SOURCE` with the marketplace source the user
@@ -338,13 +344,19 @@ their task. Rules for every step:
 codex mcp list 2>&1 | grep -E 'noodles-remote|duplicate key|rror'; gh="$(command -v gh || ls "$HOME/.local/bin/gh" 2>/dev/null)"; echo "gh: ${gh:-missing}"; uname -s
 ```
 
-- Output mentions `duplicate key`: go to step 6.
-- The `noodles-remote` row ends with `Bearer token`: if the Noodles tools
-  are available in this chat, setup is done, so do the user's task. If
-  they aren't, send message F.
-- The `noodles-remote` row is missing: go to step 2.
-- Otherwise, if the user hasn't answered message B yet, send message B.
-  If they replied `1`, go to step 3. If they replied `2`, send message E.
+Use the first rule that matches:
+
+1. Output mentions `duplicate key`: go to step 6.
+2. There's no `noodles-remote` row: go to step 2. Don't send message B
+   yet.
+3. The `noodles-remote` row ends with `Bearer token`: if the Noodles tools
+   are available in this chat, setup is done, so do the user's task. If
+   they aren't, send message F.
+4. The user hasn't answered message B yet: send message B.
+5. They replied `1`: go to step 3. Steps 3–5 handle every GitHub CLI
+   state, including not signed in, an expired or revoked login, and a
+   missing scope, so don't check `gh` any other way.
+6. They replied `2`: send message E.
 
 **Step 2. Install the plugin** *(approval)*. When it finishes, go back to
 step 1:
@@ -441,6 +453,8 @@ f="${CODEX_HOME:-$HOME/.codex}/config.toml"; cp -p "$f" "$f.bak" && awk -v n="$(
 
   In the Codex CLI, tell the user to run
   `codex --no-daemon fork --last "continue"` in a terminal instead.
+
+**End of the Codex agent runbook.**
 
 Saving the token in plain text in `config.toml` is the supported setup.
 Tell the user, but don't refuse because of it or switch to the
