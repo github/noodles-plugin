@@ -55,7 +55,7 @@ When Noodles is missing, set it up before the user's task, in the same
 turn. Don't end your turn by reporting which setup steps you haven't done
 yet: do the next one. Read-only checks such as `gh --version` and
 `codex mcp list` don't need approval. Your turn should end only with an
-approval prompt, the token-choice message below, or a step only the user
+approval prompt, the token question below, or a step only the user
 can do, such as browser sign-in or a restart.
 
 Check what's already configured and skip completed steps. Explain what
@@ -69,64 +69,58 @@ it. Leave browser consent, masked settings fields, and restarts to the
 user. For hosted chat without local access, use the host's connector UI
 only if it supports the required authentication.
 
-Before any token step, check whether `gh --version` works, then send the
-token-choice message below and wait for the user's choice. Send it as an
-ordinary chat message, word for word, with every link and step. Don't
-summarize it, shorten it, or turn it into a multiple-choice prompt, which
-drops the links and steps. Don't assume the user knows what a token is or
-where settings are. Don't choose for them, and never ask them to paste a
-token into chat.
+Before any token step, check whether `gh --version` works. Then ask the
+user how to provide a GitHub token with the `write:noodles` permission,
+and wait for their answer. Use your host's question or choice prompt if it
+has one; otherwise send the options as a short numbered list. Don't choose
+for them, don't assume they know what a token is, and never ask them to
+paste a token into chat.
 
-The message starts:
+If `gh` works, the options are:
 
-> To connect Noodles, I need a GitHub token with the `write:noodles`
-> permission. Choose one of these options and reply with its number.
+1. **Use the GitHub CLI to set up the token automatically (recommended)**
+2. **Create a token in your browser and enter it in settings**
 
-If `gh` works, option 1 is:
+If it doesn't, option 1 is
+**Install the GitHub CLI and set up the token automatically**.
 
-> 1. **Use the GitHub CLI to set up the token automatically
->    (recommended).** I'll check that your `gh` login has the
->    `write:noodles` scope and ask you to approve saving it to the Noodles
->    configuration.
+After the user chooses, send the steps for that option in a new message,
+word for word, with every link. Don't refer to steps in an earlier message:
+some hosts hide the question after it's answered.
 
-If it doesn't, option 1 is:
+**Option 1, `gh` works:** check that the login has the `write:noodles`
+scope, then request approval for your host's GitHub CLI setup. If the
+scope is missing, have them run
+`gh auth refresh --hostname github.com --scopes write:noodles`.
 
-> 1. **Install the GitHub CLI and set up the token automatically.** I'll
->    help you install it. Then you'll sign in through your browser, and
->    I'll finish setup.
-
-Option 2 is always included, followed by your host's steps for entering
-the token, numbered and copied in full (for example, steps 2–5 of
-[ChatGPT desktop app](#chatgpt-desktop-app)):
-
-> 2. **Create a token in your browser and enter it in settings.**
->    1. Open
->       <https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles>.
->       Sign in to GitHub if asked. The `write:noodles` box is already
->       checked. Also check `repo` if you need linked private issues or
->       pull requests.
->    2. Scroll down, click **Generate token**, and copy the token it
->       shows. GitHub shows it only once.
->    3. *(your host's steps for entering the token)*
->
->    Don't paste the token into this chat.
-
-If they choose option 1 and `gh` isn't installed, check for a package
-manager. On macOS, if `brew --version` works, request approval to run
-`brew install gh`. On Windows, if `winget --version` works, request
-approval to run `winget install --id GitHub.cli`. Otherwise, have them
-open <https://cli.github.com>, click the download for their OS (such as
+**Option 1, `gh` missing:** check for a package manager. On macOS, if
+`brew --version` works, request approval to run `brew install gh`. On
+Windows, if `winget --version` works, request approval to run
+`winget install --id GitHub.cli`. Otherwise, have them open
+<https://cli.github.com>, click the download for their OS (such as
 **Download for macOS** or **Download for Windows**), and run the
 installer. If `gh` might already be installed but missing from your
 `PATH`, say so. Then have them run
 `gh auth login --hostname github.com --web --scopes write:noodles` in
 their terminal to sign in through the browser, and continue with the
-GitHub CLI steps for your host. If `write:noodles` is missing from an
-existing login, have them run
-`gh auth refresh --hostname github.com --scopes write:noodles`.
+GitHub CLI setup for your host.
 
-If they choose option 2, wait for them to say they've saved the token,
-then continue setup.
+**Option 2:** send this, replacing the last step with your host's steps
+for entering the token, numbered and copied in full (for example, steps
+2–5 of [ChatGPT desktop app](#chatgpt-desktop-app)):
+
+> 1. Open
+>    <https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles>.
+>    Sign in to GitHub if asked. The `write:noodles` box is already
+>    checked. Also check `repo` if you need linked private issues or pull
+>    requests.
+> 2. Scroll down, click **Generate token**, and copy the token it shows.
+>    GitHub shows it only once.
+> 3. *(your host's steps for entering the token)*
+>
+> Don't paste the token into this chat. Tell me when you've saved it.
+
+Then wait for them to say they've saved the token, and continue setup.
 
 Never ask for or print a token in chat. Only use `gh auth token` inside a
 command that passes it to the host without exposing it in output, logs, or
@@ -240,12 +234,12 @@ Agents in Codex, including the ChatGPT desktop app:
 1. Install the plugin by requesting approval for
    `codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles`
    (or the marketplace source the user named).
-2. Send the token-choice message under
+2. Ask the token question under
    [Agent-assisted setup](#agent-assisted-setup).
 3. For option 1, once `gh` works and has `write:noodles`, request approval
    for the setup command below, starting from `(set +x;` if step 1 already
    installed the plugin.
-4. For option 2, fill in the host steps in that message with steps 2–5 of
+4. For option 2, fill in the host steps with steps 2–5 of
    [ChatGPT desktop app](#chatgpt-desktop-app) in the app, or the
    [Codex CLI command](#without-the-github-cli) in the CLI. If you can't
    tell which app you're in, include both, labeled.
