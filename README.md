@@ -56,7 +56,10 @@ turn. Don't end your turn by reporting which setup steps you haven't done
 yet: do the next one. Read-only checks such as `gh --version` and
 `codex mcp list` don't need approval. Your turn should end only with an
 approval prompt, the token question below, or a step only the user
-can do, such as browser sign-in or a restart.
+can do, such as browser sign-in or a restart. If you can't run commands
+at all, say why (for example, a read-only or cloud session), then send
+the remaining install commands followed by the token question. Never end
+with only a status report.
 
 Check what's already configured and skip completed steps. Explain what
 will change, then use the host's approval mechanism for installation,
