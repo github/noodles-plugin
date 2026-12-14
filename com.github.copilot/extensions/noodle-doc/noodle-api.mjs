@@ -481,7 +481,7 @@ export function createNoodleApiClient({
                     title: noodle?.title ?? `${coords.owner} / Noodle ${coords.number}`,
                     description: noodle?.description ?? null,
                     overview_document_id: noodle?.overview_document_id ?? null,
-                    html_url: noodle?.html_url || `https://noodles.github.com/${coords.owner}/${coords.number}`,
+                    html_url: `https://noodles.github.com/${coords.owner}/${coords.number}`,
                     updated_at: noodle?.updated_at ?? null,
                     owner: noodle?.owner ? { login: noodle.owner.login } : { login: coords.owner },
                 },
@@ -931,7 +931,7 @@ export function buildActiveTarget(initialTarget, selection) {
         };
     }
     if (selection.kind === "updates") {
-        const updated = resolveDocContext(baseUrl);
+        const updated = withPreservedOwnerLocator(resolveDocContext(baseUrl), coords);
         return {
             ...updated,
             displayTitle: `${coords.owner} / Noodle ${coords.number} / Updates`,
@@ -942,7 +942,7 @@ export function buildActiveTarget(initialTarget, selection) {
         };
     }
     if (selection.kind === "status_update" && typeof selection.id === "string") {
-        const updated = resolveDocContext(baseUrl);
+        const updated = withPreservedOwnerLocator(resolveDocContext(baseUrl), coords);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
         return withSelectedPassage({
             ...updated,

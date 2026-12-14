@@ -198,7 +198,7 @@ test("neutral links remain neutral and explicit organization links preserve owne
     }
 });
 
-test("personal targets preserve their owner type on input and normalize saved URLs to noodles.github.com", async (t) => {
+test("personal targets preserve their owner type across saved target restoration", async (t) => {
     const legacyPersonalUrl = "https://github.com/users/example-user/planning/workstreams/42";
     const normalizedPersonalUrl = "https://noodles.github.com/example-user/42";
     const docId = "12345678-1234-1234-1234-123456789abc";
@@ -215,9 +215,8 @@ test("personal targets preserve their owner type on input and normalize saved UR
         owner: "example-user", owner_type: "user", noodle_number: 42,
     });
     const path = join(await workspace(t), "target.json");
-    const selected = await createTargetStore(path, "session-a").select(`${legacyPersonalUrl}/documents/${docId}`);
-    assert.deepEqual(selected, target);
-    assert.deepEqual(await createTargetStore(path, "session-a").read(), resolveDocContext(target.url));
+    await createTargetStore(path, "session-a").select(`${legacyPersonalUrl}/documents/${docId}`);
+    assert.deepEqual(await createTargetStore(path, "session-a").read(), target);
 });
 
 test("neutral targets stay URL-based in source and prompt context after restoration", async (t) => {
@@ -6505,6 +6504,19 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
         "https://noodles.github.com/acme/1",
     );
     assert.equal(
+        resolveNoodleWebUrl({
+            noodle: { html_url: "https://github.com/planning-tracking/noodles/acme/1" },
+            noodleUrl: "https://noodles.github.com/acme/1",
+        }),
+        "https://noodles.github.com/acme/1",
+    );
+    assert.equal(
+        resolveNoodleWebUrl({
+            noodle: { html_url: "https://github.com/orgs/acme/planning/workstreams/1" },
+        }, { documentId: docId }),
+        `https://noodles.github.com/acme/1/documents/${docId}`,
+    );
+    assert.equal(
         resolveNoodleWebUrl({ noodle: { html_url: "" }, noodleUrl: "https://noodles.github.com/acme/1?view=list#top" }, { documentId: docId }),
         `https://noodles.github.com/acme/1/documents/${docId}`,
     );
@@ -6514,6 +6526,53 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
     );
     assert.equal(resolveNoodleWebUrl(null), "https://noodles.github.com");
 
+    // Verify saved panel rehydration preserves explicit /users/ and /orgs/ ownerType alongside canonical noodles.github.com URLs
+    const rehydrateSession = { sessionId: "session-owner-rehydrate", workspacePath: await workspace(t) };
+    const trackedRehydrateServers = [];
+    const firstCanvas = createDocCanvas({
+        createCanvas: (c) => c,
+        CanvasError,
+        getSession: () => rehydrateSession,
+        startServer: async (opts) => {
+            const srv = await startNoodleCanvasServer(opts);
+            trackedRehydrateServers.push(srv);
+            return srv;
+        },
+    });
+    t.after(async () => {
+        for (const srv of trackedRehydrateServers) {
+            await srv.close().catch(() => {});
+        }
+    });
+    await firstCanvas.canvases[0].open({
+        sessionId: rehydrateSession.sessionId,
+        instanceId: "user-panel",
+        input: { url: `https://github.com/users/octo-user/planning/workstreams/7/documents/${docId}` },
+    });
+    await firstCanvas.canvases[0].open({
+        sessionId: rehydrateSession.sessionId,
+        instanceId: "org-panel",
+        input: { url: "https://github.com/orgs/acme/planning/workstreams/1" },
+    });
+    await firstCanvas.flush();
+    for (const srv of trackedRehydrateServers) {
+        await srv.close().catch(() => {});
+    }
+    const restartedHarness = harness(t, rehydrateSession);
+    await restartedHarness.rehydrateSavedPanels();
+    assert.equal(restartedHarness.source("user-panel").noodleUrl, "https://noodles.github.com/octo-user/7");
+    assert.deepEqual(restartedHarness.source("user-panel").locator, {
+        owner: "octo-user",
+        owner_type: "user",
+        workstream_number: 7,
+        document_id: docId,
+    });
+    assert.equal(restartedHarness.source("org-panel").noodleUrl, "https://noodles.github.com/acme/1");
+    assert.deepEqual(restartedHarness.source("org-panel").locator, {
+        owner: "acme",
+        workstream_number: 1,
+    });
+
     const server = await startNoodleCanvasServer({
         initialTarget: resolveDocContext(`https://noodles.github.com/acme/1/documents/${docId}`),
         apiClient: {
@@ -6521,10 +6580,23 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
                 owner: "acme",
                 number: 1,
                 ownerType: "organization",
-                // Omit html_url so the viewer exercises overview.noodleUrl fallback.
-                noodle: { id: "noodle-acme-1", number: 1, title: "Acme Plan", overview_document_id: null },
+                // Supply legacy html_url values on both Noodle and Doc to verify header and sidebar links stay on noodles.github.com.
+                noodle: {
+                    id: "noodle-acme-1",
+                    number: 1,
+                    title: "Acme Plan",
+                    overview_document_id: null,
+                    html_url: "https://github.com/planning-tracking/noodles/acme/1",
+                },
                 docs: [
-                    { id: docId, type: "document", title: "Architecture", parent_id: null, position: 0 },
+                    {
+                        id: docId,
+                        type: "document",
+                        title: "Architecture",
+                        parent_id: null,
+                        position: 0,
+                        html_url: `https://github.com/planning-tracking/noodles/acme/1/documents/${docId}`,
+                    },
                     { id: secId, type: "section", title: "Rollout", parent_id: null, position: 1 },
                 ],
                 decisions: [{ id: "dec-1", title: "Storage Engine", status: "pending" }],
@@ -6576,6 +6648,21 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
                 await waitFor(() => document.querySelector(".doc-title")?.textContent === "Architecture" && document.getElementById("sync-status")?.hidden, "doc view");
                 const docHref = document.getElementById("external-link")?.getAttribute("href");
 
+                let sidebarOpenUrl = null;
+                const origOpen = window.open;
+                window.open = (targetUrl) => {
+                    sidebarOpenUrl = targetUrl;
+                    return null;
+                };
+                try {
+                    document.querySelector(\`[data-row-menu-kind="doc"][data-row-menu-id="${docId}"]\`).click();
+                    const menu = document.getElementById("sidebar-context-menu");
+                    await waitFor(() => !menu.hidden, "doc sidebar menu");
+                    menu.querySelector('[data-menu-action="open-browser"]').click();
+                } finally {
+                    window.open = origOpen;
+                }
+
                 document.getElementById("noodle-home-btn").click();
                 await waitFor(() => document.querySelector(".doc-title")?.textContent === "Acme Plan" && document.getElementById("sync-status")?.hidden, "home view");
                 const homeHref = document.getElementById("external-link")?.getAttribute("href");
@@ -6588,13 +6675,14 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
                 await waitFor(() => document.querySelector(".doc-title")?.textContent === "Decisions", "decisions list");
                 const decisionsHref = document.getElementById("external-link")?.getAttribute("href");
 
-                return { docHref, homeHref, sectionHref, decisionsHref };
+                return { docHref, sidebarOpenUrl, homeHref, sectionHref, decisionsHref };
             })()
         `,
     }, sessionId);
     assert.equal(loadedHrefsCheck.exceptionDetails, undefined);
     assert.deepEqual(loadedHrefsCheck.result.value, {
         docHref: `https://noodles.github.com/acme/1/documents/${docId}`,
+        sidebarOpenUrl: `https://noodles.github.com/acme/1/documents/${docId}`,
         homeHref: "https://noodles.github.com/acme/1",
         sectionHref: `https://noodles.github.com/acme/1/documents/${secId}`,
         decisionsHref: "https://noodles.github.com/acme/1",

@@ -18,6 +18,15 @@ function normalizePort(value) {
     return Number.isInteger(value) && value > 0 && value <= 65535 ? value : null;
 }
 
+function normalizeOwnerType(value) {
+    return value === "organization" || value === "user" ? value : undefined;
+}
+
+function targetOwnerType(target) {
+    if (typeof target?.locator?.owner !== "string") return undefined;
+    return target.locator.owner_type === "user" ? "user" : "organization";
+}
+
 function normalizeStoredPanels(rawPanels) {
     if (!rawPanels || typeof rawPanels !== "object" || Array.isArray(rawPanels)) {
         return {};
@@ -31,16 +40,18 @@ function normalizeStoredPanels(rawPanels) {
         if (!port || !isValidCanvasToken(entry.token) || typeof entry.url !== "string") continue;
         let target;
         try {
-            target = resolveDocContext(entry.url);
+            target = resolveDocContext(entry.url, { ownerType: normalizeOwnerType(entry.ownerType) });
         } catch {
             continue;
         }
+        const ownerType = targetOwnerType(target);
         const activeSelection = entry.activeSelection && typeof entry.activeSelection === "object" && !Array.isArray(entry.activeSelection)
             ? entry.activeSelection
             : null;
         normalized[instanceId] = {
             instanceId,
             url: target.url,
+            ...(ownerType ? { ownerType } : {}),
             port,
             token: entry.token,
             ...(activeSelection ? { activeSelection } : {}),
@@ -75,17 +86,19 @@ export function createTargetStore(path, sessionId) {
         if (state?.version !== 1 || state.sessionId !== sessionId || typeof state.url !== "string") {
             throw new Error("Unsupported saved Noodle Canvas target or session mismatch. Open an explicit URL to replace it.");
         }
-        const target = resolveDocContext(state.url);
+        const target = resolveDocContext(state.url, { ownerType: normalizeOwnerType(state.ownerType) });
         const panels = normalizeStoredPanels(state.panels);
         return { state, target, panels };
     }
 
-    async function writeAtomically(url, panels, { ensureDir = true } = {}) {
+    async function writeAtomically(target, panels, { ensureDir = true } = {}) {
         const hasPanels = panels && Object.keys(panels).length > 0;
+        const ownerType = targetOwnerType(target);
         const payload = {
             version: 1,
             sessionId,
-            url,
+            url: target.url,
+            ...(ownerType ? { ownerType } : {}),
             ...(hasPanels ? { panels } : {}),
         };
         const temporaryPath = `${path}.${randomUUID()}.tmp`;
@@ -109,7 +122,7 @@ export function createTargetStore(path, sessionId) {
         return loaded?.target;
     }
 
-    async function select(url) {
+    async function select(url, options) {
         let existingPanels = {};
         if (url === undefined) {
             const loaded = await readRawState();
@@ -117,18 +130,18 @@ export function createTargetStore(path, sessionId) {
                 throw new Error("No saved Noodle Canvas target. Supply a Noodle or Doc URL for the first open.");
             }
             existingPanels = loaded.panels;
-            await writeAtomically(loaded.target.url, existingPanels);
+            await writeAtomically(loaded.target, existingPanels);
             return loaded.target;
         }
 
-        const target = resolveDocContext(url);
+        const target = resolveDocContext(url, options);
         try {
             const loaded = await readRawState();
             if (loaded) existingPanels = loaded.panels;
         } catch {
             // Explicit URL open replaces corrupt or mismatched state cleanly.
         }
-        await writeAtomically(target.url, existingPanels);
+        await writeAtomically(target, existingPanels);
         return target;
     }
 
@@ -137,7 +150,7 @@ export function createTargetStore(path, sessionId) {
         if (!loaded) return [];
         return Object.values(loaded.panels).map((entry) => ({
             ...entry,
-            target: resolveDocContext(entry.url),
+            target: resolveDocContext(entry.url, { ownerType: normalizeOwnerType(entry.ownerType) }),
             activeSelection: entry.activeSelection ?? null,
         }));
     }
@@ -146,7 +159,8 @@ export function createTargetStore(path, sessionId) {
         if (!isValidInstanceId(instanceId)) {
             throw new Error("Invalid canvas instance ID.");
         }
-        const target = resolveDocContext(panelState?.url);
+        const target = resolveDocContext(panelState?.url, { ownerType: normalizeOwnerType(panelState?.ownerType) });
+        const ownerType = targetOwnerType(target);
         const port = normalizePort(panelState?.port);
         if (!port) {
             throw new Error("Invalid canvas server port.");
@@ -158,12 +172,12 @@ export function createTargetStore(path, sessionId) {
             ? panelState.activeSelection
             : null;
 
-        let topLevelUrl = target.url;
+        let topLevelTarget = target;
         let panels = {};
         try {
             const loaded = await readRawState();
             if (loaded) {
-                topLevelUrl = loaded.target.url;
+                topLevelTarget = loaded.target;
                 panels = { ...loaded.panels };
             }
         } catch {
@@ -172,11 +186,12 @@ export function createTargetStore(path, sessionId) {
         panels[instanceId] = {
             instanceId,
             url: target.url,
+            ...(ownerType ? { ownerType } : {}),
             port,
             token: panelState.token,
             ...(activeSelection ? { activeSelection } : {}),
         };
-        await writeAtomically(topLevelUrl, panels);
+        await writeAtomically(topLevelTarget, panels);
         return panels[instanceId];
     }
 
@@ -191,7 +206,7 @@ export function createTargetStore(path, sessionId) {
         if (!loaded || !(instanceId in loaded.panels)) return false;
         const panels = { ...loaded.panels };
         delete panels[instanceId];
-        await writeAtomically(loaded.target.url, panels, { ensureDir: false });
+        await writeAtomically(loaded.target, panels, { ensureDir: false });
         return true;
     }
 

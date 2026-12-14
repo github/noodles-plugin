@@ -1,4 +1,4 @@
-export function resolveDocContext(value) {
+export function resolveDocContext(value, options = {}) {
     if (typeof value !== "string" || /[\t\r\n]/.test(value)) {
         throw new Error("Use a credential-free HTTPS GitHub Noodle or Doc URL.");
     }
@@ -33,9 +33,14 @@ export function resolveDocContext(value) {
         throw new Error("Use a Noodle URL, optionally followed by /documents/<Doc UUID>.");
     }
     const [, owner, number, documentId] = match;
-    const ownerType = url.hostname !== "github.com" ? undefined
+    const explicitOwnerType = url.hostname !== "github.com" ? undefined
         : url.pathname.startsWith("/orgs/") ? "organization"
         : url.pathname.startsWith("/users/") ? "user" : undefined;
+    const ownerType = explicitOwnerType ?? (
+        options?.ownerType === "organization" || options?.ownerType === "user"
+            ? options.ownerType
+            : undefined
+    );
     const noodleUrl = `https://noodles.github.com/${owner}/${number}`;
     const locator = {
         ...(ownerType ? {

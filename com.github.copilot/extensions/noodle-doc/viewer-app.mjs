@@ -34,7 +34,7 @@ function safeImageSrc(rawUrl) {
     return "";
 }
 
-function normalizeHttpsWebUrl(rawUrl) {
+function normalizeNoodleWebUrl(rawUrl) {
     if (typeof rawUrl !== "string") return "";
     const trimmed = rawUrl.trim();
     if (!trimmed) return "";
@@ -43,17 +43,41 @@ function normalizeHttpsWebUrl(rawUrl) {
         if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
             return "";
         }
-        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+        if (parsed.origin === "https://noodles.github.com") {
+            const match = /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname);
+            if (!match || !Number.isSafeInteger(Number(match[2]))) {
+                return "";
+            }
+            const [, owner, num, docSegment] = match;
+            return docSegment
+                ? `https://noodles.github.com/${owner}/${num}/documents/${encodeURIComponent(decodeURIComponent(docSegment))}`
+                : `https://noodles.github.com/${owner}/${num}`;
+        }
+        if (parsed.origin === "https://github.com") {
+            const match =
+                /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname) ||
+                /^\/(?:orgs|users)\/([a-zA-Z0-9-]{1,39})\/planning\/workstreams\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname);
+            if (!match || !Number.isSafeInteger(Number(match[2]))) {
+                return "";
+            }
+            const [, owner, num, docSegment] = match;
+            return docSegment
+                ? `https://noodles.github.com/${owner}/${num}/documents/${encodeURIComponent(decodeURIComponent(docSegment))}`
+                : `https://noodles.github.com/${owner}/${num}`;
+        }
+        return "";
     } catch {
         return "";
     }
 }
 
 export function resolveNoodleWebUrl(overview, { documentId = null } = {}) {
-    const baseWebUrl =
-        normalizeHttpsWebUrl(overview?.noodle?.html_url) ||
-        normalizeHttpsWebUrl(overview?.noodleUrl) ||
-        "https://noodles.github.com";
+    const baseCandidate =
+        normalizeNoodleWebUrl(overview?.noodleUrl) ||
+        normalizeNoodleWebUrl(overview?.noodle?.html_url);
+    const baseWebUrl = baseCandidate
+        ? baseCandidate.replace(/\/documents\/[^/]+$/, "")
+        : "https://noodles.github.com";
     if (!documentId) {
         return baseWebUrl;
     }
@@ -4379,11 +4403,6 @@ function initViewerApp() {
         const overview = state.overview || {};
         if (kind === "overview" || (overview.noodle?.overview_document_id && id === overview.noodle.overview_document_id)) {
             return resolveNoodleWebUrl(overview);
-        }
-        const matched = Array.isArray(overview.docs) ? overview.docs.find((d) => d?.id === id) : null;
-        const matchedHtmlUrl = normalizeHttpsWebUrl(matched?.html_url);
-        if (matchedHtmlUrl) {
-            return matchedHtmlUrl;
         }
         return resolveNoodleWebUrl(overview, { documentId: id || null });
     }
