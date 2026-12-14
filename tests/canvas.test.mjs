@@ -104,8 +104,6 @@ import {
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
 const noodleUrl = "https://noodles.github.com/example-org/42";
-const legacyPlanningNoodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
-const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
 const docUrl = `${noodleUrl}/documents/12345678-1234-1234-1234-123456789abc`;
 
 const beforeWorkspaceRemove = new WeakMap();
@@ -154,7 +152,7 @@ test("query strings and fragments are removed from the target and MCP context", 
     assert.deepEqual(resolveDocContext(`${docUrl}?view=example#heading`), resolveDocContext(docUrl));
 });
 
-test("neutral links remain neutral and explicit organization links preserve ownership", () => {
+test("noodles.github.com suffixes normalize cleanly while legacy github.com Noodle routes are rejected", () => {
     const docId = "12345678-1234-1234-1234-123456789abc";
     for (const suffix of ["", "/", "/issues", "/pulls",
         `/documents/${docId}`,
@@ -177,18 +175,15 @@ test("neutral links remain neutral and explicit organization links preserve owne
                 ...(hasDoc ? { document_id: docId } : {}),
             },
         });
-        assert.deepEqual(resolveDocContext(`${legacyPlanningNoodleUrl}${suffix}`), canonical);
-        const legacy = resolveDocContext(`${legacyNoodleUrl}${suffix}`);
-        assert.equal(legacy.noodleUrl, noodleUrl);
-        assert.equal(legacy.url, hasDoc ? `${noodleUrl}/documents/${docId}` : noodleUrl);
-        assert.deepEqual(legacy.locator, {
-            owner: "example-org", workstream_number: 42,
-            ...(hasDoc ? { document_id: docId } : {}),
-        });
-        assert.deepEqual(legacy.readArguments, hasDoc
-            ? legacy.locator
-            : { owner: "example-org", noodle_number: 42 });
-        assert.deepEqual(legacy.requiredToolInputProperties, ["owner"]);
+        for (const legacyBase of [
+            "https://github.com/planning-tracking/noodles/example-org/42",
+            "https://github.com/orgs/example-org/planning/workstreams/42",
+            "https://github.com/users/example-user/planning/workstreams/42",
+        ]) {
+            assert.throws(() => resolveDocContext(`${legacyBase}${suffix}`), {
+                message: "Use a credential-free https://noodles.github.com/<owner>/<number> URL.",
+            });
+        }
     }
     for (const owner of ["orgs", "users"]) {
         const target = resolveDocContext(`https://noodles.github.com/${owner}/42`);
@@ -198,29 +193,21 @@ test("neutral links remain neutral and explicit organization links preserve owne
     }
 });
 
-test("personal targets preserve their owner type across saved target restoration", async (t) => {
-    const legacyPersonalUrl = "https://github.com/users/example-user/planning/workstreams/42";
-    const normalizedPersonalUrl = "https://noodles.github.com/example-user/42";
+test("targets preserve URL-based context across saved target restoration", async (t) => {
+    const personalUrl = "https://noodles.github.com/example-user/42";
     const docId = "12345678-1234-1234-1234-123456789abc";
-    const target = resolveDocContext(`${legacyPersonalUrl}/documents/${docId}`);
-    assert.equal(target.noodleUrl, normalizedPersonalUrl);
-    assert.equal(target.url, `${normalizedPersonalUrl}/documents/${docId}`);
+    const target = resolveDocContext(`${personalUrl}/documents/${docId}`);
+    assert.equal(target.noodleUrl, personalUrl);
+    assert.equal(target.url, `${personalUrl}/documents/${docId}`);
     assert.deepEqual(target.locator, {
-        owner: "example-user", owner_type: "user", workstream_number: 42,
+        url: personalUrl,
         document_id: docId,
     });
     assert.deepEqual(target.readArguments, target.locator);
-    assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
-    assert.deepEqual(resolveDocContext(legacyPersonalUrl).readArguments, {
-        owner: "example-user", owner_type: "user", noodle_number: 42,
-    });
+    assert.deepEqual(target.requiredToolInputProperties, ["url"]);
     const path = join(await workspace(t), "target.json");
-    await createTargetStore(path, "session-a").select(`${legacyPersonalUrl}/documents/${docId}`);
+    await createTargetStore(path, "session-a").select(target.url);
     assert.deepEqual(await createTargetStore(path, "session-a").read(), target);
-    const optionsPath = join(await workspace(t), "target-options.json");
-    const viaOptions = await createTargetStore(optionsPath, "session-a").select(`${normalizedPersonalUrl}/documents/${docId}`, { ownerType: "user" });
-    assert.deepEqual(viaOptions, target);
-    assert.deepEqual(await createTargetStore(optionsPath, "session-a").read(), target);
 });
 
 test("neutral targets stay URL-based in source and prompt context after restoration", async (t) => {
@@ -265,14 +252,11 @@ test("short-link lookalikes and malformed paths are rejected", () => {
         "https://noodles.github.com/example-org/42/%ZZ",
         "https://noodles.github.com/example-org%2fother/42",
         "https://github.com/example-org/42",
-        "https://github.com/planning-tracking/noodles/example-org",
-        "https://github.com/planning-tracking/noodles/example-org/0",
-        "https://github.com/planning-tracking/workstreams/example-org/42",
-        "https://github.com//planning-tracking/noodles/example-user/42",
-        "https://github.com/planning-tracking//noodles/example-user/42",
+        "https://github.com/planning-tracking/noodles/example-org/42",
+        "https://github.com/orgs/example-org/planning/workstreams/42",
+        "https://github.com/users/example-user/planning/workstreams/42",
         "https://noodles.github.com//example-user/42",
-        ...[noodleUrl, legacyPlanningNoodleUrl, legacyNoodleUrl].flatMap((base) =>
-            ["/../43", "/%2e%2e/43", "/..\\43", "/documents/id%2fother"].map((suffix) => base + suffix)),
+        ...["/../43", "/%2e%2e/43", "/..\\43", "/documents/id%2fother"].map((suffix) => noodleUrl + suffix),
     ]) {
         assert.throws(() => resolveDocContext(value));
     }
@@ -280,17 +264,15 @@ test("short-link lookalikes and malformed paths are rejected", () => {
 
 test("literal tabs and newlines cannot change the selected URL coordinates", () => {
     for (const control of ["\t", "\r", "\n"]) {
-        for (const base of [noodleUrl, legacyPlanningNoodleUrl, legacyNoodleUrl]) {
-            for (const value of [
-                `${base}/.${control}./.${control}./other-org/7`,
-                `${base.slice(0, -2)}4${control}2`,
-                `${base}?view=${control}example`,
-                `${base}#${control}heading`,
-            ]) {
-                assert.throws(() => resolveDocContext(value), {
-                    message: "Use a credential-free HTTPS GitHub Noodle or Doc URL.",
-                });
-            }
+        for (const value of [
+            `${noodleUrl}/.${control}./.${control}./other-org/7`,
+            `${noodleUrl.slice(0, -2)}4${control}2`,
+            `${noodleUrl}?view=${control}example`,
+            `${noodleUrl}#${control}heading`,
+        ]) {
+            assert.throws(() => resolveDocContext(value), {
+                message: "Use a credential-free https://noodles.github.com/<owner>/<number> URL.",
+            });
         }
     }
 });
@@ -605,7 +587,7 @@ test("Noodle API requests use the runtime fetch when available and keep auth, re
         authResolver: { resolveToken: async () => "test-secret-token" },
         fetchImpl: createRuntimeFetch(() => runtimeFetch, () => assert.fail("fallback fetch must not run")),
     });
-    const target = resolveDocContext("https://github.com/orgs/example-org/planning/workstreams/42");
+    const target = resolveDocContext(noodleUrl);
     assert.equal((await client.fetchNoodleOverview(target)).noodle.title, "Roadmap");
     assert.equal((await client.fetchNoodleOverview(target)).noodle.title, "Roadmap");
     const [first, second] = sent.filter((entry) => entry.url === metadataUrl);
@@ -633,13 +615,13 @@ test("runtime fetch sends create and save requests with method, JSON content typ
         authResolver: { resolveToken: async () => "test-secret-token" },
         fetchImpl: createRuntimeFetch(() => runtimeFetch, () => assert.fail("fallback fetch must not run")),
     });
-    const target = resolveDocContext("https://github.com/orgs/example-org/planning/workstreams/42");
+    const target = resolveDocContext(noodleUrl);
     const markdown = "Café ✓ — 日本語 🍜\n";
     await client.createDoc(target, { title: "Plan ✓", markdown });
     await client.replaceNoodleDocMarkdown(target, docId, { markdown, expectedBaseSequence: 7 });
     await client.updateNoodleDocTitle(target, docId, "Résumé 🍜");
 
-    const decoded = sent.map(({ method, url, headers, body }) => ({
+    const decoded = sent.filter(({ method }) => method !== "GET").map(({ method, url, headers, body }) => ({
         method,
         path: new URL(url).pathname,
         contentType: headers.find(({ name }) => name === "Content-Type")?.value,
@@ -687,7 +669,7 @@ test("runtime fetch falls back to Node fetch when unavailable and maps transport
         }), () => assert.fail("fallback fetch must not run after a send")),
     });
     await assert.rejects(
-        client.fetchNoodleOverview(resolveDocContext("https://github.com/orgs/example-org/planning/workstreams/42")),
+        client.fetchNoodleOverview(resolveDocContext(noodleUrl)),
         (error) => error instanceof NoodleApiError && error.status === 502 && /^Network error while trying to read Noodle metadata/.test(error.message),
     );
 });
@@ -1157,9 +1139,9 @@ test("loopback server enforces token, Host/Origin checks, serves viewer HTML, an
         }
     }
 
-    const legacyDecisionsTarget = buildActiveTarget(resolveDocContext(legacyNoodleUrl), { kind: "decisions" });
-    assert.equal(legacyDecisionsTarget.readTool, "noodle_list_decisions");
-    assert.deepEqual(legacyDecisionsTarget.readArguments, { owner: "example-org", workstream_number: 42 });
+    const decisionsTarget = buildActiveTarget(resolveDocContext(noodleUrl), { kind: "decisions" });
+    assert.equal(decisionsTarget.readTool, "noodle_list_decisions");
+    assert.deepEqual(decisionsTarget.readArguments, { url: noodleUrl });
 
     for (const invalidBody of [
         { kind: "doc", id: "not-a-uuid" },
@@ -3988,7 +3970,7 @@ test("Starred pages, Section view, dotcom sidebar indentation, hidden chips, cli
     assert.equal(createInvalidExpectedTargetRes.status, 400);
 
     // Switching panel to another Noodle causes stale expectedTargetUrl to fail with 409 without calling createDoc.
-    const otherNoodleUrl = "https://github.com/planning-tracking/noodles/example-org/99";
+    const otherNoodleUrl = "https://noodles.github.com/example-org/99";
     await app.open("panel", otherNoodleUrl);
     const staleCreateRes = await fetch(`${origin}/api/docs`, {
         method: "POST",
@@ -5001,7 +4983,7 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
             id: docId,
             pageType: "document",
             title: "Stale Doc",
-            noodleUrl: "https://github.com/planning-tracking/noodles/other-org/99",
+            noodleUrl: "https://noodles.github.com/other-org/99",
             selectedPassage: passagePayload,
         }),
     });
@@ -5794,10 +5776,11 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
         },
     });
 
-    const orgTarget = resolveDocContext(legacyNoodleUrl);
+    const orgTarget = resolveDocContext(noodleUrl);
     const result = await client.fetchDecision(orgTarget, decisionId);
     assert.equal(result.entries.length, 3);
     assert.deepEqual(apiRequests, [
+        { method: "GET", pathAndQuery: "/users/example-org" },
         { method: "GET", pathAndQuery: `/orgs/example-org/workstreams/42/decisions/${decisionId}` },
         { method: "GET", pathAndQuery: `/orgs/example-org/workstreams/42/decisions/${decisionId}/sub-decisions?has_markdown=true` },
     ]);
@@ -5932,7 +5915,7 @@ test("shared /api/* route dispatcher enforces methods, Content-Type, doc-metadat
     });
     t.after(() => server.close());
 
-    const staleUrl = "https://github.com/planning-tracking/noodles/example-org/999";
+    const staleUrl = "https://noodles.github.com/example-org/999";
     const authHeaders = { [canvasTokenHeader]: server.token, "Content-Type": "application/json" };
 
     // 404 for removed/unknown routes, 405 for unsupported method, 415 for missing JSON Content-Type
@@ -6449,7 +6432,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     assert.equal(overviewFetchCount, countBeforeFocus + 1);
 });
 
-test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across REST coordinates, active selections, and Open on GitHub links", async (t) => {
+test("noodles.github.com URLs are required and preserved across REST coordinates, active selections, and viewer links", async (t) => {
     const acmeTarget = resolveDocContext("https://noodles.github.com/acme/1");
     const docId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const secId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -6458,27 +6441,18 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
     assert.deepEqual(extractTargetCoordinates(acmeTarget), {
         owner: "acme",
         number: 1,
-        ownerType: undefined,
         documentId: undefined,
     });
     assert.deepEqual(extractTargetCoordinates({ locator: { url: "https://noodles.github.com/octo-org/1", document_id: docId } }), {
         owner: "octo-org",
         number: 1,
-        ownerType: undefined,
         documentId: docId,
-    });
-    const normalizedFromLegacyNeutral = resolveDocContext("https://github.com/planning-tracking/noodles/octo-org/1");
-    assert.equal(normalizedFromLegacyNeutral.noodleUrl, "https://noodles.github.com/octo-org/1");
-    assert.deepEqual(extractTargetCoordinates(normalizedFromLegacyNeutral), {
-        owner: "octo-org",
-        number: 1,
-        ownerType: undefined,
-        documentId: undefined,
     });
     for (const invalidTarget of [
         null,
         {},
         { noodleUrl: "https://github.com/planning-tracking/noodles/acme/1" },
+        { noodleUrl: "https://github.com/orgs/acme/planning/workstreams/1" },
         { locator: { url: "https://github.com/planning-tracking/noodles/acme/1" } },
         { noodleUrl: "https://evil.example/acme/1" },
         { noodleUrl: "https://user@noodles.github.com/acme/1" },
@@ -6496,12 +6470,9 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
     assert.equal(docSelectionTarget.url, `https://noodles.github.com/acme/1/documents/${docId}`);
     assert.deepEqual(docSelectionTarget.locator, { url: "https://noodles.github.com/acme/1", document_id: docId });
 
-    const userTarget = resolveDocContext("https://github.com/users/octo-user/planning/workstreams/7");
-    const userDocSelection = buildActiveTarget(userTarget, { kind: "doc", id: docId, pageType: "document", title: "Notes" });
-    assert.equal(userDocSelection.noodleUrl, "https://noodles.github.com/octo-user/7");
-    assert.equal(userDocSelection.url, `https://noodles.github.com/octo-user/7/documents/${docId}`);
-    assert.deepEqual(userDocSelection.locator, { owner: "octo-user", owner_type: "user", workstream_number: 7, document_id: docId });
-    assert.deepEqual(userDocSelection.requiredToolInputProperties, ["owner_type"]);
+    const decisionSelectionTarget = buildActiveTarget(acmeTarget, { kind: "decision", id: "dec-1", title: "API" });
+    assert.equal(decisionSelectionTarget.noodleUrl, "https://noodles.github.com/acme/1");
+    assert.deepEqual(decisionSelectionTarget.locator, { url: "https://noodles.github.com/acme/1", decision_id: "dec-1" });
 
     assert.equal(
         resolveNoodleWebUrl({ noodle: { id: "n1", title: "Roadmap" }, noodleUrl: "https://noodles.github.com/acme/1/" }),
@@ -6516,9 +6487,9 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
     );
     assert.equal(
         resolveNoodleWebUrl({
-            noodle: { html_url: "https://github.com/orgs/acme/planning/workstreams/1" },
+            noodle: { html_url: "https://noodles.github.com/octo-org/1" },
         }, { documentId: docId }),
-        `https://noodles.github.com/acme/1/documents/${docId}`,
+        `https://noodles.github.com/octo-org/1/documents/${docId}`,
     );
     assert.equal(
         resolveNoodleWebUrl({ noodle: { html_url: "" }, noodleUrl: "https://noodles.github.com/acme/1?view=list#top" }, { documentId: docId }),
@@ -6530,54 +6501,6 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
     );
     assert.equal(resolveNoodleWebUrl(null), "https://noodles.github.com");
 
-    // Verify saved panel rehydration preserves explicit /users/ and /orgs/ ownerType alongside canonical noodles.github.com URLs
-    const rehydrateSession = { sessionId: "session-owner-rehydrate", workspacePath: await workspace(t) };
-    const trackedRehydrateServers = [];
-    const firstCanvas = createDocCanvas({
-        createCanvas: (c) => c,
-        CanvasError,
-        getSession: () => rehydrateSession,
-        apiClient: {},
-        startServer: async (opts) => {
-            const srv = await startNoodleCanvasServer(opts);
-            trackedRehydrateServers.push(srv);
-            return srv;
-        },
-    });
-    t.after(async () => {
-        for (const srv of trackedRehydrateServers) {
-            await srv.close().catch(() => {});
-        }
-    });
-    await firstCanvas.canvases[0].open({
-        sessionId: rehydrateSession.sessionId,
-        instanceId: "user-panel",
-        input: { url: `https://github.com/users/octo-user/planning/workstreams/7/documents/${docId}` },
-    });
-    await firstCanvas.canvases[0].open({
-        sessionId: rehydrateSession.sessionId,
-        instanceId: "org-panel",
-        input: { url: "https://github.com/orgs/acme/planning/workstreams/1" },
-    });
-    await firstCanvas.flush();
-    for (const srv of trackedRehydrateServers) {
-        await srv.close().catch(() => {});
-    }
-    const restartedHarness = harness(t, rehydrateSession);
-    await restartedHarness.rehydrateSavedPanels();
-    assert.equal(restartedHarness.source("user-panel").noodleUrl, "https://noodles.github.com/octo-user/7");
-    assert.deepEqual(restartedHarness.source("user-panel").locator, {
-        owner: "octo-user",
-        owner_type: "user",
-        workstream_number: 7,
-        document_id: docId,
-    });
-    assert.equal(restartedHarness.source("org-panel").noodleUrl, "https://noodles.github.com/acme/1");
-    assert.deepEqual(restartedHarness.source("org-panel").locator, {
-        owner: "acme",
-        workstream_number: 1,
-    });
-
     const server = await startNoodleCanvasServer({
         initialTarget: resolveDocContext(`https://noodles.github.com/acme/1/documents/${docId}`),
         apiClient: {
@@ -6585,13 +6508,12 @@ test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across RES
                 owner: "acme",
                 number: 1,
                 ownerType: "organization",
-                // Supply legacy html_url values on both Noodle and Doc to verify header and sidebar links stay on noodles.github.com.
+                // Omit Noodle html_url and supply a non-noodles Doc html_url to verify header and sidebar links stay on noodles.github.com.
                 noodle: {
                     id: "noodle-acme-1",
                     number: 1,
                     title: "Acme Plan",
                     overview_document_id: null,
-                    html_url: "https://github.com/planning-tracking/noodles/acme/1",
                 },
                 docs: [
                     {

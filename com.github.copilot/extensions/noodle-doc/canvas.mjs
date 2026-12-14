@@ -137,19 +137,14 @@ export function createDocCanvas({
         await server.close().catch(() => {});
     }
 
-    function persistPanelState(ts, instanceId, serverEntry, fallbackUrl, activeSelection, fallbackTarget) {
+    function persistPanelState(ts, instanceId, serverEntry, fallbackUrl, activeSelection) {
         const { port, token } = extractServerEndpoint(serverEntry);
         const url = serverEntry?.getTargetUrl?.() ?? fallbackUrl;
         if (!port || !token || typeof url !== "string") return Promise.resolve();
-        const effectiveTarget = serverEntry?.getEffectiveTarget?.() ?? fallbackTarget;
-        const ownerType = typeof effectiveTarget?.locator?.owner === "string"
-            ? (effectiveTarget.locator.owner_type === "user" ? "user" : "organization")
-            : undefined;
         // Best-effort cache for post-restart rehydration: ts.select() already validates workspace
         // writability on open(), and transient disk hiccups must not fail live in-panel navigation.
         return trackWork(ts.savePanel(instanceId, {
             url,
-            ...(ownerType ? { ownerType } : {}),
             port,
             token,
             activeSelection: activeSelection ?? null,
@@ -226,7 +221,6 @@ export function createDocCanvas({
             serverEntry,
             fallbackUrl,
             hasExplicit ? (nextSelection ?? updatedTarget?.activeSelection ?? null) : null,
-            updatedTarget,
         );
         const nextPassage = nextSelection?.selectedPassage ?? updatedTarget?.selectedPassage ?? null;
         const prevPassage = prevTarget?.selectedPassage ?? null;
@@ -364,7 +358,7 @@ export function createDocCanvas({
                         // Once the preferred port was occupied by another process, the previous token may have
                         // been sent to that listener by an open tab; durably rotate it so later restarts never revive it.
                         const activeSelection = createdServer.getActiveSelection?.() ?? saved.activeSelection ?? null;
-                        await persistPanelState(ts, instanceId, createdServer, saved.url, activeSelection, saved.target);
+                        await persistPanelState(ts, instanceId, createdServer, saved.url, activeSelection);
                     }
                     rehydrated.push({
                         instanceId,
@@ -429,7 +423,7 @@ export function createDocCanvas({
                 properties: {
                     url: {
                         type: "string",
-                        description: "Organization or personal Noodle or Doc URL on GitHub. Omit to restore this session's saved target.",
+                        description: "Noodle or Doc URL at https://noodles.github.com/<owner>/<number> (optionally followed by /documents/<Doc ID>). Omit to restore this session's saved target.",
                     },
                 },
                 additionalProperties: false,
@@ -521,7 +515,7 @@ export function createDocCanvas({
 
                     const latestTarget = serverEntry.getEffectiveTarget?.() ?? effectiveTarget;
                     const persistedSelection = serverEntry.getActiveSelection?.() ?? latestTarget.activeSelection ?? null;
-                    await persistPanelState(ts, ctx.instanceId, serverEntry, target.url, persistedSelection, target);
+                    await persistPanelState(ts, ctx.instanceId, serverEntry, target.url, persistedSelection);
                     if (pendingOpens.get(ctx.instanceId) !== token) {
                         throw new CanvasError("target_open_cancelled", "The Noodle Canvas was closed or a newer open replaced this request.");
                     }

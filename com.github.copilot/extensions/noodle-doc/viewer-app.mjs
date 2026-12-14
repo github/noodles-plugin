@@ -40,32 +40,17 @@ function normalizeNoodleWebUrl(rawUrl) {
     if (!trimmed) return "";
     try {
         const parsed = new URL(trimmed);
-        if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+        if (parsed.origin !== "https://noodles.github.com" || parsed.username || parsed.password) {
             return "";
         }
-        if (parsed.origin === "https://noodles.github.com") {
-            const match = /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname);
-            if (!match || !Number.isSafeInteger(Number(match[2]))) {
-                return "";
-            }
-            const [, owner, num, docSegment] = match;
-            return docSegment
-                ? `https://noodles.github.com/${owner}/${num}/documents/${encodeURIComponent(decodeURIComponent(docSegment))}`
-                : `https://noodles.github.com/${owner}/${num}`;
+        const match = /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname);
+        if (!match || !Number.isSafeInteger(Number(match[2]))) {
+            return "";
         }
-        if (parsed.origin === "https://github.com") {
-            const match =
-                /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname) ||
-                /^\/(?:orgs|users)\/([a-zA-Z0-9-]{1,39})\/planning\/workstreams\/([1-9]\d*)(?:\/documents\/([^/?#]+))?\/?$/.exec(parsed.pathname);
-            if (!match || !Number.isSafeInteger(Number(match[2]))) {
-                return "";
-            }
-            const [, owner, num, docSegment] = match;
-            return docSegment
-                ? `https://noodles.github.com/${owner}/${num}/documents/${encodeURIComponent(decodeURIComponent(docSegment))}`
-                : `https://noodles.github.com/${owner}/${num}`;
-        }
-        return "";
+        const [, owner, num, docSegment] = match;
+        return docSegment
+            ? `https://noodles.github.com/${owner}/${num}/documents/${encodeURIComponent(decodeURIComponent(docSegment))}`
+            : `https://noodles.github.com/${owner}/${num}`;
     } catch {
         return "";
     }
