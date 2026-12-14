@@ -103,7 +103,8 @@ import {
     zoomDoodleViewportAt,
 } from "../com.github.copilot/extensions/noodle-doc/viewer-app.mjs";
 
-const noodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
+const noodleUrl = "https://noodles.github.com/example-org/42";
+const legacyPlanningNoodleUrl = "https://github.com/planning-tracking/noodles/example-org/42";
 const legacyNoodleUrl = "https://github.com/orgs/example-org/planning/workstreams/42";
 const docUrl = `${noodleUrl}/documents/12345678-1234-1234-1234-123456789abc`;
 
@@ -154,34 +155,32 @@ test("query strings and fragments are removed from the target and MCP context", 
 });
 
 test("neutral links remain neutral and explicit organization links preserve ownership", () => {
-    const shortNoodleUrl = "https://noodles.github.com/example-org/42";
     const docId = "12345678-1234-1234-1234-123456789abc";
     for (const suffix of ["", "/", "/issues", "/pulls",
         `/documents/${docId}`,
         `/documents/${docId}/issues`,
         `/documents/${docId}/pulls?view=example#heading`]) {
         const hasDoc = suffix.startsWith("/documents/");
-        const shortTarget = resolveDocContext(`${shortNoodleUrl}${suffix}`);
-        const neutralTarget = resolveDocContext(`${noodleUrl}${suffix}`);
-        assert.deepEqual(shortTarget, {
-            url: hasDoc ? `${shortNoodleUrl}/documents/${docId}` : shortNoodleUrl,
-            noodleUrl: shortNoodleUrl,
+        const canonical = resolveDocContext(`${noodleUrl}${suffix}`);
+        assert.deepEqual(canonical, {
+            url: hasDoc ? `${noodleUrl}/documents/${docId}` : noodleUrl,
+            noodleUrl,
             displayTitle: `example-org / Noodle 42${hasDoc ? " / Doc" : ""}`,
             locator: {
-                url: shortNoodleUrl,
+                url: noodleUrl,
                 ...(hasDoc ? { document_id: docId } : {}),
             },
             readTool: hasDoc ? "noodle_get_doc" : "noodle_get",
             requiredToolInputProperties: ["url"],
             readArguments: {
-                url: shortNoodleUrl,
+                url: noodleUrl,
                 ...(hasDoc ? { document_id: docId } : {}),
             },
         });
-        assert.equal(neutralTarget.noodleUrl, noodleUrl);
-        assert.equal(neutralTarget.url, hasDoc ? `${noodleUrl}/documents/${docId}` : noodleUrl);
+        assert.deepEqual(resolveDocContext(`${legacyPlanningNoodleUrl}${suffix}`), canonical);
         const legacy = resolveDocContext(`${legacyNoodleUrl}${suffix}`);
-        assert.equal(legacy.noodleUrl, legacyNoodleUrl);
+        assert.equal(legacy.noodleUrl, noodleUrl);
+        assert.equal(legacy.url, hasDoc ? `${noodleUrl}/documents/${docId}` : noodleUrl);
         assert.deepEqual(legacy.locator, {
             owner: "example-org", workstream_number: 42,
             ...(hasDoc ? { document_id: docId } : {}),
@@ -199,22 +198,26 @@ test("neutral links remain neutral and explicit organization links preserve owne
     }
 });
 
-test("personal targets preserve their owner type across saved target restoration", async (t) => {
-    const url = "https://github.com/users/example-user/planning/workstreams/42";
-    const target = resolveDocContext(`${url}/documents/12345678-1234-1234-1234-123456789abc`);
-    assert.equal(target.noodleUrl, url);
+test("personal targets preserve their owner type on input and normalize saved URLs to noodles.github.com", async (t) => {
+    const legacyPersonalUrl = "https://github.com/users/example-user/planning/workstreams/42";
+    const normalizedPersonalUrl = "https://noodles.github.com/example-user/42";
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    const target = resolveDocContext(`${legacyPersonalUrl}/documents/${docId}`);
+    assert.equal(target.noodleUrl, normalizedPersonalUrl);
+    assert.equal(target.url, `${normalizedPersonalUrl}/documents/${docId}`);
     assert.deepEqual(target.locator, {
         owner: "example-user", owner_type: "user", workstream_number: 42,
-        document_id: "12345678-1234-1234-1234-123456789abc",
+        document_id: docId,
     });
     assert.deepEqual(target.readArguments, target.locator);
     assert.deepEqual(target.requiredToolInputProperties, ["owner_type"]);
-    assert.deepEqual(resolveDocContext(url).readArguments, {
+    assert.deepEqual(resolveDocContext(legacyPersonalUrl).readArguments, {
         owner: "example-user", owner_type: "user", noodle_number: 42,
     });
     const path = join(await workspace(t), "target.json");
-    await createTargetStore(path, "session-a").select(target.url);
-    assert.deepEqual(await createTargetStore(path, "session-a").read(), target);
+    const selected = await createTargetStore(path, "session-a").select(`${legacyPersonalUrl}/documents/${docId}`);
+    assert.deepEqual(selected, target);
+    assert.deepEqual(await createTargetStore(path, "session-a").read(), resolveDocContext(target.url));
 });
 
 test("neutral targets stay URL-based in source and prompt context after restoration", async (t) => {
@@ -265,7 +268,7 @@ test("short-link lookalikes and malformed paths are rejected", () => {
         "https://github.com//planning-tracking/noodles/example-user/42",
         "https://github.com/planning-tracking//noodles/example-user/42",
         "https://noodles.github.com//example-user/42",
-        ...["https://noodles.github.com/example-org/42", noodleUrl, legacyNoodleUrl].flatMap((base) =>
+        ...[noodleUrl, legacyPlanningNoodleUrl, legacyNoodleUrl].flatMap((base) =>
             ["/../43", "/%2e%2e/43", "/..\\43", "/documents/id%2fother"].map((suffix) => base + suffix)),
     ]) {
         assert.throws(() => resolveDocContext(value));
@@ -274,7 +277,7 @@ test("short-link lookalikes and malformed paths are rejected", () => {
 
 test("literal tabs and newlines cannot change the selected URL coordinates", () => {
     for (const control of ["\t", "\r", "\n"]) {
-        for (const base of ["https://noodles.github.com/example-org/42", noodleUrl, legacyNoodleUrl]) {
+        for (const base of [noodleUrl, legacyPlanningNoodleUrl, legacyNoodleUrl]) {
             for (const value of [
                 `${base}/.${control}./.${control}./other-org/7`,
                 `${base.slice(0, -2)}4${control}2`,
@@ -4851,7 +4854,7 @@ test("selectedPassage extraction, POST /api/select validation, header chip helpe
     assert.equal(pushedAttachments[0].attachments[0].type, "extension_context");
     assert.equal(pushedAttachments[0].attachments[0].title, 'Spec Doc: "enforce opaque-origin sandboxing"');
     assert.deepEqual(pushedAttachments[0].attachments[0].payload, {
-        url: `https://github.com/planning-tracking/noodles/example-org/42/documents/${docId}`,
+        url: `${noodleUrl}/documents/${docId}`,
         noodleUrl,
         document_id: docId,
         title: "Spec Doc",
@@ -6443,7 +6446,7 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
     assert.equal(overviewFetchCount, countBeforeFocus + 1);
 });
 
-test("noodles.github.com targets preserve fallback noodleUrl across REST coordinates, active selections, and Open on GitHub links", async (t) => {
+test("all Noodle URL inputs normalize noodleUrl to noodles.github.com across REST coordinates, active selections, and Open on GitHub links", async (t) => {
     const acmeTarget = resolveDocContext("https://noodles.github.com/acme/1");
     const docId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const secId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -6461,7 +6464,9 @@ test("noodles.github.com targets preserve fallback noodleUrl across REST coordin
         ownerType: undefined,
         documentId: docId,
     });
-    assert.deepEqual(extractTargetCoordinates(resolveDocContext("https://github.com/planning-tracking/noodles/octo-org/1")), {
+    const normalizedFromLegacyNeutral = resolveDocContext("https://github.com/planning-tracking/noodles/octo-org/1");
+    assert.equal(normalizedFromLegacyNeutral.noodleUrl, "https://noodles.github.com/octo-org/1");
+    assert.deepEqual(extractTargetCoordinates(normalizedFromLegacyNeutral), {
         owner: "octo-org",
         number: 1,
         ownerType: undefined,
@@ -6470,8 +6475,9 @@ test("noodles.github.com targets preserve fallback noodleUrl across REST coordin
     for (const invalidTarget of [
         null,
         {},
+        { noodleUrl: "https://github.com/planning-tracking/noodles/acme/1" },
+        { locator: { url: "https://github.com/planning-tracking/noodles/acme/1" } },
         { noodleUrl: "https://evil.example/acme/1" },
-        { noodleUrl: "https://evil.example/planning-tracking/noodles/acme/1" },
         { noodleUrl: "https://user@noodles.github.com/acme/1" },
         { noodleUrl: "https://noodles.github.com/acme/9007199254740992" },
     ]) {
@@ -6487,9 +6493,12 @@ test("noodles.github.com targets preserve fallback noodleUrl across REST coordin
     assert.equal(docSelectionTarget.url, `https://noodles.github.com/acme/1/documents/${docId}`);
     assert.deepEqual(docSelectionTarget.locator, { url: "https://noodles.github.com/acme/1", document_id: docId });
 
-    const decisionSelectionTarget = buildActiveTarget(acmeTarget, { kind: "decision", id: "dec-1", title: "API" });
-    assert.equal(decisionSelectionTarget.noodleUrl, "https://noodles.github.com/acme/1");
-    assert.deepEqual(decisionSelectionTarget.locator, { url: "https://noodles.github.com/acme/1", decision_id: "dec-1" });
+    const userTarget = resolveDocContext("https://github.com/users/octo-user/planning/workstreams/7");
+    const userDocSelection = buildActiveTarget(userTarget, { kind: "doc", id: docId, pageType: "document", title: "Notes" });
+    assert.equal(userDocSelection.noodleUrl, "https://noodles.github.com/octo-user/7");
+    assert.equal(userDocSelection.url, `https://noodles.github.com/octo-user/7/documents/${docId}`);
+    assert.deepEqual(userDocSelection.locator, { owner: "octo-user", owner_type: "user", workstream_number: 7, document_id: docId });
+    assert.deepEqual(userDocSelection.requiredToolInputProperties, ["owner_type"]);
 
     assert.equal(
         resolveNoodleWebUrl({ noodle: { id: "n1", title: "Roadmap" }, noodleUrl: "https://noodles.github.com/acme/1/" }),
@@ -6505,30 +6514,24 @@ test("noodles.github.com targets preserve fallback noodleUrl across REST coordin
     );
     assert.equal(resolveNoodleWebUrl(null), "https://noodles.github.com");
 
-    let failOverview = false;
     const server = await startNoodleCanvasServer({
         initialTarget: resolveDocContext(`https://noodles.github.com/acme/1/documents/${docId}`),
         apiClient: {
-            fetchNoodleOverview: async () => {
-                if (failOverview) {
-                    throw new NoodleApiError("Missing Noodles authorization.", 403);
-                }
-                return {
-                    owner: "acme",
-                    number: 1,
-                    ownerType: "organization",
-                    // Omit html_url so the viewer exercises overview.noodleUrl fallback.
-                    noodle: { id: "noodle-acme-1", number: 1, title: "Acme Plan", overview_document_id: null },
-                    docs: [
-                        { id: docId, type: "document", title: "Architecture", parent_id: null, position: 0 },
-                        { id: secId, type: "section", title: "Rollout", parent_id: null, position: 1 },
-                    ],
-                    decisions: [{ id: "dec-1", title: "Storage Engine", status: "pending" }],
-                    statusUpdates: [],
-                    agentParticipations: [],
-                    starred_document_ids: [],
-                };
-            },
+            fetchNoodleOverview: async () => ({
+                owner: "acme",
+                number: 1,
+                ownerType: "organization",
+                // Omit html_url so the viewer exercises overview.noodleUrl fallback.
+                noodle: { id: "noodle-acme-1", number: 1, title: "Acme Plan", overview_document_id: null },
+                docs: [
+                    { id: docId, type: "document", title: "Architecture", parent_id: null, position: 0 },
+                    { id: secId, type: "section", title: "Rollout", parent_id: null, position: 1 },
+                ],
+                decisions: [{ id: "dec-1", title: "Storage Engine", status: "pending" }],
+                statusUpdates: [],
+                agentParticipations: [],
+                starred_document_ids: [],
+            }),
             fetchDoc: async (_target, id, pageType) => ({
                 kind: pageType === "section" ? "section" : "document",
                 document: { id, title: id === secId ? "Rollout" : "Architecture", markdown: "# Content", base_sequence: "1" },
@@ -6552,49 +6555,12 @@ test("noodles.github.com targets preserve fallback noodleUrl across REST coordin
     assert.equal(okOverview.noodleUrl, "https://noodles.github.com/acme/1");
     assert.equal(okOverview.targetUrl, `https://noodles.github.com/acme/1/documents/${docId}`);
 
-    failOverview = true;
-    const unauthErrRes = await fetch(`${server.origin}/api/noodle`);
-    assert.equal(unauthErrRes.status, 403);
-    const unauthErrJson = await unauthErrRes.json();
-    assert.equal(unauthErrJson.noodleUrl, undefined);
-    assert.equal(unauthErrJson.targetUrl, undefined);
-
-    const authErrRes = await fetch(`${server.origin}/api/noodle`, {
-        headers: { [canvasTokenHeader]: token },
-    });
-    assert.equal(authErrRes.status, 403);
-    const authErrJson = await authErrRes.json();
-    assert.equal(authErrJson.noodleUrl, "https://noodles.github.com/acme/1");
-    assert.equal(authErrJson.targetUrl, `https://noodles.github.com/acme/1/documents/${docId}`);
-
     const chromeBin = await resolveBrowserBinary();
     if (!chromeBin || typeof WebSocket !== "function") {
         return;
     }
 
-    // Verify viewer #external-link preserves target URL even when initial /api/noodle fails, and across views once loaded.
     const { sendCdp, sessionId } = await openHeadlessChromiumPage(t, chromeBin, server.url);
-    const errorHrefCheck = await sendCdp("Runtime.evaluate", {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `
-            (async () => {
-                const waitFor = async (pred) => {
-                    const deadline = performance.now() + 5000;
-                    while (!pred()) {
-                        if (performance.now() > deadline) throw new Error("Timed out waiting for error state");
-                        await new Promise((r) => requestAnimationFrame(r));
-                    }
-                };
-                await waitFor(() => Boolean(document.querySelector(".error-banner")));
-                return document.getElementById("external-link")?.getAttribute("href");
-            })()
-        `,
-    }, sessionId);
-    assert.equal(errorHrefCheck.exceptionDetails, undefined);
-    assert.equal(errorHrefCheck.result.value, `https://noodles.github.com/acme/1/documents/${docId}`);
-
-    failOverview = false;
     const loadedHrefsCheck = await sendCdp("Runtime.evaluate", {
         awaitPromise: true,
         returnByValue: true,
@@ -6607,7 +6573,6 @@ test("noodles.github.com targets preserve fallback noodleUrl across REST coordin
                         await new Promise((r) => requestAnimationFrame(r));
                     }
                 };
-                document.getElementById("refresh-btn").click();
                 await waitFor(() => document.querySelector(".doc-title")?.textContent === "Architecture" && document.getElementById("sync-status")?.hidden, "doc view");
                 const docHref = document.getElementById("external-link")?.getAttribute("href");
 

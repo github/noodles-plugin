@@ -44,14 +44,9 @@ export function extractTargetCoordinates(target) {
     } catch {
         throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
     }
-    if (parsed.username || parsed.password) {
-        throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
-    }
-    const match = parsed.origin === "https://noodles.github.com"
+    const match = parsed.origin === "https://noodles.github.com" && !parsed.username && !parsed.password
         ? /^\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)\/?$/.exec(parsed.pathname)
-        : parsed.origin === "https://github.com"
-            ? /^\/planning-tracking\/noodles\/([a-zA-Z0-9-]{1,39})\/([1-9]\d*)\/?$/.exec(parsed.pathname)
-            : null;
+        : null;
     if (!match || !Number.isSafeInteger(Number(match[2]))) {
         throw new NoodleApiError("Invalid Noodle target coordinates.", 400);
     }
@@ -486,17 +481,7 @@ export function createNoodleApiClient({
                     title: noodle?.title ?? `${coords.owner} / Noodle ${coords.number}`,
                     description: noodle?.description ?? null,
                     overview_document_id: noodle?.overview_document_id ?? null,
-                    html_url: (() => {
-                        if (typeof noodle?.html_url !== "string") return "";
-                        const trimmed = noodle.html_url.trim();
-                        if (!trimmed) return "";
-                        try {
-                            const parsed = new URL(trimmed);
-                            return parsed.protocol === "https:" && !parsed.username && !parsed.password ? trimmed : "";
-                        } catch {
-                            return "";
-                        }
-                    })() || `https://noodles.github.com/${coords.owner}/${coords.number}`,
+                    html_url: noodle?.html_url || `https://noodles.github.com/${coords.owner}/${coords.number}`,
                     updated_at: noodle?.updated_at ?? null,
                     owner: noodle?.owner ? { login: noodle.owner.login } : { login: coords.owner },
                 },
@@ -848,13 +833,34 @@ function withSelectedPassage(target, selection) {
     };
 }
 
+function withPreservedOwnerLocator(target, coords, documentId) {
+    if (!coords.ownerType) return target;
+    const locator = {
+        owner: coords.owner,
+        ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
+        workstream_number: coords.number,
+        ...(documentId ? { document_id: documentId } : {}),
+    };
+    return {
+        ...target,
+        locator,
+        requiredToolInputProperties: coords.ownerType === "user" ? ["owner_type"] : ["owner"],
+        readArguments: documentId ? locator : {
+            owner: coords.owner,
+            ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
+            noodle_number: coords.number,
+        },
+    };
+}
+
 export function buildActiveTarget(initialTarget, selection) {
     if (!selection || typeof selection !== "object") {
         return initialTarget;
     }
     const baseUrl = initialTarget.noodleUrl;
+    const coords = extractTargetCoordinates(initialTarget);
     if (selection.kind === "doc" && typeof selection.id === "string") {
-        const updated = resolveDocContext(`${baseUrl}/documents/${selection.id}`);
+        const updated = withPreservedOwnerLocator(resolveDocContext(`${baseUrl}/documents/${selection.id}`), coords, selection.id);
         const pageType = supportedPageTypes.has(selection.pageType) ? selection.pageType : "document";
         updated.readTool = docReadToolForPageType(pageType);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
@@ -872,7 +878,7 @@ export function buildActiveTarget(initialTarget, selection) {
     if (selection.kind === "section" && typeof selection.id === "string") {
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
         if (uuidPattern.test(selection.id)) {
-            const updated = resolveDocContext(`${baseUrl}/documents/${selection.id}`);
+            const updated = withPreservedOwnerLocator(resolveDocContext(`${baseUrl}/documents/${selection.id}`), coords, selection.id);
             updated.readTool = "noodle_get_doc";
             if (title) {
                 updated.displayTitle = `${updated.displayTitle.replace(/ \/ Doc$/, "")} / ${title}`;
@@ -885,14 +891,9 @@ export function buildActiveTarget(initialTarget, selection) {
             };
             return withSelectedPassage(updated, selection);
         }
-        const updated = resolveDocContext(baseUrl);
-        const coords = extractTargetCoordinates(initialTarget);
+        const updated = withPreservedOwnerLocator(resolveDocContext(baseUrl), coords);
         const sectionLocator = {
-            ...(coords.ownerType ? {
-                owner: coords.owner,
-                ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
-                workstream_number: coords.number,
-            } : { url: baseUrl }),
+            ...updated.locator,
             document_id: selection.id,
         };
         return withSelectedPassage({
@@ -910,7 +911,7 @@ export function buildActiveTarget(initialTarget, selection) {
         }, selection);
     }
     if (selection.kind === "overview") {
-        const updated = resolveDocContext(baseUrl);
+        const updated = withPreservedOwnerLocator(resolveDocContext(baseUrl), coords);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
         updated.activeSelection = {
             kind: "overview",
@@ -920,8 +921,7 @@ export function buildActiveTarget(initialTarget, selection) {
         return withSelectedPassage(updated, selection);
     }
     if (selection.kind === "decisions") {
-        const updated = resolveDocContext(baseUrl);
-        const coords = extractTargetCoordinates(initialTarget);
+        const updated = withPreservedOwnerLocator(resolveDocContext(baseUrl), coords);
         return {
             ...updated,
             displayTitle: `${coords.owner} / Noodle ${coords.number} / Decisions`,
@@ -932,7 +932,6 @@ export function buildActiveTarget(initialTarget, selection) {
     }
     if (selection.kind === "updates") {
         const updated = resolveDocContext(baseUrl);
-        const coords = extractTargetCoordinates(initialTarget);
         return {
             ...updated,
             displayTitle: `${coords.owner} / Noodle ${coords.number} / Updates`,
@@ -944,7 +943,6 @@ export function buildActiveTarget(initialTarget, selection) {
     }
     if (selection.kind === "status_update" && typeof selection.id === "string") {
         const updated = resolveDocContext(baseUrl);
-        const coords = extractTargetCoordinates(initialTarget);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
         return withSelectedPassage({
             ...updated,
@@ -960,15 +958,10 @@ export function buildActiveTarget(initialTarget, selection) {
         }, selection);
     }
     if (selection.kind === "decision" && typeof selection.id === "string") {
-        const updated = resolveDocContext(baseUrl);
-        const coords = extractTargetCoordinates(initialTarget);
+        const updated = withPreservedOwnerLocator(resolveDocContext(baseUrl), coords);
         const title = typeof selection.title === "string" ? selection.title.trim() : "";
         const decisionLocator = {
-            ...(coords.ownerType ? {
-                owner: coords.owner,
-                ...(coords.ownerType === "user" ? { owner_type: "user" } : {}),
-                workstream_number: coords.number,
-            } : { url: baseUrl }),
+            ...updated.locator,
             decision_id: selection.id,
         };
         return withSelectedPassage({

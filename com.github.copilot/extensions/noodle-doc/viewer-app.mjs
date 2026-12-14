@@ -4074,12 +4074,6 @@ function initViewerApp() {
             hydrateCollapsedTreeState(overview, shouldRehydrateTarget);
             hydrateSelectionFromOverview(overview, shouldRehydrateTarget);
 
-            const hydratedExternalDocId =
-                (state.selected?.kind === "doc" || state.selected?.kind === "section") && state.selected.id
-                    ? state.selected.id
-                    : null;
-            els.externalLink.href = resolveNoodleWebUrl(overview, { documentId: hydratedExternalDocId });
-
             if (state.selected.kind === "overview" && overview.noodle?.overview_document_id) {
                 state.selected.id = overview.noodle.overview_document_id;
                 state.selected.title = noodleTitle;
@@ -4117,12 +4111,6 @@ function initViewerApp() {
             if (overviewGen !== state.overviewGen) return;
             if (contentGen !== state.contentGen) return;
             setSyncState("error", "Offline");
-            const errorTargetUrl =
-                normalizeHttpsWebUrl(error?.data?.targetUrl) ||
-                normalizeHttpsWebUrl(error?.data?.noodleUrl);
-            if (errorTargetUrl && (!state.overview || (error?.data?.targetUrl && error.data.targetUrl !== state.overview.targetUrl))) {
-                els.externalLink.href = errorTargetUrl;
-            }
             if (!state.isEditing) {
                 setMainPaneFullBleed(false);
                 state.contentCommitted = false;
