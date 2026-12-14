@@ -111,7 +111,7 @@ missing from your `PATH`, say so. Otherwise install it with approval:
   checksum, and installs `gh` in `~/.local/bin`:
 
   ```sh
-  (set -e; v="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)"; [ -n "$v" ]; a="$(uname -m)"; [ "$a" = x86_64 ] && a=amd64; f="gh_${v}_macOS_${a}.zip"; d="$(mktemp -d)"; cd "$d"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/$f"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/gh_${v}_checksums.txt"; grep " $f\$" "gh_${v}_checksums.txt" | shasum -a 256 -c -; unzip -q "$f"; mkdir -p "$HOME/.local/bin"; cp "${f%.zip}/bin/gh" "$HOME/.local/bin/gh"; chmod +x "$HOME/.local/bin/gh"; "$HOME/.local/bin/gh" --version)
+  (set -e; v="$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)"; [ -n "$v" ]; a="$(uname -m)"; [ "$a" = x86_64 ] && a=amd64; f="gh_${v}_macOS_${a}.zip"; d="$(mktemp -d)"; cd "$d"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/$f"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/gh_${v}_checksums.txt"; s="$(grep " $f\$" "gh_${v}_checksums.txt")"; [ -n "$s" ]; printf '%s\n' "$s" | shasum -a 256 -c -; unzip -q "$f"; mkdir -p "$HOME/.local/bin"; cp "${f%.zip}/bin/gh" "$HOME/.local/bin/gh"; chmod +x "$HOME/.local/bin/gh"; "$HOME/.local/bin/gh" --version)
   ```
 
   If `~/.local/bin` isn't on the `PATH`, use `~/.local/bin/gh` in place
