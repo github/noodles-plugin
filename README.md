@@ -60,11 +60,20 @@ it. Leave browser consent, masked settings fields, and restarts to the
 user. For hosted chat without local access, use the host's connector UI
 only if it supports the required authentication.
 
-Before any token step, check for `gh` with `gh --version`. If it isn't on
-your `PATH`, ask the user to check their terminal. If they don't have it
-either, offer to [install the GitHub CLI](https://cli.github.com) or create a
-[classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles).
-Also select `repo` if you need access to linked private issues or pull requests.
+Before any token step, check for `gh` with `gh --version`. If it works,
+use the GitHub CLI steps for your host. If it doesn't, don't require it.
+In one message, let the user choose how to provide a token:
+
+- **Create a token in the browser:** open
+  [this classic token link](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
+  (`write:noodles` is preselected; also select `repo` for linked private
+  issues or pull requests), then enter it where your host's section says.
+- **Use a token they already have** with `write:noodles`, entered the same
+  way.
+- **Install the [GitHub CLI](https://cli.github.com)** and use the GitHub
+  CLI steps. If `gh` might be installed but missing from your `PATH`, say so.
+
+Then give the token steps for your host.
 
 Never ask for or print a token in chat. Only use `gh auth token` inside a
 command that passes it to the host without exposing it in output, logs, or
@@ -176,7 +185,8 @@ directory. Use `/mcp` to check the connection.
 Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
 server. The setup command below needs the GitHub CLI installed and signed
 in (see the `gh --version` check under [Install](#install)). Without it,
-use [ChatGPT desktop app](#chatgpt-desktop-app) if you're in that app. Check your
+use the [ChatGPT desktop app](#chatgpt-desktop-app) settings in that app,
+or [enter a token in the Codex CLI](#without-the-github-cli). Check your
 token's scopes with the GitHub CLI steps under [Claude Code](#claude-code).
 This installs the plugin and saves your `gh` token in Codex's user
 configuration. Agents in local Codex: ask for approval to run setup on the
@@ -225,6 +235,20 @@ GITHUB_PAT="$(gh auth token --hostname github.com)" codex --no-daemon
 This doesn't work in the ChatGPT desktop app or the Codex IDE extension,
 which don't receive your terminal's environment.
 
+#### Without the GitHub CLI
+
+In the ChatGPT desktop app, use its [settings](#chatgpt-desktop-app). For
+the Codex CLI, install the plugin, then have the user run this in their own
+terminal. It asks for the token without showing it and saves it in
+`config.toml`:
+
+```sh
+(set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && printf 'GitHub token: ' && IFS= read -rs t && echo && [ -n "$t" ] && codex mcp remove noodles-remote && touch "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
+```
+
+Agents: this command reads from the keyboard, so you can't run it for the
+user.
+
 #### ChatGPT desktop app
 
 Without the GitHub CLI, enter the token in the app's settings instead of
@@ -238,8 +262,10 @@ Then:
 
 1. Get a token with `write:noodles`: create a
    [classic token](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
-   (also select `repo` for linked private issues or pull requests), or run
-   `gh auth token --hostname github.com` in your own terminal.
+   in your browser (also select `repo` for linked private issues or pull
+   requests), use one you already have, or run
+   `gh auth token --hostname github.com` in your own terminal if you have
+   the GitHub CLI.
 2. Open **Settings**, select **Plugins** under **Integrations**, and switch
    to the **MCPs** tab.
 3. Click the gear next to `noodles-remote`.
@@ -252,8 +278,9 @@ Then:
 Use the same steps to replace the token later.
 
 Agents in the ChatGPT desktop app: if `gh` isn't available or you can't
-get approval to run the setup command, install the plugin with approval,
-then give the user these steps. Never ask for the token in chat.
+get approval to run the setup command, install the plugin with approval.
+Then give the user the token options under [Install](#install) and these
+steps in one message. Never ask for the token in chat.
 
 ### Pi
 
