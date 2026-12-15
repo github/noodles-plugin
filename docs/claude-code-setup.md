@@ -53,8 +53,8 @@ numbered chat message if no blocking question is available:
 > in its secure credential store when available.
 >
 > 1. Use GitHub CLI to set it up for me; install the CLI if needed.
-> 2. Create a token in my browser and enter it in Claude Code's masked
->    plugin configuration.
+> 2. Create a token in my browser and enter it privately in my terminal
+>    or in Claude Code's masked plugin configuration.
 >
 > Don't paste a token into chat.
 
@@ -68,9 +68,11 @@ browser sign-in.
 Once sign-in succeeds, check
 `claude plugin configure --help` for `--values-stdin`.
 
-If supported, request command permission and run this from the same
-approved plugin root used for authorization. It passes the selected
-account's token directly to Claude Code, never through chat or argv:
+If supported, request command permission and run this using the same
+approved plugin root used for authorization. If the user prefers their
+own terminal, give them the applicable authorization commands and this
+command with the actual plugin path. It passes the selected account's
+token directly to Claude Code, never through chat or argv:
 
 ```sh
 sh "PLUGIN_ROOT/setup/gh-auth.sh" configure-claude
@@ -82,7 +84,41 @@ may run `gh auth token --hostname github.com` in that separate terminal;
 the agent must not run it with visible output.
 
 **Option 2:** send [Create a browser token](setup-auth.md#create-a-browser-token)
-and the following dialog instructions together in a fresh message:
+and the user's preferred entry steps below together in a fresh message.
+Neither method needs GitHub CLI.
+
+### Enter the token in a terminal
+
+If `claude plugin configure --help` lists `--values-stdin`, give the user
+this command to run in their own Bash-capable terminal, outside the
+Claude Code conversation and using the same local Claude profile. Do not
+run the hidden prompt on their behalf.
+
+```sh
+bash -c '
+  set +x
+  IFS= read -r -s -p "GitHub token (hidden): " token || exit 1
+  printf "\n" >&2
+  case "$token" in
+    ""|*[!A-Za-z0-9_]*)
+      printf "%s\n" "No token entered or unexpected token format." >&2
+      exit 1
+      ;;
+  esac
+  printf "{\"github_token\":\"%s\"}\n" "$token" |
+    claude plugin configure noodles@github-noodles --values-stdin >/dev/null 2>&1 ||
+    { printf "%s\n" "Could not save the Noodles token. Use the masked plugin dialog." >&2; exit 1; }
+  printf "%s\n" "Noodles token saved."
+'
+```
+
+Paste the raw token (without `Bearer`) only into the hidden prompt. The
+command sets the plugin's `github_token` option; the plugin supplies the
+MCP header. Reply `done` after it succeeds, without including the token.
+
+### Enter the token in the masked dialog
+
+Use the dialog if the user prefers it or `--values-stdin` isn't available:
 
 1. In Claude Code, run `/reload-plugins` if the plugin was just installed.
 2. Type `/plugin configure noodles@github-noodles` directly into Claude

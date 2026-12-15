@@ -82,9 +82,16 @@ after `done`; don't restart sign-in or ask again.
 
 ## 3. Save the token
 
-**Option 1:** follow [shared authorization](setup-auth.md) using the
-CLI's command approval. When sign-in completes successfully, request
-approval and run:
+Both options set the MCP `Authorization` header from the terminal without
+opening the ChatGPT app. Use the same user and `CODEX_HOME` as the Codex
+session. The commands below look up the installed script. For an approved
+local checkout, set `s` to that checkout's `setup/codex-config.sh` instead.
+Give the user the actual quoted path, not a placeholder.
+
+**Option 1:** follow [shared authorization](setup-auth.md) to confirm the
+active GitHub CLI account has `write:noodles`. Then request command
+approval and run this, or give the user the applicable authorization and
+save commands if they prefer to run them in their own terminal:
 
 ```sh
 s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" save-token
@@ -94,14 +101,23 @@ s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*
 [browser-token steps](setup-auth.md#create-a-browser-token), followed by
 this command in the same message. The **user** runs it in a separate
 terminal; the agent must not run a hidden prompt on their behalf. It
-needs Bash on a supported POSIX host:
+needs Bash on a supported POSIX host and does not require `gh`:
 
 ```sh
-bash -c 'set +x; s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"; test -f "$s" || exit 1; IFS= read -r -s -p "GitHub token (hidden): " t; printf "\n"; printf "%s\n" "$t" | sh "$s" save-token-stdin'
+bash -c '
+  set +x
+  s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"
+  test -f "$s" || exit 1
+  IFS= read -r -s -p "GitHub token (hidden): " token || exit 1
+  printf "\n" >&2
+  printf "%s\n" "$token" | sh "$s" save-token-stdin
+'
 ```
 
-Paste only into that hidden terminal prompt, never into the Codex
-conversation. After the command succeeds, reply `done` without the token.
+Paste the raw token (without `Bearer`) only into the hidden prompt,
+never into the Codex conversation. The script writes the header to the
+user-level `config.toml` in plaintext with restricted file permissions.
+After the command succeeds, reply `done` without the token.
 
 The script updates authorization without replacing other server settings.
 For explicitly approved replacement of an existing static header, add

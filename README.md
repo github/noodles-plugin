@@ -147,10 +147,10 @@ message.
 **Never run `! gh auth token` in Claude Code:** shell-command output is
 added to the session history. Do not paste the token into chat.
 
-For agent-assisted private configuration through
-`claude plugin configure --values-stdin`, use the
-[Claude Code runbook](docs/claude-code-setup.md). The masked dialog is the
-fallback when that flag is unavailable.
+To enter a token privately in your own terminal instead, use
+[terminal token entry](docs/claude-code-setup.md#enter-the-token-in-a-terminal).
+It requires `claude plugin configure --values-stdin`. The masked dialog
+still works when that flag is unavailable.
 
 Run the same `/plugin configure` command to replace the token later.
 
@@ -233,17 +233,11 @@ which don't receive your terminal's environment.
 
 #### Without the GitHub CLI
 
-In the ChatGPT desktop app, use its [settings](#chatgpt-desktop-app). For
-the Codex CLI, install the plugin, then have the user run this in their own
-terminal. It asks for the token without showing it and saves it in
-`config.toml`:
-
-```sh
-bash -c 'set +x; s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"; test -f "$s" || exit 1; IFS= read -r -s -p "GitHub token (hidden): " t; printf "\n"; printf "%s\n" "$t" | sh "$s" save-token-stdin'
-```
-
-Agents: this command reads from the keyboard, so you can't run it for the
-user.
+In the ChatGPT desktop app, use its [settings](#chatgpt-desktop-app). In
+the Codex CLI, follow
+[terminal token entry](docs/codex-cli-setup.md#3-save-the-token). It uses
+a hidden prompt and saves the MCP header in `config.toml` without opening
+the app.
 
 #### ChatGPT desktop app
 
