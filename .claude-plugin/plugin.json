@@ -11,7 +11,7 @@
     "github_token": {
       "type": "string",
       "title": "GitHub token",
-      "description": "Using GitHub CLI 2.81.0 or newer? In a separate terminal, run `gh auth status --active --hostname github.com`. Verify the intended account has `write:noodles`; if missing, run `gh auth refresh --hostname github.com --scopes write:noodles` and approve the request. The full CLI token may grant broader access. Run `gh auth token --hostname github.com` in that separate terminal and paste only into this masked field, never chat. Don't run `! gh auth token` in Claude Code: its output enters session history. For a narrower token, create a classic token at https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles (add `repo` for linked private issues or pull requests).",
+      "description": "Using GitHub CLI 2.81.0 or newer? To use your stored login, unset both `GH_TOKEN` and `GITHUB_TOKEN` in a separate terminal before running `gh auth status --active --hostname github.com`. Verify the intended account has `write:noodles`; if missing, run `gh auth refresh --hostname github.com --scopes write:noodles` and approve the request. The full CLI token may grant broader access. Run `gh auth token --hostname github.com` in that same terminal. If you use an environment token instead, it must already have `write:noodles`; `gh auth refresh` can't change it. Paste the token only into this masked field, never chat. Don't run `! gh auth token` in Claude Code: its output enters session history. For a narrower token, create a classic token at https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles (add `repo` for linked private issues or pull requests).",
       "required": true,
       "sensitive": true
     }

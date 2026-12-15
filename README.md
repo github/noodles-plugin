@@ -71,13 +71,22 @@ claude plugin marketplace add https://github.com/github/noodles-plugin.git && cl
 In Claude Code, run `/plugin configure noodles@github-noodles` and enter a
 GitHub token with `write:noodles` in the masked field. If you installed the
 plugin during this session, run `/reload-plugins` first.
-Use `gh auth token --hostname github.com` in a separate terminal after
-authorizing GitHub CLI, or create a
-[classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles).
+
+To copy your stored GitHub CLI token, use a separate terminal with both
+`GH_TOKEN` and `GITHUB_TOKEN` unset. Follow [Authorization](#authorization)
+if you need to add `write:noodles`, then run `gh auth token --hostname github.com`
+in that same terminal. If you use an environment token instead, it must
+already have `write:noodles`; `gh auth refresh` cannot update it. You can also
+create a [classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles).
+
 Paste the token only into the masked field, never into chat. If you used
 `GITHUB_PAT` before, configure the token once using the same command.
+Claude Code saves a copy of the token, so rerun `/plugin configure noodles@github-noodles`
+whenever the token value changes.
 
-Use `/mcp` in Claude Code to check the connection.
+Use `/mcp` in Claude Code to check the connection. If `noodles-remote` is
+missing after you save the token, restart Claude Code and check again. To
+keep your conversation, exit and run `claude --continue` in the same directory.
 
 ### Pi
 
