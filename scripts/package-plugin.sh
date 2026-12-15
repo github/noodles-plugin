@@ -19,7 +19,7 @@ mkdir -p \
   "$bundle_dir/.github/plugin" \
   "$bundle_dir/.claude-plugin"
 cp "$root/plugin.json" "$root/mcp.json" "$root/README.md" "$root/LICENSE" "$bundle_dir/"
-cp -R "$root/assets" "$root/docs" "$root/skills" "$root/mcp" "$root/com.github.copilot" "$bundle_dir/"
+cp -R "$root/assets" "$root/docs" "$root/setup" "$root/skills" "$root/mcp" "$root/com.github.copilot" "$bundle_dir/"
 cp "$root/.github/plugin/marketplace.json" "$bundle_dir/.github/plugin/"
 cp "$root/.claude-plugin/plugin.json" "$root/.claude-plugin/marketplace.json" \
   "$bundle_dir/.claude-plugin/"

@@ -114,7 +114,7 @@ test("release packaging is architecture-neutral and complete", async (t) => {
     const files = (listing) => listing.trim().split("\n").filter((path) => !path.endsWith("/")).sort();
     assert.deepEqual(files(zipListing), files(tarListing));
     assert.deepEqual(files(tarListing), [
-        "LICENSE", "README.md", "assets/logo.svg", "docs/codex-setup.md", "docs/pi.md", "plugin.json", "mcp.json",
+        "LICENSE", "README.md", "assets/logo.svg", "docs/codex-setup.md", "docs/pi.md", "plugin.json", "mcp.json", "setup/codex-config.sh",
         "mcp/claude.mcp.json",
         ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".github/plugin/marketplace.json",
         "skills/noodles/SKILL.md",

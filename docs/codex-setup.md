@@ -11,9 +11,12 @@ commands in `README.md`, such as its scope checks, aren't part of setup.
 
 Rules for every step:
 
-- **Commands:** run each command exactly as written. The only change you
-  may make is replacing `SOURCE` with the marketplace source the user
-  named, or `github/noodles-plugin` if they didn't name one. Never change
+- **Commands:** copy each command character for character; don't
+  retype, reformat, or add spaces. The only change you may make is
+  replacing `SOURCE` with the marketplace source the user named, or
+  `github/noodles-plugin` if they didn't name one. Steps 2, 5, and 6 run
+  `setup/codex-config.sh` from the installed plugin, which changes
+  `config.toml` without printing the token. Never change
   `config.toml` any other way: no edit tool, `sed`, `echo`, `>>`,
   `codex mcp add`, or `codex mcp remove`. Never run
   `codex mcp get --json` or print `config.toml`, because both show the
@@ -70,7 +73,7 @@ to GitHub to download the plugin: send message G instead of the failure
 message.
 
 ```sh
-codex plugin marketplace add SOURCE && codex plugin add noodles@github-noodles && (umask 077; f="${CODEX_HOME:-$HOME/.codex}/config.toml"; touch "$f" && { grep -Eq '^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$' "$f" || printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\n' >> "$f"; }) && codex mcp list
+codex plugin marketplace add SOURCE && codex plugin add noodles@github-noodles && s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && sh "$s" add-server
 ```
 
 **Step 3. Install the GitHub CLI** if step 1 printed `gh: missing`;
@@ -100,14 +103,14 @@ Never start a second sign-in while the first one is still waiting.
 **Step 5. Save the token** *(approval)*. When it finishes, go to step 1:
 
 ```sh
-(set +x; umask 077 && gh="$(command -v gh || echo "$HOME/.local/bin/gh")" && d="${CODEX_HOME:-$HOME/.codex}" && t="$("$gh" auth token --hostname github.com)" && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex mcp list
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && sh "$s" save-token
 ```
 
 **Step 6. Repair `config.toml`** *(approval)*. This keeps the newest
 `noodles-remote` entry. Then go to step 1:
 
 ```sh
-f="${CODEX_HOME:-$HOME/.codex}/config.toml"; cp -p "$f" "$f.bak" && awk -v n="$(grep -Ec '^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$' "$f")" '/^[[:space:]]*\[/{if($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$/)k++; s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/) && k<n} !s' "$f.bak" > "$f.tmp" && mv "$f.tmp" "$f" && chmod 600 "$f" && rm "$f.bak" && codex mcp list
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && sh "$s" repair
 ```
 
 **Messages:**
