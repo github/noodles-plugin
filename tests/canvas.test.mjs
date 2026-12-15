@@ -942,6 +942,51 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         return true;
     });
 
+    // A surfaced 403 invalidates cachedCliToken without auto-retrying writes, while optional allowForbidden 403s keep the cache warm.
+    const cliTokens = ["gho_old_readonly_token\n", "gho_refreshed_write_token\n"];
+    let ghTokenReads = 0;
+    const sentPatches = [];
+    const cliBackedClient = createNoodleApiClient({
+        authResolver: createGitHubAuthResolver({
+            importCopilotApp: async () => ({ getHost: () => null }),
+            env: {},
+            runGh: async () => cliTokens[Math.min(ghTokenReads++, cliTokens.length - 1)],
+        }),
+        fetchImpl: async (url, init = {}) => {
+            const parsed = new URL(url);
+            if (parsed.pathname === "/users/example-org") {
+                return new Response(JSON.stringify({ type: "Organization" }), { status: 200 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/agent-participations") {
+                return new Response("Forbidden", { status: 403 });
+            }
+            if (init.method === "PATCH") {
+                sentPatches.push(init.headers.Authorization);
+                if (init.headers.Authorization === "Bearer gho_old_readonly_token") {
+                    return new Response("Forbidden", {
+                        status: 403,
+                        headers: { "X-OAuth-Scopes": "repo, read:noodles" },
+                    });
+                }
+                return new Response(JSON.stringify({ id: docId, title: "Updated" }), { status: 200 });
+            }
+            return new Response(JSON.stringify({ id: "ws-42", number: 42, title: "Roadmap" }), { status: 200 });
+        },
+    });
+
+    await assert.rejects(cliBackedClient.updateDocTitle(target, docId, "Updated"), { status: 403 });
+    assert.deepEqual(sentPatches, ["Bearer gho_old_readonly_token"]);
+    assert.equal(ghTokenReads, 1);
+
+    const updatedDoc = await cliBackedClient.updateDocTitle(target, docId, "Updated");
+    assert.equal(updatedDoc.title, "Updated");
+    assert.deepEqual(sentPatches, ["Bearer gho_old_readonly_token", "Bearer gho_refreshed_write_token"]);
+    assert.equal(ghTokenReads, 2);
+
+    await cliBackedClient.fetchAgentParticipations(target);
+    await cliBackedClient.fetchAgentParticipations(target);
+    assert.equal(ghTokenReads, 2);
+
     assert.equal(resolveOverviewErrorSyncLabel({ status: 401 }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 403 }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 404 }), "Error");

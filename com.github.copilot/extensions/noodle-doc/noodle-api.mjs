@@ -342,7 +342,11 @@ export function createNoodleApiClient({
     const resolvedOwnerTypes = new Map();
     const etagCache = new Map();
 
-    async function requestJson(path, operation, { method = "GET", body, retryAuth = true } = {}) {
+    async function requestJson(
+        path,
+        operation,
+        { method = "GET", body, retryAuth = true, clearAuthCacheOnForbidden = true } = {},
+    ) {
         let token;
         try {
             token = await authResolver.resolveToken();
@@ -382,7 +386,11 @@ export function createNoodleApiClient({
 
         if (response.status === 401 && retryAuth && typeof authResolver.clearCache === "function") {
             authResolver.clearCache();
-            return requestJson(path, operation, { method, body, retryAuth: false });
+            return requestJson(path, operation, { method, body, retryAuth: false, clearAuthCacheOnForbidden });
+        }
+
+        if (response.status === 403 && clearAuthCacheOnForbidden && typeof authResolver.clearCache === "function") {
+            authResolver.clearCache();
         }
 
         if (!response.ok) {
@@ -450,7 +458,7 @@ export function createNoodleApiClient({
 
     async function requestOptionalCollection(path, operation, { allowForbidden = false, allowTransientFailure = false, envelopeKey } = {}) {
         try {
-            const data = await requestJson(path, operation);
+            const data = await requestJson(path, operation, { clearAuthCacheOnForbidden: !allowForbidden });
             if (Array.isArray(data)) return data;
             if (envelopeKey && Array.isArray(data?.[envelopeKey])) return data[envelopeKey];
             if (Array.isArray(data?.participations)) return data.participations;
