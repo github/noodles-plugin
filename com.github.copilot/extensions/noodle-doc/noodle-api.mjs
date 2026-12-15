@@ -1,4 +1,5 @@
 import { resolveDocContext } from "./doc-context.mjs";
+import { missingGitHubAuthMessage } from "./github-auth.mjs";
 
 const githubApiVersion = "2026-03-10";
 const defaultApiBaseUrl = "https://api.github.com";
@@ -224,12 +225,57 @@ function workstreamBasePath(owner, number, ownerType) {
     return `/${prefix}/${encodeURIComponent(owner)}/workstreams/${encodeURIComponent(String(number))}`;
 }
 
-function classifyStatusError(operation, status) {
+function classifyForbiddenError(operation, { response, method = "GET" } = {}) {
+    const ssoHeader = response?.headers?.get?.("x-github-sso");
+    const ssoRequired = typeof ssoHeader === "string" && /^required\b/i.test(ssoHeader.trim());
+    const rawScopes = response?.headers?.get?.("x-oauth-scopes");
+    if (typeof rawScopes === "string") {
+        const scopes = new Set(
+            rawScopes
+                .split(",")
+                .map((scope) => scope.trim().toLowerCase())
+                .filter(Boolean),
+        );
+        const isReadMethod = method === "GET" || method === "HEAD";
+        const hasWriteScope = scopes.has("noodles") || scopes.has("write:noodles");
+        const hasReadScope = hasWriteScope || scopes.has("read:noodles");
+        const ssoSuffix = ssoRequired
+            ? " Also complete organization SAML SSO at https://noodles.github.com."
+            : "";
+        if (!hasReadScope) {
+            return new NoodleApiError(
+                `GitHub denied access to ${operation}: your GitHub token is missing the Noodles scope (write:noodles). In Copilot App, enable Settings > Experimental > Noodles and use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+                403,
+            );
+        }
+        if (!isReadMethod && !hasWriteScope) {
+            return new NoodleApiError(
+                `GitHub denied access to ${operation}: your GitHub token only grants read:noodles and write:noodles is required. In Copilot App, use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+                403,
+            );
+        }
+    }
+    if (ssoRequired) {
+        return new NoodleApiError(
+            `GitHub denied access to ${operation}: organization SAML SSO is required. Complete SSO at https://noodles.github.com (or authorize your token for SSO) and reload.`,
+            403,
+        );
+    }
+    return new NoodleApiError(
+        `GitHub denied access to ${operation}. Confirm access to this Noodle, organization SAML SSO at https://noodles.github.com, and the write:noodles token scope (in Copilot App: Settings > Accounts > Account actions > Update authorization).`,
+        403,
+    );
+}
+
+function classifyStatusError(operation, status, details) {
     switch (status) {
         case 401:
-            return new NoodleApiError(`GitHub rejected the credential while trying to ${operation}.`, 401);
+            return new NoodleApiError(
+                `GitHub rejected the credential while trying to ${operation}. In Copilot App, use Settings > Accounts > Account actions > Update authorization, or refresh GH_TOKEN or gh auth with write:noodles.`,
+                401,
+            );
         case 403:
-            return new NoodleApiError(`GitHub denied access to ${operation}. Verify repository/organization access and token scopes.`, 403);
+            return classifyForbiddenError(operation, details);
         case 404:
             return new NoodleApiError(`Could not find the requested resource to ${operation}.`, 404);
         case 409:
@@ -302,7 +348,7 @@ export function createNoodleApiClient({
             throw new NoodleApiError(
                 error instanceof Error && error.message
                     ? error.message
-                    : "GitHub authentication unavailable. Sign in to GitHub in Copilot App, set GH_TOKEN, or run `gh auth login -h github.com`.",
+                    : missingGitHubAuthMessage,
                 401,
             );
         }
@@ -338,7 +384,7 @@ export function createNoodleApiClient({
         }
 
         if (!response.ok) {
-            throw classifyStatusError(operation, response.status);
+            throw classifyStatusError(operation, response.status, { response, method });
         }
 
         if (!isGet) {

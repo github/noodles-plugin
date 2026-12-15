@@ -5,6 +5,9 @@ const defaultTimeoutMs = 5000;
 const maxOutputBytes = 4096;
 const maxTokenLength = 512;
 
+export const missingGitHubAuthMessage =
+    "GitHub authentication unavailable. Sign in to GitHub in Copilot App (with Noodles enabled), set GH_TOKEN with `write:noodles`, or run `gh auth login --hostname github.com --scopes write:noodles`.";
+
 export function validateOpaqueToken(raw) {
     if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > maxOutputBytes) {
         return null;
@@ -118,9 +121,7 @@ export function createGitHubAuthResolver({
                 // Never echo subprocess errors or raw output.
             }
 
-            throw new Error(
-                "GitHub authentication unavailable. Sign in to GitHub in Copilot App, set GH_TOKEN, or run `gh auth login -h github.com`.",
-            );
+            throw new Error(missingGitHubAuthMessage);
         },
     };
 }

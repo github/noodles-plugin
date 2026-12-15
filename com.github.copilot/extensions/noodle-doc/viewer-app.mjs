@@ -56,6 +56,13 @@ function normalizeNoodleWebUrl(rawUrl) {
     }
 }
 
+export function resolveOverviewErrorSyncLabel(error) {
+    const status = error?.status;
+    if (status === 401 || status === 403) return "Auth required";
+    if (typeof status === "number" && status >= 400 && status < 500) return "Error";
+    return "Offline";
+}
+
 export function resolveNoodleWebUrl(overview, { documentId = null } = {}) {
     const baseCandidate =
         normalizeNoodleWebUrl(overview?.noodleUrl) ||
@@ -4119,7 +4126,7 @@ function initViewerApp() {
         } catch (error) {
             if (overviewGen !== state.overviewGen) return;
             if (contentGen !== state.contentGen) return;
-            setSyncState("error", "Offline");
+            setSyncState("error", resolveOverviewErrorSyncLabel(error));
             if (!state.isEditing) {
                 setMainPaneFullBleed(false);
                 state.contentCommitted = false;
