@@ -1,6 +1,6 @@
 ---
 name: noodles
-description: Work with GitHub Noodles, status updates, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle.
+description: Work with GitHub Noodles, status updates, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle, and for Noodles setup or authentication errors.
 ---
 
 # Noodles
@@ -95,5 +95,30 @@ On `409` or a passage-not-found refusal, reread once, revise the edit, and
 get approval before writing again. If the same refusal returns or the error
 says not to retry, stop and report it. Use the same rules for decision Markdown.
 
-If a tool is unavailable or fails, report the operation and specific error.
-Continue unrelated work without bypassing the configured connection.
+## Authentication and access errors
+
+Noodles requires `write:noodles` (`read:noodles` for read-only), so standard
+GitHub calls can succeed while `noodles-remote` or Noodle Canvas fails with
+`re-authentication required`, `401`, `403`, or a `404` when the token lacks
+Noodles scope. Give the recovery steps for the active host:
+
+- **Copilot App:** Enable **Settings > Experimental > Noodles**. If Noodles
+  still asks to re-authenticate while signed in, open **Settings > Accounts**
+  and choose **Account actions > Update authorization** for your GitHub account
+  (**Customize > Installed > Sign in** reuses the existing account token).
+- **GitHub CLI (`gh`) — Copilot CLI, Claude Code, and Pi:** In a shell without
+  `GH_TOKEN` or `GITHUB_TOKEN` set, run
+  `gh auth refresh --hostname github.com --scopes write:noodles`. Start Copilot
+  CLI with `(token="$(gh auth token --hostname github.com)" && COPILOT_GITHUB_TOKEN="$token" copilot)`
+  (`/login` omits `write:noodles`), paste `gh auth token --hostname github.com`
+  into `/plugin configure noodles@github-noodles` (masked field, never chat or
+  `! gh auth token`) and restart Claude Code, or restart Pi.
+- **Classic PAT:** Update the token at `https://github.com/settings/tokens`
+  with `write:noodles`, save the updated token via
+  `/plugin configure noodles@github-noodles` in Claude Code (or update your
+  configured token environment variable), and restart.
+- **Organization SAML SSO:** Complete SSO at `https://noodles.github.com` (or
+  authorize your classic PAT for SSO).
+
+If another tool error occurs, report the operation and specific error, and
+continue unrelated work without bypassing the configured connection.

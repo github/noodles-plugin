@@ -95,6 +95,7 @@ import {
     renderSidebarNavHtml,
     renderUpdatesListHtml,
     resolveNoodleWebUrl,
+    resolveOverviewErrorSyncLabel,
     resolvePassageRangeInContainer,
     resolveStarredItems,
     stepDoodleZoom,
@@ -551,6 +552,31 @@ test("GitHub auth resolver prefers @github/copilot-app, falls back to env and gh
     assert.equal(await cliResolver.resolveToken(), "gho_cli_token_abc");
     assert.equal(ghCalls, 2);
 
+    // An overlapping runGh started before clearCache() must not repopulate cachedCliToken.
+    let resolveInFlightGh;
+    let markGhStarted;
+    const ghStarted = new Promise((resolve) => { markGhStarted = resolve; });
+    let racedGhCalls = 0;
+    const racedResolver = createGitHubAuthResolver({
+        importCopilotApp: async () => ({ getHost: () => null }),
+        env: {},
+        runGh: async () => {
+            const call = ++racedGhCalls;
+            if (call === 1) {
+                markGhStarted();
+                return new Promise((resolve) => { resolveInFlightGh = resolve; });
+            }
+            return "gho_fresh_token\n";
+        },
+    });
+    const inFlightLookup = racedResolver.resolveToken();
+    await ghStarted;
+    racedResolver.clearCache();
+    resolveInFlightGh("gho_stale_token\n");
+    assert.equal(await inFlightLookup, "gho_stale_token");
+    assert.equal(await racedResolver.resolveToken(), "gho_fresh_token");
+    assert.equal(racedGhCalls, 2);
+
     const failingResolver = createGitHubAuthResolver({
         importCopilotApp: async () => { throw new Error("secret-host-token"); },
         env: {},
@@ -559,6 +585,7 @@ test("GitHub auth resolver prefers @github/copilot-app, falls back to env and gh
     await assert.rejects(failingResolver.resolveToken(), (err) => {
         assert.doesNotMatch(err.message, /secret-host-token|secret-cli-output/);
         assert.match(err.message, /GitHub authentication unavailable/);
+        assert.match(err.message, /--scopes write:noodles/);
         return true;
     });
 
@@ -836,6 +863,252 @@ test("Noodle API client resolves organization and personal Noodles, Docs, HTML D
     assert.equal(decRes.decision.title, "Use loopback server");
 
     assert.ok(requests.every((r) => r.headers.Authorization === "Bearer test-secret-token"));
+});
+
+test("Noodle API client and viewer distinguish 401, missing write:noodles scope, SAML SSO, and offline errors", async () => {
+    const target = resolveDocContext(noodleUrl);
+    const docId = "12345678-1234-1234-1234-123456789abc";
+    let workstreamStatus = 401;
+    let workstreamHeaders = {};
+    let clearCacheCalls = 0;
+
+    const client = createNoodleApiClient({
+        authResolver: {
+            resolveToken: async () => "test-token",
+            clearCache: () => { clearCacheCalls++; },
+        },
+        fetchImpl: async (url) => {
+            const parsed = new URL(url);
+            if (parsed.pathname === "/users/example-org") {
+                return new Response(JSON.stringify({ type: "Organization" }), { status: 200 });
+            }
+            return new Response("Denied", { status: workstreamStatus, headers: workstreamHeaders });
+        },
+    });
+
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.ok(err instanceof NoodleApiError);
+        assert.equal(err.status, 401);
+        assert.match(err.message, /Update authorization/);
+        assert.match(err.message, /write:noodles/);
+        return true;
+    });
+    assert.equal(clearCacheCalls, 1);
+
+    workstreamStatus = 403;
+    workstreamHeaders = { "X-OAuth-Scopes": "repo, read:org" };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /token is missing write:noodles/);
+        assert.match(err.message, /Update authorization in Settings > Accounts/);
+        return true;
+    });
+
+    workstreamHeaders = { "X-OAuth-Scopes": "repo, read:noodles" };
+    await assert.rejects(
+        client.updateDocTitle(target, docId, "Updated"),
+        (err) => {
+            assert.equal(err.status, 403);
+            assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
+            return true;
+        },
+    );
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo, write:noodles",
+        "X-GitHub-SSO": "required; url=https://github.com/orgs/example-org/sso?authorization_request=secret-sso-nonce",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /complete organization SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.doesNotMatch(err.message, /secret-sso-nonce/);
+        return true;
+    });
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "",
+        "X-GitHub-SSO": "required; url=https://github.com/orgs/example-org/sso?authorization_request=secret-sso-nonce",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /complete organization SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.doesNotMatch(err.message, /missing write:noodles/);
+        assert.doesNotMatch(err.message, /secret-sso-nonce/);
+        return true;
+    });
+
+    workstreamHeaders = { "X-OAuth-Scopes": "" };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /Check Noodle access/);
+        assert.doesNotMatch(err.message, /missing write:noodles/);
+        return true;
+    });
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo",
+        "X-GitHub-SSO": "required; url=https://github.com/orgs/example-org/sso?authorization_request=secret-sso-nonce",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /token is missing write:noodles/);
+        assert.match(err.message, /Complete SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.doesNotMatch(err.message, /secret-sso-nonce/);
+        return true;
+    });
+
+    workstreamHeaders = {};
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.match(err.message, /write:noodles/);
+        return true;
+    });
+
+    // Missing-scope 404s (non-empty X-OAuth-Scopes before existence check) vs genuine 404s (including ghu_ empty X-OAuth-Scopes).
+    workstreamStatus = 404;
+    const beforeScope404Clears = clearCacheCalls;
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo",
+        "X-Accepted-OAuth-Scopes": "read:noodles",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /token is missing write:noodles/);
+        assert.match(err.message, /returns 404 without checking whether this Noodle exists/);
+        assert.equal(resolveOverviewErrorSyncLabel(err), "Auth required");
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 1);
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo, read:noodles",
+        "X-Accepted-OAuth-Scopes": "write:noodles",
+    };
+    await assert.rejects(client.fetchDoc(target, docId, "corkboard"), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 2);
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo, read:noodles",
+        "X-Accepted-OAuth-Scopes": "read:noodles, write:noodles",
+    };
+    await assert.rejects(client.updateDocTitle(target, docId, "Updated"), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 3);
+
+    for (const normalNotFoundHeaders of [
+        { "X-OAuth-Scopes": "repo, write:noodles", "X-Accepted-OAuth-Scopes": "read:noodles" },
+        { "X-OAuth-Scopes": "", "X-Accepted-OAuth-Scopes": "read:noodles" },
+        {},
+    ]) {
+        workstreamHeaders = normalNotFoundHeaders;
+        await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+            assert.equal(err.status, 404);
+            assert.equal(err.authRequired, false);
+            assert.equal(err.message, "Could not find the requested resource to read Noodle metadata.");
+            assert.equal(resolveOverviewErrorSyncLabel(err), "Error");
+            return true;
+        });
+    }
+    assert.equal(clearCacheCalls, beforeScope404Clears + 3);
+
+    // Loopback server preserves authRequired on missing-scope 404s and omits it on genuine 404s.
+    let loopbackErr = new NoodleApiError("Missing scope 404", 404, { authRequired: true });
+    const loopbackAuthServer = await startNoodleCanvasServer({
+        initialTarget: target,
+        apiClient: {
+            fetchNoodleOverview: async () => { throw loopbackErr; },
+        },
+    });
+    try {
+        const missingScopeRes = await fetch(`${loopbackAuthServer.origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: loopbackAuthServer.token },
+        });
+        assert.equal(missingScopeRes.status, 404);
+        const missingScopeJson = await missingScopeRes.json();
+        assert.equal(missingScopeJson.authRequired, true);
+        assert.equal(resolveOverviewErrorSyncLabel({ status: 404, data: missingScopeJson }), "Auth required");
+
+        loopbackErr = new NoodleApiError("Not found", 404);
+        const normal404Res = await fetch(`${loopbackAuthServer.origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: loopbackAuthServer.token },
+        });
+        assert.equal(normal404Res.status, 404);
+        const normal404Json = await normal404Res.json();
+        assert.equal("authRequired" in normal404Json, false);
+        assert.equal(resolveOverviewErrorSyncLabel({ status: 404, data: normal404Json }), "Error");
+    } finally {
+        await loopbackAuthServer.close();
+    }
+
+    // A surfaced 403 invalidates cachedCliToken without auto-retrying writes, while optional allowForbidden 403/404s keep the cache warm.
+    const cliTokens = ["gho_old_readonly_token\n", "gho_refreshed_write_token\n"];
+    let ghTokenReads = 0;
+    const sentPatches = [];
+    const cliBackedClient = createNoodleApiClient({
+        authResolver: createGitHubAuthResolver({
+            importCopilotApp: async () => ({ getHost: () => null }),
+            env: {},
+            runGh: async () => cliTokens[Math.min(ghTokenReads++, cliTokens.length - 1)],
+        }),
+        fetchImpl: async (url, init = {}) => {
+            const parsed = new URL(url);
+            if (parsed.pathname === "/users/example-org") {
+                return new Response(JSON.stringify({ type: "Organization" }), { status: 200 });
+            }
+            if (parsed.pathname === "/orgs/example-org/workstreams/42/agent-participations") {
+                return new Response("Not Found", {
+                    status: 404,
+                    headers: {
+                        "X-OAuth-Scopes": "repo, read:noodles",
+                        "X-Accepted-OAuth-Scopes": "write:noodles",
+                    },
+                });
+            }
+            if (init.method === "PATCH") {
+                sentPatches.push(init.headers.Authorization);
+                if (init.headers.Authorization === "Bearer gho_old_readonly_token") {
+                    return new Response("Forbidden", {
+                        status: 403,
+                        headers: { "X-OAuth-Scopes": "repo, read:noodles" },
+                    });
+                }
+                return new Response(JSON.stringify({ id: docId, title: "Updated" }), { status: 200 });
+            }
+            return new Response(JSON.stringify({ id: "ws-42", number: 42, title: "Roadmap" }), { status: 200 });
+        },
+    });
+
+    await assert.rejects(cliBackedClient.updateDocTitle(target, docId, "Updated"), { status: 403 });
+    assert.deepEqual(sentPatches, ["Bearer gho_old_readonly_token"]);
+    assert.equal(ghTokenReads, 1);
+
+    const updatedDoc = await cliBackedClient.updateDocTitle(target, docId, "Updated");
+    assert.equal(updatedDoc.title, "Updated");
+    assert.deepEqual(sentPatches, ["Bearer gho_old_readonly_token", "Bearer gho_refreshed_write_token"]);
+    assert.equal(ghTokenReads, 2);
+
+    await cliBackedClient.fetchAgentParticipations(target);
+    await cliBackedClient.fetchAgentParticipations(target);
+    assert.equal(ghTokenReads, 2);
+
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 401 }), "Auth required");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 403 }), "Auth required");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 404, authRequired: true }), "Auth required");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 404 }), "Error");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 429 }), "Error");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 502 }), "Offline");
+    assert.equal(resolveOverviewErrorSyncLabel(new Error("Failed to fetch")), "Offline");
 });
 
 test("loopback server enforces token, Host/Origin checks, serves viewer HTML, and tracks in-panel navigation", async (t) => {

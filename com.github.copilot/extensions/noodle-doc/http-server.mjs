@@ -637,7 +637,10 @@ export async function startNoodleCanvasServer({
                 ? error.message
                 : "Unexpected error while loading Noodle content.";
             if (!res.headersSent) {
-                writeJson(res, status, { error: message });
+                writeJson(res, status, {
+                    error: message,
+                    ...(error instanceof NoodleApiError && error.authRequired ? { authRequired: true } : {}),
+                });
             } else {
                 res.end();
             }

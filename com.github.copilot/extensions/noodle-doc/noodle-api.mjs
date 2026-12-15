@@ -1,4 +1,5 @@
 import { resolveDocContext } from "./doc-context.mjs";
+import { missingGitHubAuthMessage } from "./github-auth.mjs";
 
 const githubApiVersion = "2026-03-10";
 const defaultApiBaseUrl = "https://api.github.com";
@@ -21,9 +22,10 @@ function withDisplayTitle(doc, type) {
 }
 
 export class NoodleApiError extends Error {
-    constructor(message, status = 500) {
+    constructor(message, status = 500, { authRequired = status === 401 || status === 403 } = {}) {
         super(message);
         this.status = status;
+        this.authRequired = Boolean(authRequired);
     }
 }
 
@@ -224,14 +226,97 @@ function workstreamBasePath(owner, number, ownerType) {
     return `/${prefix}/${encodeURIComponent(owner)}/workstreams/${encodeURIComponent(String(number))}`;
 }
 
-function classifyStatusError(operation, status) {
+function parseScopeHeader(raw) {
+    if (typeof raw !== "string") return new Set();
+    return new Set(
+        raw
+            .split(",")
+            .map((scope) => scope.trim().toLowerCase())
+            .filter(Boolean),
+    );
+}
+
+function detectMissingNoodlesScope({ response, method = "GET" } = {}) {
+    const rawScopes = response?.headers?.get?.("x-oauth-scopes");
+    if (typeof rawScopes !== "string") return null;
+    const scopes = parseScopeHeader(rawScopes);
+    if (scopes.size === 0) return null;
+
+    const acceptedScopes = parseScopeHeader(response?.headers?.get?.("x-accepted-oauth-scopes"));
+    const isReadMethod = method === "GET" || method === "HEAD";
+    const requiresWriteScope = !isReadMethod || (acceptedScopes.has("write:noodles") && !acceptedScopes.has("read:noodles"));
+    const hasWriteScope = scopes.has("write:noodles");
+    const hasReadScope = hasWriteScope || scopes.has("read:noodles");
+    if (!hasReadScope) return "missing_noodles";
+    if (requiresWriteScope && !hasWriteScope) return "missing_write";
+    return null;
+}
+
+function formatSsoSuffix(response) {
+    const ssoHeader = response?.headers?.get?.("x-github-sso");
+    return typeof ssoHeader === "string" && /^required\b/i.test(ssoHeader.trim())
+        ? " Complete SAML SSO at https://noodles.github.com."
+        : "";
+}
+
+function classifyForbiddenError(operation, details = {}) {
+    const ssoSuffix = formatSsoSuffix(details.response);
+    const missingScope = detectMissingNoodlesScope(details);
+    if (missingScope === "missing_noodles") {
+        return new NoodleApiError(
+            `GitHub denied access to ${operation}: token is missing write:noodles. Update authorization in Settings > Accounts, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+            403,
+        );
+    }
+    if (missingScope === "missing_write") {
+        return new NoodleApiError(
+            `GitHub denied access to ${operation}: write:noodles is required (token only has read:noodles). Update authorization in Settings > Accounts, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+            403,
+        );
+    }
+    if (ssoSuffix) {
+        return new NoodleApiError(
+            `GitHub denied access to ${operation}: complete organization SAML SSO at https://noodles.github.com and reload.`,
+            403,
+        );
+    }
+    return new NoodleApiError(
+        `GitHub denied access to ${operation}. Check Noodle access, SAML SSO at https://noodles.github.com, and write:noodles scope.`,
+        403,
+    );
+}
+
+function classifyNotFoundError(operation, details = {}) {
+    const missingScope = detectMissingNoodlesScope(details);
+    if (!missingScope) {
+        return new NoodleApiError(`Could not find the requested resource to ${operation}.`, 404);
+    }
+    const ssoSuffix = formatSsoSuffix(details.response);
+    if (missingScope === "missing_noodles") {
+        return new NoodleApiError(
+            `Could not ${operation}: token is missing write:noodles (GitHub returns 404 without checking whether this Noodle exists). Update authorization in Settings > Accounts, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+            404,
+            { authRequired: true },
+        );
+    }
+    return new NoodleApiError(
+        `Could not ${operation}: write:noodles is required (token only has read:noodles). Update authorization in Settings > Accounts, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+        404,
+        { authRequired: true },
+    );
+}
+
+function classifyStatusError(operation, status, details) {
     switch (status) {
         case 401:
-            return new NoodleApiError(`GitHub rejected the credential while trying to ${operation}.`, 401);
+            return new NoodleApiError(
+                `GitHub rejected the credential while trying to ${operation}. Update authorization in Settings > Accounts, or refresh GH_TOKEN or gh auth with write:noodles.`,
+                401,
+            );
         case 403:
-            return new NoodleApiError(`GitHub denied access to ${operation}. Verify repository/organization access and token scopes.`, 403);
+            return classifyForbiddenError(operation, details);
         case 404:
-            return new NoodleApiError(`Could not find the requested resource to ${operation}.`, 404);
+            return classifyNotFoundError(operation, details);
         case 409:
             return new NoodleApiError("This document was updated elsewhere. Reload before saving your changes.", 409);
         case 422:
@@ -294,7 +379,11 @@ export function createNoodleApiClient({
     const resolvedOwnerTypes = new Map();
     const etagCache = new Map();
 
-    async function requestJson(path, operation, { method = "GET", body, retryAuth = true } = {}) {
+    async function requestJson(
+        path,
+        operation,
+        { method = "GET", body, retryAuth = true, clearAuthCacheOnScopeOrForbidden = true } = {},
+    ) {
         let token;
         try {
             token = await authResolver.resolveToken();
@@ -302,7 +391,7 @@ export function createNoodleApiClient({
             throw new NoodleApiError(
                 error instanceof Error && error.message
                     ? error.message
-                    : "GitHub authentication unavailable. Sign in to GitHub in Copilot App, set GH_TOKEN, or run `gh auth login -h github.com`.",
+                    : missingGitHubAuthMessage,
                 401,
             );
         }
@@ -334,11 +423,20 @@ export function createNoodleApiClient({
 
         if (response.status === 401 && retryAuth && typeof authResolver.clearCache === "function") {
             authResolver.clearCache();
-            return requestJson(path, operation, { method, body, retryAuth: false });
+            return requestJson(path, operation, { method, body, retryAuth: false, clearAuthCacheOnScopeOrForbidden });
         }
 
         if (!response.ok) {
-            throw classifyStatusError(operation, response.status);
+            const statusError = classifyStatusError(operation, response.status, { response, method });
+            if (
+                clearAuthCacheOnScopeOrForbidden &&
+                response.status !== 401 &&
+                statusError.authRequired &&
+                typeof authResolver.clearCache === "function"
+            ) {
+                authResolver.clearCache();
+            }
+            throw statusError;
         }
 
         if (!isGet) {
@@ -387,7 +485,7 @@ export function createNoodleApiClient({
             const data = await requestJson(`${basePath}${subPath}`, operation, options);
             return { coords, ownerType, basePath, data };
         } catch (error) {
-            if (error instanceof NoodleApiError && error.status === 404) {
+            if (error instanceof NoodleApiError && error.status === 404 && !error.authRequired) {
                 const fallbackType = ownerType === "organization" ? "user" : "organization";
                 const fallbackBasePath = workstreamBasePath(coords.owner, coords.number, fallbackType);
                 const data = await requestJson(`${fallbackBasePath}${subPath}`, operation, options);
@@ -402,7 +500,7 @@ export function createNoodleApiClient({
 
     async function requestOptionalCollection(path, operation, { allowForbidden = false, allowTransientFailure = false, envelopeKey } = {}) {
         try {
-            const data = await requestJson(path, operation);
+            const data = await requestJson(path, operation, { clearAuthCacheOnScopeOrForbidden: !allowForbidden });
             if (Array.isArray(data)) return data;
             if (envelopeKey && Array.isArray(data?.[envelopeKey])) return data[envelopeKey];
             if (Array.isArray(data?.participations)) return data.participations;
@@ -414,7 +512,11 @@ export function createNoodleApiClient({
             if (error instanceof NoodleApiError && error.status === 401) {
                 throw error;
             }
-            if (error instanceof NoodleApiError && (error.status === 404 || (allowForbidden && error.status === 403))) {
+            if (
+                error instanceof NoodleApiError &&
+                ((error.status === 404 && (!error.authRequired || allowForbidden)) ||
+                    (allowForbidden && error.status === 403))
+            ) {
                 return [];
             }
             if (allowTransientFailure) {

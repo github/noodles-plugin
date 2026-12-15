@@ -10,11 +10,14 @@ spec, or implement a change from a Doc.
 
 ### Authorization
 
-Follow the on-screen authorization prompt. To update access:
+Noodles requires `write:noodles` (`read:noodles` for read-only), so standard
+GitHub tools can work while `noodles-remote` or Noodle Canvas asks to
+re-authenticate. Follow the prompt, or update access:
 
-- **Copilot App:** With Noodles enabled, open **Settings > Accounts**, choose
-  **Account actions > Update authorization** for your GitHub account, and
-  follow the prompt.
+- **Copilot App:** Enable **Settings > Experimental > Noodles**. If Noodles
+  still asks to re-authenticate while signed in, open **Settings > Accounts**
+  and choose **Account actions > Update authorization** for your GitHub account
+  (**Customize > Installed > Sign in** reuses your existing account token).
 - **GitHub CLI:** To update the active `gh` OAuth credential, use a shell
   without `GH_TOKEN` or `GITHUB_TOKEN` set and run:
 
@@ -39,6 +42,8 @@ Follow the on-screen authorization prompt. To update access:
   for reading and editing Noodles. `read:noodles` grants read-only access,
   but the token editor may only offer `write:noodles`. Classic tokens are not
   supported for Copilot CLI sign-in.
+- **Organization SAML SSO:** Complete SSO at <https://noodles.github.com> (or
+  authorize your classic token for SSO).
 
 The `repo` scope may also be needed for linked issues and pull requests.
 
