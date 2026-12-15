@@ -9,6 +9,19 @@ function trim(value) {
     return value
 }
 
+# Recognize the string arrays used by Codex tool filters without rewriting their lines.
+function tool_array(value) {
+    while ((value = trim(value)) !~ /^(#.*)?$/) {
+        if (value ~ /^\][[:space:]]*(#.*)?$/)
+            return 0
+        if (array_comma ? !match(value, /^,/) : !match(value, "^" string_pattern))
+            fail("Unsupported Noodles tool filter array; no configuration was changed.")
+        value = substr(value, RLENGTH + 1)
+        array_comma = !array_comma
+    }
+    return 1
+}
+
 # Parse only a one-line table of string headers. Refuse other shapes rather than rewrite them.
 function headers(value, adding,    item, equals, name, kept, authorization, rest) {
     if (!sub(/^[[:space:]]*\{[[:space:]]*/, "", value))
@@ -48,7 +61,10 @@ BEGIN {
     prefix = "^[[:space:]]*\\[[[:space:]]*" mcp "[[:space:]]*\\.[[:space:]]*" name "[[:space:]]*"
     table = prefix "\\][[:space:]]*(#.*)?$"
     key_pattern = "([A-Za-z0-9_-]+|\"[A-Za-z0-9_-]+\"|\047[A-Za-z0-9_-]+\047)"
-    item_pattern = "^" key_pattern "[[:space:]]*=[[:space:]]*(\"([^\"\\\\]|\\\\.)*\"|\047[^\047]*\047)"
+    string_pattern = "(\"([^\"\\\\]|\\\\.)*\"|\047[^\047]*\047)"
+    item_pattern = "^" key_pattern "[[:space:]]*=[[:space:]]*" string_pattern
+    filter = "(enabled|disabled)_tools"
+    filter_pattern = "^[[:space:]]*(" filter "|\"" filter "\"|\047" filter "\047)[[:space:]]*=[[:space:]]*\\["
     url = "https://api.githubcopilot.com/mcp/x/noodles"
     saving = action ~ /^save-token/
     if (saving && (getline token < tokenfile) != 1)
@@ -62,6 +78,19 @@ END {
         fail("No valid token was supplied.")
     for (i = 1; i <= NR; i++) {
         line = lines[i]
+        if (in_array) {
+            group[i] = current
+            continuation[i] = 1
+            in_array = tool_array(line)
+            continue
+        }
+        if (current && match(line, filter_pattern)) {
+            value = substr(line, RLENGTH + 1)
+            group[i] = current
+            array_comma = 0
+            in_array = tool_array(value)
+            continue
+        }
         if (line !~ /^[[:space:]]*#/ && (index(line, "\"\"\"") || index(line, "\047\047\047")))
             fail("Multiline TOML strings require manual setup; no configuration was changed.")
         if (line ~ table) {
@@ -76,6 +105,8 @@ END {
         }
         group[i] = current
     }
+    if (in_array)
+        fail("Unterminated Noodles tool filter array; no configuration was changed.")
     if (count > 1 && action != "repair")
         fail("Duplicate noodles-remote tables; run the targeted repair first.")
     if (action == "add-server" && count)
@@ -86,7 +117,7 @@ END {
     for (i = 1; i <= NR; i++) {
         line = lines[i]
         current = group[i]
-        if (!current || i == start[current] || line ~ /^[[:space:]]*(#.*)?$/)
+        if (!current || i == start[current] || continuation[i] || line ~ /^[[:space:]]*(#.*)?$/)
             continue
         if (!match(line, "^[[:space:]]*" key_pattern "[[:space:]]*="))
             fail("Unsupported Noodles setting; use the harness's supported configuration controls.")

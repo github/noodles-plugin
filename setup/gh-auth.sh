@@ -16,13 +16,30 @@ supported() {
 }
 
 gh=
-for candidate in "$(command -v gh || :)" "$HOME/.local/bin/gh" "$HOME/.local/bin/gh.exe"; do
-  if [ -n "$candidate" ] && supported "$candidate"; then
-    gh="$candidate"
+find_supported() {
+  for candidate in "$@"; do
+    if [ -f "$candidate" ] && [ -x "$candidate" ] && supported "$candidate"; then
+      gh="$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+remaining="${PATH-}:"
+while [ -n "$remaining" ]; do
+  directory="${remaining%%:*}"
+  remaining="${remaining#*:}"
+  case "$directory" in
+    /*) ;;
+    *) directory="$PWD/${directory:-.}" ;;
+  esac
+  if find_supported "$directory/gh" "$directory/gh.exe"; then
     break
   fi
 done
-[ -n "$gh" ] || fail "GitHub CLI 2.81.0 or newer is required. Install or update it, or use a browser token."
+[ -n "$gh" ] || find_supported "$HOME/.local/bin/gh" "$HOME/.local/bin/gh.exe" ||
+  fail "GitHub CLI 2.81.0 or newer is required. Install or update it, or use a browser token."
 
 if [ "${1:-}" = executable ]; then
   printf '%s\n' "$gh"

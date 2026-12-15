@@ -207,6 +207,22 @@ printf '%s|%s' "\${GH_DEBUG:-}" "\${DEBUG:-}" > "$DEBUG_MARKER"
     assert.equal(await readFile(marker, "utf8"), "|");
 });
 
+test("GitHub CLI discovery skips an old executable earlier on PATH", async (t) => {
+    const f = await fixture(t);
+    await f.command("gh", "echo 'gh version 2.80.0'");
+    const later = join(f.directory, "later bin");
+    await mkdir(later);
+    const gh = join(later, "gh");
+    await writeFile(gh, "#!/bin/sh\necho 'gh version 2.81.0'\n", { mode: 0o700 });
+    const localBin = join(f.home, ".local/bin");
+    await mkdir(localBin, { recursive: true });
+    await writeFile(join(localBin, "gh"), "#!/bin/sh\necho 'gh version 2.100.0'\n", { mode: 0o700 });
+    const { stdout } = await exec("sh", [join(root, "setup/gh-auth.sh"), "executable"], {
+        env: { ...f.env, PATH: `${f.bin}:${later}` },
+    });
+    assert.equal(stdout.trim(), gh);
+});
+
 const endpoint = "https://api.githubcopilot.com/mcp/x/noodles";
 const noodles = (header = "[mcp_servers.noodles-remote]") => `${header}\nurl = "${endpoint}"\n`;
 const other = '[mcp_servers.other]\nurl = "keep"\n';
@@ -237,7 +253,15 @@ async function codexFixture(t) {
 test("Codex registration and token rotation preserve table spelling, headers and tool restrictions", async (t) => {
     const { file, run } = await codexFixture(t);
     const heading = `[ "mcp_servers" . 'noodles-remote' ] # keep this comment`;
-    const custom = 'disabled_tools = ["write"]\nstartup_timeout_sec = 10\n';
+    const custom = `disabled_tools = [
+  "write", # ] in a comment
+  'other#tool',
+]
+"enabled_tools" = ["read]",
+  "list",
+]
+startup_timeout_sec = 10
+`;
     const initial = `${noodles(heading)}${custom}http_headers = { "X-Test" = "value, with comma" }\n${other}`;
     await writeFile(file, initial);
     await run("add-server");
@@ -258,7 +282,7 @@ test("Codex registration and token rotation preserve table spelling, headers and
 
 test("targeted Codex repair keeps the last entry and refuses unrelated or destructive repairs", async (t) => {
     const { file, run } = await codexFixture(t);
-    const last = `${noodles()}http_headers = { Authorization = "Bearer saved" }\n`;
+    const last = `${noodles()}http_headers = { Authorization = "Bearer saved" }\ndisabled_tools = [\n  "write",\n]\n`;
     await writeFile(file, `${noodles("[mcp_servers.noodles-remote] # old")}${other}${last}`);
     await run("repair");
     assert.equal(await readFile(file, "utf8"), `${other}${last}`);
@@ -283,6 +307,8 @@ test("Codex writer refuses ambiguous or non-Noodles authentication and protects 
         [`notes = """\n[mcp_servers.noodles-remote]\n"""\n`, /Multiline TOML/],
         [`${noodles().replace(endpoint, "https://other.invalid")}`, /unexpected Noodles endpoint/],
         [`${noodles()}bearer_token_env_var = "GITHUB_PAT"\n`, /different authentication/],
+        [`${noodles()}disabled_tools = [\n  "write",\n${other}`, /Unsupported Noodles tool filter/],
+        [`${noodles()}disabled_tools = [\n  "write",\n`, /Unterminated Noodles tool filter/],
     ]) {
         await writeFile(file, initial);
         await assert.rejects(run("save-token-stdin", { token: "secret", replace: true }), error);
@@ -317,9 +343,13 @@ test("Codex writer refuses a Windows-mounted filesystem under WSL", async (t) =>
     const f = await codexFixture(t);
     await rm(join(f.bin, "stat"));
     await f.command("stat", `
-if [ "$1" = -f ] && [ "$2" = -c ]; then echo drvfs; exit; fi
+if [ "$1" = -f ] && [ "$2" = -c ]; then echo "$TEST_FILESYSTEM"; exit; fi
 exec /usr/bin/stat "$@"
 `);
-    await assert.rejects(f.run("add-server", { env: { WSL_INTEROP: "test", TEST_OS: "Linux" } }), /Windows drive ACLs/);
-    assert.equal(await readFile(f.file, "utf8"), "");
+    for (const filesystem of ["drvfs", "9p", "v9fs", "wslfs"]) {
+        await assert.rejects(f.run("add-server", {
+            env: { WSL_INTEROP: "test", TEST_OS: "Linux", TEST_FILESYSTEM: filesystem },
+        }), /Windows drive ACLs/);
+        assert.equal(await readFile(f.file, "utf8"), "");
+    }
 });

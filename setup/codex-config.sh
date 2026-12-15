@@ -38,7 +38,7 @@ if [ "${wsl:-no}" = yes ]; then
   filesystem="$(stat -f -c %T "$d" 2>/dev/null)" ||
     fail "Could not verify the WSL filesystem for CODEX_HOME."
   case "$filesystem" in
-    9p|drvfs|*drvfs*) fail "Cannot verify Windows drive ACLs for CODEX_HOME." ;;
+    9p|v9fs|wslfs|*drvfs*) fail "Cannot verify Windows drive ACLs for CODEX_HOME." ;;
   esac
 fi
 f="$d/config.toml"
