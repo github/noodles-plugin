@@ -97,10 +97,10 @@ says not to retry, stop and report it. Use the same rules for decision Markdown.
 
 ## Authentication and access errors
 
-Noodles APIs (`noodles-remote` and Noodle Canvas) require the `noodles` OAuth
-scope (`read:noodles` / `write:noodles`). When a user's GitHub sign-in predates
-enabling Noodles or missed the re-consent prompt, the host still shows signed
-in and ordinary GitHub calls succeed while Noodles requests fail with
+Noodles APIs (`noodles-remote` and Noodle Canvas) require the `write:noodles`
+OAuth scope (`read:noodles` for read-only access). When a user's GitHub sign-in
+predates enabling Noodles or missed the re-consent prompt, the host still shows
+signed in and ordinary GitHub calls succeed while Noodles requests fail with
 `re-authentication required`, `401`, `403`, or insufficient scope. Explain that
 cause directly and give the recovery steps for the active host:
 
@@ -108,10 +108,9 @@ cause directly and give the recovery steps for the active host:
   (following your preview invite instructions if that toggle isn't visible yet)
   and complete the prompt. If **Noodles** is already enabled or no prompt
   appeared, open **Settings > Accounts**, choose **Account actions > Update
-  authorization** for your GitHub account, and complete the prompt. Signing in
+  authorization** for your GitHub account, and complete the prompt (signing in
   on `noodles-remote` under **Customize > Installed** reuses the existing
-  account token, so direct users to **Settings > Accounts > Account actions >
-  Update authorization** to add the Noodles scope.
+  account token).
 - **Copilot CLI:** `/login` does not request the Noodles scope. In a shell
   without `GH_TOKEN` or `GITHUB_TOKEN` set, run
   `gh auth refresh --hostname github.com --scopes write:noodles`, then start
@@ -120,11 +119,10 @@ cause directly and give the recovery steps for the active host:
 - **Claude Code, Pi, and PATs:** Run
   `gh auth refresh --hostname github.com --scopes write:noodles` (or update
   your classic PAT at `https://github.com/settings/tokens` with
-  `write:noodles`), update the host's configured credential
-  (`export GITHUB_PAT="$(gh auth token --hostname github.com)"` or
-  `/plugin configure noodles@github-noodles`; Pi reads
-  `gh auth token --hostname github.com`), and restart the session. Never ask
-  users to paste a token into chat.
+  `write:noodles`), export a refreshed
+  `GITHUB_PAT="$(gh auth token --hostname github.com)"` for Claude Code (Pi
+  reads `gh auth token --hostname github.com` directly), and restart the
+  session. Never ask users to paste a token into chat.
 - **Organization SAML SSO:** For a Noodle in an SSO-protected organization,
   complete SAML SSO at `https://noodles.github.com` (or authorize your classic
   PAT for SSO).

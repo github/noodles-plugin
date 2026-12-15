@@ -840,7 +840,7 @@ test("Noodle API client resolves organization and personal Noodles, Docs, HTML D
     assert.ok(requests.every((r) => r.headers.Authorization === "Bearer test-secret-token"));
 });
 
-test("Noodle API client and viewer distinguish 401, missing noodles scope, SAML SSO, and offline errors", async () => {
+test("Noodle API client and viewer distinguish 401, missing write:noodles scope, SAML SSO, and offline errors", async () => {
     const target = resolveDocContext(noodleUrl);
     const docId = "12345678-1234-1234-1234-123456789abc";
     let workstreamStatus = 401;
@@ -874,7 +874,7 @@ test("Noodle API client and viewer distinguish 401, missing noodles scope, SAML 
     workstreamHeaders = { "X-OAuth-Scopes": "repo, read:org" };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /missing the Noodles scope \(write:noodles\)/);
+        assert.match(err.message, /missing the write:noodles scope/);
         assert.match(err.message, /Settings > Experimental > Noodles/);
         assert.match(err.message, /Update authorization/);
         return true;
@@ -903,12 +903,32 @@ test("Noodle API client and viewer distinguish 401, missing noodles scope, SAML 
     });
 
     workstreamHeaders = {
+        "X-OAuth-Scopes": "",
+        "X-GitHub-SSO": "required; url=https://github.com/orgs/example-org/sso?authorization_request=secret-sso-nonce",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /organization SAML SSO is required/);
+        assert.doesNotMatch(err.message, /missing the write:noodles scope/);
+        assert.doesNotMatch(err.message, /secret-sso-nonce/);
+        return true;
+    });
+
+    workstreamHeaders = { "X-OAuth-Scopes": "" };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 403);
+        assert.match(err.message, /Confirm access to this Noodle/);
+        assert.doesNotMatch(err.message, /missing the write:noodles scope/);
+        return true;
+    });
+
+    workstreamHeaders = {
         "X-OAuth-Scopes": "repo",
         "X-GitHub-SSO": "required; url=https://github.com/orgs/example-org/sso?authorization_request=secret-sso-nonce",
     };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /missing the Noodles scope \(write:noodles\)/);
+        assert.match(err.message, /missing the write:noodles scope/);
         assert.match(err.message, /organization SAML SSO at https:\/\/noodles\.github\.com/);
         assert.doesNotMatch(err.message, /secret-sso-nonce/);
         return true;

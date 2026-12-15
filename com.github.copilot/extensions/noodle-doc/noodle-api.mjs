@@ -236,23 +236,25 @@ function classifyForbiddenError(operation, { response, method = "GET" } = {}) {
                 .map((scope) => scope.trim().toLowerCase())
                 .filter(Boolean),
         );
-        const isReadMethod = method === "GET" || method === "HEAD";
-        const hasWriteScope = scopes.has("noodles") || scopes.has("write:noodles");
-        const hasReadScope = hasWriteScope || scopes.has("read:noodles");
-        const ssoSuffix = ssoRequired
-            ? " Also complete organization SAML SSO at https://noodles.github.com."
-            : "";
-        if (!hasReadScope) {
-            return new NoodleApiError(
-                `GitHub denied access to ${operation}: your GitHub token is missing the Noodles scope (write:noodles). In Copilot App, enable Settings > Experimental > Noodles and use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
-                403,
-            );
-        }
-        if (!isReadMethod && !hasWriteScope) {
-            return new NoodleApiError(
-                `GitHub denied access to ${operation}: your GitHub token only grants read:noodles and write:noodles is required. In Copilot App, use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
-                403,
-            );
+        if (scopes.size > 0) {
+            const isReadMethod = method === "GET" || method === "HEAD";
+            const hasWriteScope = scopes.has("write:noodles");
+            const hasReadScope = hasWriteScope || scopes.has("read:noodles");
+            const ssoSuffix = ssoRequired
+                ? " Also complete organization SAML SSO at https://noodles.github.com."
+                : "";
+            if (!hasReadScope) {
+                return new NoodleApiError(
+                    `GitHub denied access to ${operation}: your GitHub token is missing the write:noodles scope. In Copilot App, enable Settings > Experimental > Noodles and use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+                    403,
+                );
+            }
+            if (!isReadMethod && !hasWriteScope) {
+                return new NoodleApiError(
+                    `GitHub denied access to ${operation}: your GitHub token only grants read:noodles and write:noodles is required. In Copilot App, use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+                    403,
+                );
+            }
         }
     }
     if (ssoRequired) {
