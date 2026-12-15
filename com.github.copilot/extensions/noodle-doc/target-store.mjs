@@ -49,6 +49,19 @@ function normalizeStoredPanels(rawPanels) {
     return normalized;
 }
 
+// Windows rejects replacing a file another handle briefly holds open, for
+// example while a restarted extension instance reads the same state file.
+async function renameWithRetry(from, to) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await rename(from, to);
+        } catch (error) {
+            if (attempt >= 5 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+        }
+    }
+}
+
 export function createTargetStore(path, sessionId) {
     let pending = Promise.resolve();
 
@@ -95,7 +108,7 @@ export function createTargetStore(path, sessionId) {
             }
             try {
                 await writeFile(temporaryPath, JSON.stringify(payload) + "\n", { mode: 0o600 });
-                await rename(temporaryPath, path);
+                await renameWithRetry(temporaryPath, path);
             } finally {
                 await rm(temporaryPath, { force: true });
             }
