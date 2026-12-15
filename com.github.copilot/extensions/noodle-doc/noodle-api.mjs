@@ -240,13 +240,11 @@ function detectMissingNoodlesScope({ response, method = "GET" } = {}) {
     const rawScopes = response?.headers?.get?.("x-oauth-scopes");
     if (typeof rawScopes !== "string") return null;
     const scopes = parseScopeHeader(rawScopes);
-    const acceptedScopes = parseScopeHeader(response?.headers?.get?.("x-accepted-oauth-scopes"));
-    if (scopes.size === 0 && acceptedScopes.size === 0) return null;
+    if (scopes.size === 0) return null;
 
+    const acceptedScopes = parseScopeHeader(response?.headers?.get?.("x-accepted-oauth-scopes"));
     const isReadMethod = method === "GET" || method === "HEAD";
-    const requiresWriteScope = acceptedScopes.has("write:noodles")
-        ? !acceptedScopes.has("read:noodles")
-        : !isReadMethod;
+    const requiresWriteScope = !isReadMethod || (acceptedScopes.has("write:noodles") && !acceptedScopes.has("read:noodles"));
     const hasWriteScope = scopes.has("write:noodles");
     const hasReadScope = hasWriteScope || scopes.has("read:noodles");
     if (!hasReadScope) return "missing_noodles";

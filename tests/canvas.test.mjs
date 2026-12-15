@@ -965,7 +965,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         return true;
     });
 
-    // Missing-scope 404s (classic OAuth / classic PAT before existence check) vs genuine 404s.
+    // Missing-scope 404s (non-empty X-OAuth-Scopes before existence check) vs genuine 404s (including ghu_ empty X-OAuth-Scopes).
     workstreamStatus = 404;
     const beforeScope404Clears = clearCacheCalls;
     workstreamHeaders = {
@@ -983,18 +983,6 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     assert.equal(clearCacheCalls, beforeScope404Clears + 1);
 
     workstreamHeaders = {
-        "X-OAuth-Scopes": "",
-        "X-Accepted-OAuth-Scopes": "read:noodles",
-    };
-    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
-        assert.equal(err.status, 404);
-        assert.equal(err.authRequired, true);
-        assert.match(err.message, /token is missing write:noodles/);
-        return true;
-    });
-    assert.equal(clearCacheCalls, beforeScope404Clears + 2);
-
-    workstreamHeaders = {
         "X-OAuth-Scopes": "repo, read:noodles",
         "X-Accepted-OAuth-Scopes": "write:noodles",
     };
@@ -1004,10 +992,23 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
         return true;
     });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 2);
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo, read:noodles",
+        "X-Accepted-OAuth-Scopes": "read:noodles, write:noodles",
+    };
+    await assert.rejects(client.updateDocTitle(target, docId, "Updated"), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
+        return true;
+    });
     assert.equal(clearCacheCalls, beforeScope404Clears + 3);
 
     for (const normalNotFoundHeaders of [
         { "X-OAuth-Scopes": "repo, write:noodles", "X-Accepted-OAuth-Scopes": "read:noodles" },
+        { "X-OAuth-Scopes": "", "X-Accepted-OAuth-Scopes": "read:noodles" },
         {},
     ]) {
         workstreamHeaders = normalNotFoundHeaders;

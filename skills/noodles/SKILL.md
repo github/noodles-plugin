@@ -110,11 +110,13 @@ Noodles scope. Give the recovery steps for the active host:
   `GH_TOKEN` or `GITHUB_TOKEN` set, run
   `gh auth refresh --hostname github.com --scopes write:noodles`. Start Copilot
   CLI with `(token="$(gh auth token --hostname github.com)" && COPILOT_GITHUB_TOKEN="$token" copilot)`
-  (`/login` omits `write:noodles`), export
-  `GITHUB_PAT="$(gh auth token --hostname github.com)"` and restart Claude Code,
-  or restart Pi.
+  (`/login` omits `write:noodles`), paste `gh auth token --hostname github.com`
+  into `/plugin configure noodles@github-noodles` (masked field, never chat or
+  `! gh auth token`) and restart Claude Code, or restart Pi.
 - **Classic PAT:** Update the token at `https://github.com/settings/tokens`
-  with `write:noodles`, keep that updated `GITHUB_PAT` configured, and restart.
+  with `write:noodles`, save the updated token via
+  `/plugin configure noodles@github-noodles` in Claude Code (or update your
+  configured token environment variable), and restart.
 - **Organization SAML SSO:** Complete SSO at `https://noodles.github.com` (or
   authorize your classic PAT for SSO).
 
