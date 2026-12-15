@@ -40,6 +40,10 @@ Hosted ChatGPT is not the ChatGPT desktop app's local Codex session.
 - If tools or explicit policy say approval is unavailable, say so and
   give the exact supported manual next step. Don't claim a permission
   setting exists or will fix the problem without evidence.
+- An absent approval prompt alone doesn't prove local execution is
+  forbidden. Follow the host's actual permissions and approval rules;
+  if execution is unavailable or denied, give the user commands for
+  their own machine rather than retrying or merely naming the plugin.
 
 ## 3. Choose a supported connection
 

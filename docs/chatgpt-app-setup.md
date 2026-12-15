@@ -11,8 +11,10 @@ harnesses. Read this entire file before executing anything.
 - Request the app's command approval for installation and credential
   writes. If the tool exposes `sandbox_permissions`, use
   `require_escalated` with a justification for those commands; this tool
-  request is the approval request, not a separate chat question. Honor
-  explicit policy restrictions; don't request escalation if forbidden.
+  request is the approval request, not a separate chat question. If the
+  host has no command-approval prompt, don't assume a prompt is required
+  or invent an escalation capability: follow the host's actual permissions
+  and approval rules. Honor explicit restrictions and denials.
 - Use only the user's approved marketplace source. Replace `SOURCE` below
   with that source as one quoted shell argument, or
   `github/noodles-plugin` only if no source was specified.
@@ -23,8 +25,9 @@ harnesses. Read this entire file before executing anything.
 - Wait for installation commands to finish before asking a token question.
   Use a numbered chat message and end the turn, not an asynchronous
   question card that may disappear when a background task finishes.
-- On denied access or missing command tools, use
-  [fallback](setup-fallback.md). Don't repeatedly ask for denied access.
+- If execution is unavailable or not allowed, give the user the
+  user-terminal steps below rather than asking them to figure out how to
+  enable the plugin. Don't repeatedly ask for denied access.
 
 ## 1. Inspect and install
 
@@ -86,6 +89,35 @@ bootstrap dependency and ask whether to use the GitHub CLI flow below
 before installation. After successful authorization, run
 `sh "PLUGIN_ROOT/setup/gh-auth.sh" setup-git` with approval and retry the
 same marketplace. A local source does not need this GitHub clone.
+
+### If only the user can run commands
+
+Give the user commands to run in a separate terminal on the desktop, in
+the app's user profile. First provide `codex plugin list` and
+`codex mcp list` if those checks haven't succeeded; ask them to share
+only the output of those commands, not configuration contents or tokens.
+If the checks identify a Noodles duplicate, give the targeted `repair`
+action above instead of installation. Stop on other or unidentified
+duplicates.
+
+For a missing plugin, give the installation command above with `SOURCE`
+replaced by the user's exact quoted marketplace path or approved source.
+For a missing server, give the `add-server` command above. If the
+installed script isn't available and the source is a local checkout,
+use `sh "SOURCE/setup/codex-config.sh" add-server` with the actual path
+in place of `SOURCE`. Do not send a literal placeholder or substitute
+another marketplace. Ask the user to report success or a credential-free
+error, then continue with the token question only if needed.
+
+If the user chooses the CLI token option and the agent cannot execute
+commands, provide the exact applicable commands from
+[shared authorization](setup-auth.md), with `PLUGIN_ROOT` replaced by
+the approved local checkout or installed plugin. After confirming the
+account and scope, give the `save-token` command above for the user's
+terminal, or the corresponding local script path if needed. Never
+include a token in the command or ask the user to share it. For the
+browser option, give the private app settings steps below. Resume with
+reload and a read-only Noodles check.
 
 ## 2. Ask the token question
 
