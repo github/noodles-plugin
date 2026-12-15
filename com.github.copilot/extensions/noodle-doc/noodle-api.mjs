@@ -241,17 +241,17 @@ function classifyForbiddenError(operation, { response, method = "GET" } = {}) {
             const hasWriteScope = scopes.has("write:noodles");
             const hasReadScope = hasWriteScope || scopes.has("read:noodles");
             const ssoSuffix = ssoRequired
-                ? " Also complete organization SAML SSO at https://noodles.github.com."
+                ? " Complete SAML SSO at https://noodles.github.com."
                 : "";
             if (!hasReadScope) {
                 return new NoodleApiError(
-                    `GitHub denied access to ${operation}: your GitHub token is missing the write:noodles scope. In Copilot App, enable Settings > Experimental > Noodles and use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+                    `GitHub denied access to ${operation}: token is missing write:noodles. Update authorization in Settings > Accounts, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
                     403,
                 );
             }
             if (!isReadMethod && !hasWriteScope) {
                 return new NoodleApiError(
-                    `GitHub denied access to ${operation}: your GitHub token only grants read:noodles and write:noodles is required. In Copilot App, use Settings > Accounts > Account actions > Update authorization, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
+                    `GitHub denied access to ${operation}: write:noodles is required (token only has read:noodles). Update authorization in Settings > Accounts, or run gh auth refresh --hostname github.com --scopes write:noodles.${ssoSuffix}`,
                     403,
                 );
             }
@@ -259,12 +259,12 @@ function classifyForbiddenError(operation, { response, method = "GET" } = {}) {
     }
     if (ssoRequired) {
         return new NoodleApiError(
-            `GitHub denied access to ${operation}: organization SAML SSO is required. Complete SSO at https://noodles.github.com (or authorize your token for SSO) and reload.`,
+            `GitHub denied access to ${operation}: complete organization SAML SSO at https://noodles.github.com and reload.`,
             403,
         );
     }
     return new NoodleApiError(
-        `GitHub denied access to ${operation}. Confirm access to this Noodle, organization SAML SSO at https://noodles.github.com, and the write:noodles token scope (in Copilot App: Settings > Accounts > Account actions > Update authorization).`,
+        `GitHub denied access to ${operation}. Check Noodle access, SAML SSO at https://noodles.github.com, and write:noodles scope.`,
         403,
     );
 }
@@ -273,7 +273,7 @@ function classifyStatusError(operation, status, details) {
     switch (status) {
         case 401:
             return new NoodleApiError(
-                `GitHub rejected the credential while trying to ${operation}. In Copilot App, use Settings > Accounts > Account actions > Update authorization, or refresh GH_TOKEN or gh auth with write:noodles.`,
+                `GitHub rejected the credential while trying to ${operation}. Update authorization in Settings > Accounts, or refresh GH_TOKEN or gh auth with write:noodles.`,
                 401,
             );
         case 403:

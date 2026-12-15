@@ -7,10 +7,9 @@ When the user starts Bootstrap for a Noodle:
 2. List `skill`, `mcp_config`, and `plugin` Context together. Compare the
    selected resources with what's already installed. In Copilot and Claude
    Code the plugin registers `noodles-remote`. Check its connection separately
-   before proposing any MCP setup; don't add a duplicate. If `noodles-remote`
-   is already registered and returns `re-authentication required`, `401`, or
-   `403`, keep that registration and follow
-   [Authentication and access errors](../SKILL.md#authentication-and-access-errors).
+   before proposing any MCP setup; don't add a duplicate. If a registered
+   `noodles-remote` returns `re-authentication required`, `401`, or `403`,
+   follow [Authentication and access errors](../SKILL.md#authentication-and-access-errors).
 3. Request approval for each missing or changed resource. Install or update
    only explicitly approved resources through the host's supported mechanism.
    Pass each value unchanged as one argument or field, without shell

@@ -10,18 +10,14 @@ spec, or implement a change from a Doc.
 
 ### Authorization
 
-Noodles requires the `write:noodles` OAuth scope (`read:noodles` for read-only
-access), so an existing GitHub sign-in can work for standard GitHub tools while
-`noodles-remote` or Noodle Canvas asks to re-authenticate. Follow the on-screen
-authorization prompt, or update access:
+Noodles requires `write:noodles` (`read:noodles` for read-only), so standard
+GitHub tools can work while `noodles-remote` or Noodle Canvas asks to
+re-authenticate. Follow the prompt, or update access:
 
-- **Copilot App:** Enable **Settings > Experimental > Noodles** (following your
-  preview invite instructions if the toggle is not yet visible) and complete
-  the prompt. If **Noodles** is already enabled or `noodles-remote` still
-  reports `re-authentication required` while signed in, open **Settings >
-  Accounts**, choose **Account actions > Update authorization** for your GitHub
-  account, and complete the prompt (signing in on `noodles-remote` under
-  **Customize > Installed** reuses your existing account token).
+- **Copilot App:** Enable **Settings > Experimental > Noodles**. If Noodles
+  still asks to re-authenticate while signed in, open **Settings > Accounts**
+  and choose **Account actions > Update authorization** for your GitHub account
+  (**Customize > Installed > Sign in** reuses your existing account token).
 - **GitHub CLI:** To update the active `gh` OAuth credential, use a shell
   without `GH_TOKEN` or `GITHUB_TOKEN` set and run:
 
@@ -46,9 +42,8 @@ authorization prompt, or update access:
   for reading and editing Noodles. `read:noodles` grants read-only access,
   but the token editor may only offer `write:noodles`. Classic tokens are not
   supported for Copilot CLI sign-in.
-- **Organization SAML SSO:** For Noodles in an SSO-protected organization,
-  complete SAML SSO at <https://noodles.github.com> (or authorize your classic
-  token for SSO).
+- **Organization SAML SSO:** Complete SSO at <https://noodles.github.com> (or
+  authorize your classic token for SSO).
 
 The `repo` scope may also be needed for linked issues and pull requests.
 

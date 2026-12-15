@@ -1,6 +1,6 @@
 ---
 name: noodles
-description: Work with GitHub Noodles, status updates, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle, and for Noodles or noodles-remote setup and re-authentication or scope errors.
+description: Work with GitHub Noodles, status updates, Docs, Pages, and Context. Use for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle, and for Noodles setup or authentication errors.
 ---
 
 # Noodles
@@ -97,35 +97,26 @@ says not to retry, stop and report it. Use the same rules for decision Markdown.
 
 ## Authentication and access errors
 
-Noodles APIs (`noodles-remote` and Noodle Canvas) require the `write:noodles`
-OAuth scope (`read:noodles` for read-only access). When a user's GitHub sign-in
-predates enabling Noodles or missed the re-consent prompt, the host still shows
-signed in and ordinary GitHub calls succeed while Noodles requests fail with
-`re-authentication required`, `401`, `403`, or insufficient scope. Explain that
-cause directly and give the recovery steps for the active host:
+Noodles requires `write:noodles` (`read:noodles` for read-only), so standard
+GitHub calls can succeed while `noodles-remote` or Noodle Canvas fails with
+`re-authentication required`, `401`, or `403`. Give the recovery steps for the
+active host:
 
-- **Copilot App:** Confirm **Settings > Experimental > Noodles** is enabled
-  (following your preview invite instructions if that toggle isn't visible yet)
-  and complete the prompt. If **Noodles** is already enabled or no prompt
-  appeared, open **Settings > Accounts**, choose **Account actions > Update
-  authorization** for your GitHub account, and complete the prompt (signing in
-  on `noodles-remote` under **Customize > Installed** reuses the existing
-  account token).
-- **Copilot CLI:** `/login` does not request the Noodles scope. In a shell
-  without `GH_TOKEN` or `GITHUB_TOKEN` set, run
-  `gh auth refresh --hostname github.com --scopes write:noodles`, then start
-  Copilot with
-  `(token="$(gh auth token --hostname github.com)" && COPILOT_GITHUB_TOKEN="$token" copilot)`.
-- **Claude Code, Pi, and PATs:** Run
-  `gh auth refresh --hostname github.com --scopes write:noodles` (or update
-  your classic PAT at `https://github.com/settings/tokens` with
-  `write:noodles`), export a refreshed
-  `GITHUB_PAT="$(gh auth token --hostname github.com)"` for Claude Code (Pi
-  reads `gh auth token --hostname github.com` directly), and restart the
-  session. Never ask users to paste a token into chat.
-- **Organization SAML SSO:** For a Noodle in an SSO-protected organization,
-  complete SAML SSO at `https://noodles.github.com` (or authorize your classic
-  PAT for SSO).
+- **Copilot App:** Enable **Settings > Experimental > Noodles**. If Noodles
+  still asks to re-authenticate while signed in, open **Settings > Accounts**
+  and choose **Account actions > Update authorization** for your GitHub account
+  (**Customize > Installed > Sign in** reuses the existing account token).
+- **GitHub CLI (`gh`) — Copilot CLI, Claude Code, and Pi:** In a shell without
+  `GH_TOKEN` or `GITHUB_TOKEN` set, run
+  `gh auth refresh --hostname github.com --scopes write:noodles`. Start Copilot
+  CLI with `(token="$(gh auth token --hostname github.com)" && COPILOT_GITHUB_TOKEN="$token" copilot)`
+  (`/login` omits `write:noodles`), export
+  `GITHUB_PAT="$(gh auth token --hostname github.com)"` and restart Claude Code,
+  or restart Pi.
+- **Classic PAT:** Update the token at `https://github.com/settings/tokens`
+  with `write:noodles`, keep that updated `GITHUB_PAT` configured, and restart.
+- **Organization SAML SSO:** Complete SSO at `https://noodles.github.com` (or
+  authorize your classic PAT for SSO).
 
 If another tool error occurs, report the operation and specific error, and
 continue unrelated work without bypassing the configured connection.

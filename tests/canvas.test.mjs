@@ -552,6 +552,31 @@ test("GitHub auth resolver prefers @github/copilot-app, falls back to env and gh
     assert.equal(await cliResolver.resolveToken(), "gho_cli_token_abc");
     assert.equal(ghCalls, 2);
 
+    // An overlapping runGh started before clearCache() must not repopulate cachedCliToken.
+    let resolveInFlightGh;
+    let markGhStarted;
+    const ghStarted = new Promise((resolve) => { markGhStarted = resolve; });
+    let racedGhCalls = 0;
+    const racedResolver = createGitHubAuthResolver({
+        importCopilotApp: async () => ({ getHost: () => null }),
+        env: {},
+        runGh: async () => {
+            const call = ++racedGhCalls;
+            if (call === 1) {
+                markGhStarted();
+                return new Promise((resolve) => { resolveInFlightGh = resolve; });
+            }
+            return "gho_fresh_token\n";
+        },
+    });
+    const inFlightLookup = racedResolver.resolveToken();
+    await ghStarted;
+    racedResolver.clearCache();
+    resolveInFlightGh("gho_stale_token\n");
+    assert.equal(await inFlightLookup, "gho_stale_token");
+    assert.equal(await racedResolver.resolveToken(), "gho_fresh_token");
+    assert.equal(racedGhCalls, 2);
+
     const failingResolver = createGitHubAuthResolver({
         importCopilotApp: async () => { throw new Error("secret-host-token"); },
         env: {},
@@ -874,9 +899,8 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     workstreamHeaders = { "X-OAuth-Scopes": "repo, read:org" };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /missing the write:noodles scope/);
-        assert.match(err.message, /Settings > Experimental > Noodles/);
-        assert.match(err.message, /Update authorization/);
+        assert.match(err.message, /token is missing write:noodles/);
+        assert.match(err.message, /Update authorization in Settings > Accounts/);
         return true;
     });
 
@@ -885,7 +909,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         client.updateDocTitle(target, docId, "Updated"),
         (err) => {
             assert.equal(err.status, 403);
-            assert.match(err.message, /only grants read:noodles and write:noodles is required/);
+            assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
             return true;
         },
     );
@@ -896,8 +920,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /organization SAML SSO is required/);
-        assert.match(err.message, /https:\/\/noodles\.github\.com/);
+        assert.match(err.message, /complete organization SAML SSO at https:\/\/noodles\.github\.com/);
         assert.doesNotMatch(err.message, /secret-sso-nonce/);
         return true;
     });
@@ -908,8 +931,8 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /organization SAML SSO is required/);
-        assert.doesNotMatch(err.message, /missing the write:noodles scope/);
+        assert.match(err.message, /complete organization SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.doesNotMatch(err.message, /missing write:noodles/);
         assert.doesNotMatch(err.message, /secret-sso-nonce/);
         return true;
     });
@@ -917,8 +940,8 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     workstreamHeaders = { "X-OAuth-Scopes": "" };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /Confirm access to this Noodle/);
-        assert.doesNotMatch(err.message, /missing the write:noodles scope/);
+        assert.match(err.message, /Check Noodle access/);
+        assert.doesNotMatch(err.message, /missing write:noodles/);
         return true;
     });
 
@@ -928,8 +951,8 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     };
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /missing the write:noodles scope/);
-        assert.match(err.message, /organization SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.match(err.message, /token is missing write:noodles/);
+        assert.match(err.message, /Complete SAML SSO at https:\/\/noodles\.github\.com/);
         assert.doesNotMatch(err.message, /secret-sso-nonce/);
         return true;
     });
@@ -937,7 +960,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
     workstreamHeaders = {};
     await assert.rejects(client.fetchNoodleOverview(target), (err) => {
         assert.equal(err.status, 403);
-        assert.match(err.message, /organization SAML SSO at https:\/\/noodles\.github\.com/);
+        assert.match(err.message, /SAML SSO at https:\/\/noodles\.github\.com/);
         assert.match(err.message, /write:noodles/);
         return true;
     });
