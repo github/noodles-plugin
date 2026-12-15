@@ -20,13 +20,27 @@ case "$os" in
 esac
 [ "${OS:-}" != Windows_NT ] || fail "Cannot verify Windows ACLs; use the harness's supported manual setup."
 
+if [ "$os" = Linux ]; then
+  wsl=no
+  case "${WSL_INTEROP:-}${WSL_DISTRO_NAME:-}" in ?*) wsl=yes ;; esac
+  if [ "$wsl" = no ] && [ -r /proc/version ] && grep -qi microsoft /proc/version; then
+    wsl=yes
+  fi
+fi
+
 setup_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 d="${CODEX_HOME:-$HOME/.codex}"
 case "$d" in /*) ;; *) fail "CODEX_HOME must be an absolute path." ;; esac
 mkdir -p -m 700 "$d"
 [ ! -L "$d" ] || fail "Refusing to replace config in a symlinked Codex directory."
 d="$(CDPATH= cd -- "$d" && pwd -P)"
-case "$d" in /mnt/[a-z]|/mnt/[a-z]/*) fail "Cannot verify Windows drive ACLs for CODEX_HOME." ;; esac
+if [ "${wsl:-no}" = yes ]; then
+  filesystem="$(stat -f -c %T "$d" 2>/dev/null)" ||
+    fail "Could not verify the WSL filesystem for CODEX_HOME."
+  case "$filesystem" in
+    9p|drvfs|*drvfs*) fail "Cannot verify Windows drive ACLs for CODEX_HOME." ;;
+  esac
+fi
 f="$d/config.toml"
 [ ! -L "$f" ] || fail "Refusing to replace a symlinked config.toml."
 if [ -e "$f" ] && [ ! -f "$f" ]; then
@@ -43,7 +57,7 @@ private_location() {
   esac
   # POSIX ACLs on Linux are limited by the mode's group mask; macOS ACLs are not.
   if [ "$os" = Darwin ]; then
-    permissions="$(LC_ALL=C ls -lde "$1")"
+    permissions="$(LC_ALL=C /bin/ls -lde "$1")"
     case "$permissions" in
       *'
 '*|??????????+*) fail "Cannot verify extended ACLs for Codex configuration." ;;
@@ -52,6 +66,8 @@ private_location() {
 }
 private_location "$d"
 if [ -f "$f" ]; then
+  private_location "$f"
+  chmod 600 "$f" || fail "Could not restrict config.toml permissions."
   private_location "$f"
 fi
 

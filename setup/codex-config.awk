@@ -94,9 +94,13 @@ END {
         gsub(/[[:space:]"\047]/, "", field)
         value = trim(substr(line, RLENGTH + 1))
         if (field == "url") {
+            url_count[current]++
             quoted_url = "(\"" url "\"|\047" url "\047)"
             gsub(/\./, "[.]", quoted_url)
-            if ((saving || current == count) && (seen_url++ || value !~ ("^" quoted_url "[[:space:]]*(#.*)?$")))
+            if ((saving || action == "repair") && url_count[current] > 1)
+                fail("A Noodles table contains duplicate URLs; no configuration was changed.")
+            if ((saving || action == "repair" || current == count) &&
+                value !~ ("^" quoted_url "[[:space:]]*(#.*)?$"))
                 fail("Refusing to attach a token to an unexpected Noodles endpoint.")
         } else if (action == "repair" && current == count) {
             continue
@@ -114,8 +118,14 @@ END {
             fail("Noodles has a different authentication or transport configuration; use the harness's supported controls.")
         }
     }
-    if (count && !seen_url)
-        fail("Refusing to attach a token without the expected Noodles endpoint.")
+    if (saving || action == "repair") {
+        for (j = 1; j <= count; j++) {
+            if (url_count[j] != 1)
+                fail("A Noodles table lacks one unambiguous endpoint; no configuration was changed.")
+        }
+    } else if (count && url_count[count] != 1) {
+        fail("Refusing to attach a token without one expected Noodles endpoint.")
+    }
     for (i = 1; i <= NR; i++) {
         if (action == "repair" && group[i] && group[i] != count)
             continue

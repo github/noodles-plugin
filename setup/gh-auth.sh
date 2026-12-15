@@ -1,5 +1,6 @@
 #!/bin/sh
 set +x
+unset GH_DEBUG DEBUG 2>/dev/null || :
 set -eu
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }

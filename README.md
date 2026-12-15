@@ -258,7 +258,11 @@ Do not run it for an unrelated or unidentified duplicate. The last entry
 isn't necessarily a working token; verify after reloading:
 
 ```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" repair
+cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+if [ -z "$cache" ] || [ ! -d "$cache" ]; then echo "Noodles plugin cache not found." >&2; exit 1; fi
+s="${cache%/}/setup/codex-config.sh"
+if [ ! -f "$s" ]; then echo "Noodles config script not found in the installed plugin." >&2; exit 1; fi
+sh "$s" repair
 ```
 
 If the plugin hasn't installed yet, run `sh setup/codex-config.sh repair`

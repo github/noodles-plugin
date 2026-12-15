@@ -52,8 +52,11 @@ ask for a token in chat.
    ```
 
    Otherwise, the user obtains the token in a separate terminal, outside
-   the conversation, and enters it in the masked plugin configuration.
-   Never run `! gh auth token`.
+   the conversation. Resolve the CLI path with
+   `sh "PLUGIN_ROOT/setup/gh-auth.sh" executable`, then have the user run
+   `"GH_PATH" auth token --hostname github.com` in that terminal. Replace
+   `GH_PATH` with the actual returned, quoted path. The token must not
+   appear in the agent's tool output or conversation.
 5. **Option 2:** send the
    [browser-token steps](setup-auth.md#create-a-browser-token), then these
    instructions in the same new message: reload the plugin if just
@@ -90,9 +93,10 @@ marketplace cannot be reached; don't configure the wrong machine.
    OS/Homebrew/winget/binary installer branches. Execute only if this
    surface can run approved commands on the user's actual machine.
    Otherwise give the user those exact commands for their own terminal,
-   through the fallback. They retrieve the token with
-   `gh auth token --hostname github.com` in that separate terminal;
-   never run it with visible output in the conversation.
+   through the fallback. They retrieve the token using the executable
+   path reported by `sh "PLUGIN_ROOT/setup/gh-auth.sh" executable`; don't
+   assume `gh` is on `PATH` after a binary install. Never run token
+   retrieval with visible output in the conversation.
    **Browser:** send the
    [browser-token steps](setup-auth.md#create-a-browser-token).
    For either choice, tell the user to enter

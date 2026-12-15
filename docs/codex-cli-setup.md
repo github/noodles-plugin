@@ -39,15 +39,19 @@ codex plugin marketplace add SOURCE && codex plugin add noodles@github-noodles
 ```
 
 If a GitHub clone requires Git authentication, ask whether to use GitHub
-CLI to sign in before retrying. Follow [shared authorization](setup-auth.md)
-and run `sh "PLUGIN_ROOT/setup/gh-auth.sh" setup-git` with approval, then
-retry the same source. Don't require GitHub authentication for a local
-marketplace.
+CLI to sign in before retrying. Since the plugin scripts aren't installed
+yet, use the [marketplace bootstrap steps](setup-auth.md#authenticate-before-installing-a-private-marketplace).
+Then retry the same source. Don't require GitHub authentication for a
+local marketplace.
 
 If the server isn't registered, register it with approval:
 
 ```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" add-server
+cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+if [ -z "$cache" ] || [ ! -d "$cache" ]; then echo "Noodles plugin cache not found." >&2; exit 1; fi
+s="${cache%/}/setup/codex-config.sh"
+if [ ! -f "$s" ]; then echo "Noodles config script not found in the installed plugin." >&2; exit 1; fi
+sh "$s" add-server
 ```
 
 For a confirmed duplicate Noodles table, run this command with `repair`
@@ -96,7 +100,11 @@ approval and run this, or give the user the applicable authorization and
 save commands if they prefer to run them in their own terminal:
 
 ```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" save-token
+cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+if [ -z "$cache" ] || [ ! -d "$cache" ]; then echo "Noodles plugin cache not found." >&2; exit 1; fi
+s="${cache%/}/setup/codex-config.sh"
+if [ ! -f "$s" ]; then echo "Noodles config script not found in the installed plugin." >&2; exit 1; fi
+sh "$s" save-token
 ```
 
 **Option 2:** send the
@@ -108,8 +116,17 @@ needs Bash on a supported POSIX host and does not require `gh`:
 ```sh
 bash -c '
   set +x
-  s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"
-  test -f "$s" || exit 1
+  set -eu
+  cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+  if [ -z "$cache" ] || [ ! -d "$cache" ]; then
+    printf "%s\n" "Noodles plugin cache not found; no token was requested." >&2
+    exit 1
+  fi
+  s="${cache%/}/setup/codex-config.sh"
+  if [ ! -f "$s" ]; then
+    printf "%s\n" "Noodles config script not found; no token was requested." >&2
+    exit 1
+  fi
   IFS= read -r -s -p "GitHub token (hidden): " token || exit 1
   printf "\n" >&2
   printf "%s\n" "$token" | sh "$s" save-token-stdin

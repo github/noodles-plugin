@@ -103,6 +103,89 @@ A winget installation may need a new terminal before `PATH` updates.
 If installation isn't possible through the host, use the
 [fallback runbook](setup-fallback.md). Don't repeat successful steps.
 
+## Authenticate before installing a private marketplace
+
+Before marketplace files are available,
+`PLUGIN_ROOT/setup/gh-auth.sh` does not exist. Don't try to run it from an
+uninstalled package. If the approved GitHub marketplace is private and
+Git cannot clone it, ask whether the user wants GitHub CLI authentication;
+don't silently switch to another source.
+
+Use an existing GitHub CLI 2.81.0 or newer, if available. Otherwise, with
+the user's approval, install it using a working Homebrew on macOS, winget
+on Windows, or the official downloads at <https://cli.github.com> for
+other environments. After installation, locate it with `command -v gh`
+or check `~/.local/bin/gh`; use the actual path below if it's not on
+`PATH`.
+
+Check the active account and scopes:
+
+```sh
+GH="$(command -v gh || printf '%s' "$HOME/.local/bin/gh")"
+"$GH" auth status --active --hostname github.com
+```
+
+If needed, sign in with `"$GH" auth login --hostname github.com --web
+--git-protocol https --scopes write:noodles`, or add the scope to the
+intended existing account with `"$GH" auth refresh --hostname github.com
+--scopes write:noodles`. Then configure Git to use that login:
+
+```sh
+"$GH" auth setup-git --hostname github.com
+```
+
+Retry cloning only the same approved marketplace. After installation,
+use its packaged helpers for subsequent auth checks and installation.
+
+## Authenticate before installing a private marketplace
+
+Before marketplace files are available,
+`PLUGIN_ROOT/setup/gh-auth.sh` does not exist. Don't try to run it from an
+uninstalled package. If the approved GitHub marketplace is private and
+Git cannot clone it, ask whether the user wants GitHub CLI authentication;
+don't silently switch to another source.
+
+Use an existing GitHub CLI 2.81.0 or newer, if available. Otherwise, with
+the user's approval, install it using a working Homebrew on macOS, winget
+on Windows, or the official downloads at <https://cli.github.com> for
+other environments. After installation, locate it with `command -v gh`
+or check `~/.local/bin/gh`; use the actual path below if it's not on
+`PATH`.
+
+Check the active account and scopes:
+
+```sh
+GH="$(command -v gh || printf '%s' "$HOME/.local/bin/gh")"
+"$GH" --version
+"$GH" auth status --active --hostname github.com
+```
+
+For a public marketplace, sign in or refresh with `write:noodles`:
+
+```sh
+"$GH" auth login --hostname github.com --web --git-protocol https --scopes write:noodles
+# For an existing account that lacks the scope:
+"$GH" auth refresh --hostname github.com --scopes write:noodles
+```
+
+For a **private** marketplace, include `repo` because Git needs access to
+the repository:
+
+```sh
+"$GH" auth login --hostname github.com --web --git-protocol https --scopes write:noodles,repo
+# For an existing account:
+"$GH" auth refresh --hostname github.com --scopes write:noodles,repo
+```
+
+Then configure Git to use that login:
+
+```sh
+"$GH" auth setup-git --hostname github.com
+```
+
+Retry cloning only the same approved marketplace. After installation,
+use its packaged helpers for subsequent auth checks and installation.
+
 ## Sign in with `write:noodles`
 
 Run this with the calling harness's approval. It checks the active

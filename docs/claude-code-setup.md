@@ -80,8 +80,12 @@ sh "PLUGIN_ROOT/setup/gh-auth.sh" configure-claude
 
 If the flag is unavailable, have the user obtain the token in a separate
 terminal outside Claude Code, then use the masked dialog below. The user
-may run `gh auth token --hostname github.com` in that separate terminal;
-the agent must not run it with visible output.
+can resolve the supported CLI path with
+`sh "PLUGIN_ROOT/setup/gh-auth.sh" executable`, then run
+`"GH_PATH" auth token --hostname github.com` in that terminal. Replace
+`GH_PATH` with the actual returned, quoted path; the token is shown only in
+the user's terminal. Never run this with visible output in the agent
+session.
 
 **Option 2:** send [Create a browser token](setup-auth.md#create-a-browser-token)
 and the user's preferred entry steps below together in a fresh message.

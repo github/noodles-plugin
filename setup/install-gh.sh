@@ -3,13 +3,21 @@ set -eu
 
 case "${1:-}:$#" in :0|--upgrade:1) ;; *) echo "usage: install-gh.sh [--upgrade]" >&2; exit 2 ;; esac
 setup_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-if gh="$(sh "$setup_dir/gh-auth.sh" executable 2>/dev/null)"; then
-  exec "$gh" --version
-fi
-if [ "$#" = 0 ] && { command -v gh >/dev/null 2>&1 ||
-  [ -x "$HOME/.local/bin/gh" ] || [ -x "$HOME/.local/bin/gh.exe" ]; }; then
-  echo "An older GitHub CLI is installed. Approve an update to 2.81.0 or newer, or use a browser token." >&2
-  exit 1
+existing=
+for candidate in "$(command -v gh || :)" "$HOME/.local/bin/gh" "$HOME/.local/bin/gh.exe"; do
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    existing="$candidate"
+    break
+  fi
+done
+if [ "$#" = 0 ]; then
+  if gh="$(sh "$setup_dir/gh-auth.sh" executable 2>/dev/null)"; then
+    exec "$gh" --version
+  fi
+  if [ -n "$existing" ]; then
+    echo "An older GitHub CLI is installed. Approve an update to 2.81.0 or newer, or use a browser token." >&2
+    exit 1
+  fi
 fi
 
 os="$(uname -s)"
@@ -17,18 +25,30 @@ case "$os" in
   Darwin)
     if command -v brew >/dev/null 2>&1 && brew --version >/dev/null 2>&1; then
       if brew list --versions gh >/dev/null 2>&1; then
-        exec brew upgrade gh
+        if [ "$#" = 1 ]; then
+          exec brew upgrade gh
+        fi
+      elif [ -z "$existing" ]; then
+        exec brew install gh
       fi
-      exec brew install gh
     fi
     platform=macOS; extension=zip; executable=gh
     ;;
   MINGW*|MSYS*|CYGWIN*)
     if command -v winget >/dev/null 2>&1 && winget --version >/dev/null 2>&1; then
       if [ "$#" = 1 ]; then
-        exec winget upgrade --id GitHub.cli --exact
+        if [ -z "$existing" ]; then
+          exec winget install --id GitHub.cli --exact
+        fi
+        if winget list --id GitHub.cli --exact --accept-source-agreements --disable-interactivity 2>/dev/null |
+          grep -Fq 'GitHub.cli'; then
+          if winget upgrade --id GitHub.cli --exact; then
+            exit 0
+          fi
+        fi
+      elif [ -z "$existing" ]; then
+        exec winget install --id GitHub.cli --exact
       fi
-      exec winget install --id GitHub.cli --exact
     fi
     platform=windows; extension=zip; executable=gh.exe
     ;;

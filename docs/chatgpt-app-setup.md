@@ -63,8 +63,10 @@ codex plugin marketplace add SOURCE && codex plugin add noodles@github-noodles
 Locate the installed configuration script:
 
 ```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"
-test -f "$s"
+cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+if [ -z "$cache" ] || [ ! -d "$cache" ]; then echo "Noodles plugin cache not found." >&2; exit 1; fi
+s="${cache%/}/setup/codex-config.sh"
+if [ ! -f "$s" ]; then echo "Noodles config script not found in the installed plugin." >&2; exit 1; fi
 ```
 
 Resolve `s` again in each new shell; variables may not persist. If the
@@ -76,7 +78,11 @@ Never reconstruct a missing script from memory.
 If the server isn't registered, request command approval and run:
 
 ```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" add-server
+cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+if [ -z "$cache" ] || [ ! -d "$cache" ]; then echo "Noodles plugin cache not found." >&2; exit 1; fi
+s="${cache%/}/setup/codex-config.sh"
+if [ ! -f "$s" ]; then echo "Noodles config script not found in the installed plugin." >&2; exit 1; fi
+sh "$s" add-server
 ```
 
 `add-server` preserves an existing token. Only for a confirmed duplicate
@@ -93,9 +99,9 @@ try the shell writer in another shell to bypass this check.
 
 If Git cannot clone a GitHub marketplace without signing in, explain the
 bootstrap dependency and ask whether to use the GitHub CLI flow below
-before installation. After successful authorization, run
-`sh "PLUGIN_ROOT/setup/gh-auth.sh" setup-git` with approval and retry the
-same marketplace. A local source does not need this GitHub clone.
+before installation. Use the
+[marketplace bootstrap steps](setup-auth.md#authenticate-before-installing-a-private-marketplace).
+A local source does not need this GitHub clone.
 
 ### If only the user can run commands
 
@@ -154,7 +160,11 @@ command approval. After confirming the active account and scope, request
 approval and run:
 
 ```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" save-token
+cache="$(/bin/ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ 2>/dev/null | /usr/bin/head -n 1)"
+if [ -z "$cache" ] || [ ! -d "$cache" ]; then echo "Noodles plugin cache not found." >&2; exit 1; fi
+s="${cache%/}/setup/codex-config.sh"
+if [ ! -f "$s" ]; then echo "Noodles config script not found in the installed plugin." >&2; exit 1; fi
+sh "$s" save-token
 ```
 
 The script updates authorization without discarding server settings.
