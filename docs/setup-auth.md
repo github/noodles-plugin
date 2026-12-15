@@ -27,9 +27,8 @@ and reload mechanisms differ:
    binary branches below. Check the active account and its scope, sign in
    or refresh only if required, then return to the harness's token-storage step.
 5. **Browser-created token:** don't install `gh`. Send token creation and
-   the active client's private entry steps together, then wait. Browser
-   sign-in does not imply the ChatGPT app. For Codex CLI, the entry step
-   is the hidden terminal prompt in its runbook, not app settings.
+   the active client's private entry steps together, then wait. For Codex
+   CLI, use the hidden terminal prompt in its runbook.
 6. Reload that harness once and verify a Noodles read. Don't claim success
    from installation or configuration status alone.
 
@@ -38,7 +37,7 @@ and reload mechanisms differ:
 - Use the calling harness's approval mechanism. There is no universal
   approval tool or escalation flag.
 - Run on the machine and in the user profile that actually runs the MCP
-  client. A remote workspace's credentials do not configure a desktop app.
+  client. Credentials saved by a remote workspace stay on that host.
 - Never print a token, put one in command arguments, or ask for one in
   chat. Disable shell tracing before reading a token.
 - The auth helper refuses to continue when `GH_TOKEN` or `GITHUB_TOKEN` is

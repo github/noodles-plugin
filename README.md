@@ -184,7 +184,7 @@ Don't switch an existing credential method without approval.
 
 Follow the [Codex CLI runbook](docs/codex-cli-setup.md) for installation,
 GitHub CLI or browser-token setup, and restart. Both credential options
-work in the terminal without opening ChatGPT.
+work in the terminal.
 
 As a manual opt-in alternative **for a server that isn't already
 registered**, to keep the token out of `config.toml`, use
@@ -196,10 +196,9 @@ server's settings. Start Codex like this from a terminal:
 GITHUB_PAT="$(gh auth token --hostname github.com)" codex --no-daemon
 ```
 
-This doesn't work in the ChatGPT desktop app or the Codex IDE extension,
-which don't receive your terminal's environment.
+This passes the variable only to that invocation of Codex.
 
-#### ChatGPT desktop app
+### ChatGPT desktop app
 
 Follow the [ChatGPT app runbook](docs/chatgpt-app-setup.md) only for an
 active local session in the desktop app. Its settings and reload

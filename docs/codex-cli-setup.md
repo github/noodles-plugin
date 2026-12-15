@@ -1,11 +1,9 @@
 # Noodles setup for the Codex CLI
 
-Use this runbook for interactive terminal Codex, not the
-[ChatGPT desktop app](chatgpt-app-setup.md). Read this entire file first.
-If the user identifies this session as Codex CLI, follow this runbook
-even if an earlier handoff or response mentioned the ChatGPT app. For a
-browser-created token, use the hidden terminal prompt in step 3; never
-send ChatGPT settings instructions. Preserve this choice after sign-in.
+Use this runbook for interactive Codex sessions started in a terminal.
+Read this entire file first. If the user identifies the active client as
+Codex CLI, follow these terminal steps even if an earlier handoff named
+a different client. Keep this choice through sign-in and restart.
 
 ## Rules
 
@@ -22,7 +20,7 @@ send ChatGPT settings instructions. Preserve this choice after sign-in.
 - Never request a token in chat or visible command arguments. Token
   entry from a user terminal is different from answering the agent.
 - An empty project does not prevent user-level setup. A remote terminal
-  configures that remote host, not a desktop app on another computer.
+  configures only the host and user profile it runs in.
 - On missing tools or denied access, use [fallback](setup-fallback.md).
 
 ## 1. Check and install
@@ -86,11 +84,11 @@ after `done`; don't restart sign-in or ask again.
 
 ## 3. Save the token
 
-Both options set the MCP `Authorization` header from the terminal without
-opening the ChatGPT app. Use the same user and `CODEX_HOME` as the Codex
-session. The commands below look up the installed script. For an approved
-local checkout, set `s` to that checkout's `setup/codex-config.sh` instead.
-Give the user the actual quoted path, not a placeholder.
+Both options set the MCP `Authorization` header from the terminal. Use
+the same user and `CODEX_HOME` as the Codex session. The commands below
+look up the installed script. For an approved local checkout, set `s` to
+that checkout's `setup/codex-config.sh` instead. Give the user the actual
+quoted path, not a placeholder.
 
 **Option 1:** follow [shared authorization](setup-auth.md) to confirm the
 active GitHub CLI account has `write:noodles`. Then request command
@@ -130,9 +128,8 @@ replace other credential methods. Don't run `codex mcp add` afterward.
 
 ## 4. Restart and verify
 
-Successful browser sign-in or token saving does not change the active
-harness. If a prior reply sent the user to ChatGPT settings, correct it
-and continue here. Do not repeat authorization just to restart.
+After saving the token, continue with the terminal restart below. Do not
+repeat authorization just to restart.
 
 Check `codex mcp list` for the configured server. It should show `Bearer
 token`, but that alone does not prove the token works.
@@ -144,8 +141,7 @@ codex --no-daemon fork --last "continue"
 ```
 
 This starts a fresh process with a copy of the conversation. If there is
-no prior conversation, use `codex --no-daemon` instead. Do not send
-ChatGPT settings or MCP toggle instructions to CLI users.
+no prior conversation, use `codex --no-daemon` instead.
 
 In the new session, confirm Noodles tools are exposed and make a
 read-only call to the requested Noodle before continuing the task.
