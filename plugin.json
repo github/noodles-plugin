@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "noodles",
   "description": "Read and edit GitHub Noodles with your coding agent.",
-  "version": "0.13.3",
+  "version": "0.14.0",
   "logo": "assets/logo.svg",
   "extensions": {
     "com.github.copilot": {
