@@ -30,6 +30,11 @@ relevant `link` items with the native tool for the destination.
 
 ## Handoffs and setup
 
+If Noodles tools are missing or authentication needs setup, first identify
+the current harness and follow its runbook from the
+[setup router](../../README.md#agent-assisted-setup). Use the fallback for
+an unknown host; don't borrow another harness's approval or token settings.
+
 For new or resumed handoffs, follow the [Doc handoff steps](reference/context-assembly.md#doc-implementation-handoffs).
 For other multi-source tasks, see [linked sources](reference/context-assembly.md#linked-sources).
 Identify the code repository from the Doc, related context, and workspace;

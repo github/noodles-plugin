@@ -1,58 +1,121 @@
 #!/bin/sh
-# Manages the noodles-remote entry in Codex's config.toml without printing the token.
-#   add-server  add the entry without a token if it's missing
-#   save-token  replace every noodles-remote entry with one that uses the gh token
-#   repair      keep only the last noodles-remote entry (fixes "duplicate key")
-set -eu
 set +x
+set -eu
 umask 077
 
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+action="${1:-}"
+replace="${2:-}"
+case "$action:$replace:$#" in
+  add-server::1|repair::1|save-token::1|save-token-stdin::1) ;;
+  save-token:--replace-existing:2|save-token-stdin:--replace-existing:2) ;;
+  *) fail "usage: codex-config.sh add-server|repair|save-token|save-token-stdin [--replace-existing]" ;;
+esac
+
+os="$(uname -s)"
+case "$os" in
+  Darwin|Linux) ;;
+  *) fail "Cannot verify Windows or unsupported filesystem permissions; use the harness's supported manual setup." ;;
+esac
+[ "${OS:-}" != Windows_NT ] || fail "Cannot verify Windows ACLs; use the harness's supported manual setup."
+
+setup_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 d="${CODEX_HOME:-$HOME/.codex}"
+case "$d" in /*) ;; *) fail "CODEX_HOME must be an absolute path." ;; esac
+mkdir -p -m 700 "$d"
+[ ! -L "$d" ] || fail "Refusing to replace config in a symlinked Codex directory."
+d="$(CDPATH= cd -- "$d" && pwd -P)"
+case "$d" in /mnt/[a-z]|/mnt/[a-z]/*) fail "Cannot verify Windows drive ACLs for CODEX_HOME." ;; esac
 f="$d/config.toml"
-url="https://api.githubcopilot.com/mcp/x/noodles"
-mkdir -p "$d"
-touch "$f"
+[ ! -L "$f" ] || fail "Refusing to replace a symlinked config.toml."
+if [ -e "$f" ] && [ ! -f "$f" ]; then
+  fail "Codex config.toml is not a regular file."
+fi
 
-# Prints config.toml without noodles-remote tables, keeping the last one if $1 is "keep-last".
-filter() {
-  awk -v mode="$1" '
-    function is_header(line) { return line ~ /^[[:space:]]*[[]mcp_servers[.]("noodles-remote"|noodles-remote)[]][[:space:]]*$/ }
-    function is_table(line) { return line ~ /^[[:space:]]*[[]mcp_servers[.]("noodles-remote"|noodles-remote)([.].*)?[]][[:space:]]*$/ }
-    NR == FNR { if (is_header($0)) total++; next }
-    /^[[:space:]]*[[]/ {
-      if (is_header($0)) seen++
-      skip = is_table($0) && !(mode == "keep-last" && seen == total)
-    }
-    !skip
-  ' "$f" "$f"
+# The directory must belong to this user and must not be writable by others.
+private_location() {
+  info="$(stat -c '%u %a' "$1" 2>/dev/null || stat -f '%u %Lp' "$1")" ||
+    fail "Could not verify Codex configuration permissions."
+  [ "${info%% *}" = "$(id -u)" ] || fail "Codex configuration is not owned by the current user."
+  case "${info#* }" in
+    *[2367]?|*?[2367]) fail "Codex configuration is writable by other users." ;;
+  esac
+  # POSIX ACLs on Linux are limited by the mode's group mask; macOS ACLs are not.
+  if [ "$os" = Darwin ]; then
+    permissions="$(LC_ALL=C ls -lde "$1")"
+    case "$permissions" in
+      *'
+'*|??????????+*) fail "Cannot verify extended ACLs for Codex configuration." ;;
+    esac
+  fi
 }
+private_location "$d"
+if [ -f "$f" ]; then
+  private_location "$f"
+fi
 
-replace() {
-  cat > "$f.tmp"
-  mv "$f.tmp" "$f"
-  chmod 600 "$f"
-}
+stage="$(mktemp -d "$d/.noodles-config.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+chmod 700 "$stage"
+private_location "$stage"
+create_private_file() { : > "$1"; chmod 600 "$1"; }
+original="$stage/original"
+create_private_file "$original"
+if [ -f "$f" ]; then
+  cat "$f" > "$original"
+  existed=yes
+else
+  existed=no
+fi
 
-case "${1:-}" in
-  add-server)
-    if ! awk '/^[[:space:]]*[[]mcp_servers[.]("noodles-remote"|noodles-remote)[]][[:space:]]*$/ { found = 1 } END { exit !found }' "$f"; then
-      printf '\n[mcp_servers.noodles-remote]\nurl = "%s"\n' "$url" >> "$f"
-    fi
-    ;;
+case "$action" in
   save-token)
-    gh="$(command -v gh || echo "$HOME/.local/bin/gh")"
-    t="$("$gh" auth token --hostname github.com)"
-    [ -n "$t" ] || { echo "The GitHub CLI returned no token." >&2; exit 1; }
-    case "$t" in *[!A-Za-z0-9_]*) echo "The GitHub CLI returned an unexpected token format." >&2; exit 1;; esac
-    { filter drop-all; printf '\n[mcp_servers.noodles-remote]\nurl = "%s"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$url" "$t"; } | replace
+    gh="$(sh "$setup_dir/gh-auth.sh" executable)"
+    result="$(sh "$setup_dir/gh-auth.sh" status)"
+    case "$result" in ready\ ?*) ;; *) fail "The active GitHub CLI account does not have confirmed Noodles access." ;; esac
+    t="$("$gh" auth token --hostname github.com --user "${result#ready }" 2>/dev/null)" ||
+      fail "Could not read the selected GitHub CLI token."
     ;;
-  repair)
-    filter keep-last | replace
+  save-token-stdin)
+    IFS= read -r t || fail "No token was entered."
     ;;
-  *)
-    echo "usage: codex-config.sh add-server|save-token|repair" >&2
-    exit 2
+esac
+tokenfile="$stage/token"
+case "$action" in
+  save-token|save-token-stdin)
+    case "$t" in
+      '') fail "No token was supplied." ;;
+      *[!A-Za-z0-9_]*) fail "The token has an unexpected format." ;;
+    esac
+    create_private_file "$tokenfile"
+    printf '%s\n' "$t" > "$tokenfile"
+    unset t
     ;;
 esac
 
-codex mcp list
+candidate="$stage/config.toml"
+create_private_file "$candidate"
+LC_ALL=C awk -v action="$action" -v replace="$replace" -v tokenfile="$tokenfile" \
+  -f "$setup_dir/codex-config.awk" "$original" > "$candidate" ||
+  fail "Noodles setup stopped; config.toml was not changed."
+[ -s "$candidate" ] || {
+  [ "$action" = add-server ] && exit 0
+  fail "No configuration was produced; config.toml was not changed."
+}
+
+# Let Codex parse the candidate before publishing it, without logging config contents.
+(cd "$stage" && CODEX_HOME="$stage" codex mcp list >/dev/null 2>&1) ||
+  fail "Codex rejected the staged configuration; config.toml was not changed."
+
+if [ "$existed" = yes ]; then
+  [ ! -L "$f" ] && cmp -s "$original" "$f" ||
+    fail "config.toml changed during setup; retry with other config editors closed."
+  cmp -s "$original" "$candidate" && exit 0
+else
+  [ ! -e "$f" ] && [ ! -L "$f" ] ||
+    fail "config.toml appeared during setup; retry with other config editors closed."
+fi
+mv -f "$candidate" "$f"
+printf '%s\n' "Updated the Noodles entry in config.toml."

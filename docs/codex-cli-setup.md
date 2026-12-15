@@ -1,0 +1,130 @@
+# Noodles setup for the Codex CLI
+
+Use this runbook for interactive terminal Codex, not the
+[ChatGPT desktop app](chatgpt-app-setup.md). Read this entire file first.
+
+## Rules
+
+- Use the terminal host's command approval. When its tool supports
+  `sandbox_permissions: require_escalated`, requesting that execution is
+  the approval request for writes outside the workspace. Honor explicit
+  restrictions; don't request forbidden escalation.
+- Replace `SOURCE` with the user's marketplace source, quoted as one
+  shell argument. Default to `github/noodles-plugin` only if none was
+  supplied. Never substitute GitHub for an approved local source.
+- Don't write TOML yourself, print `config.toml`, run
+  `codex mcp get --json`, or use `codex mcp login`/`codex mcp add`.
+  Use the packaged configuration script.
+- Never request a token in chat or visible command arguments. Token
+  entry from a user terminal is different from answering the agent.
+- An empty project does not prevent user-level setup. A remote terminal
+  configures that remote host, not a desktop app on another computer.
+- On missing tools or denied access, use [fallback](setup-fallback.md).
+
+## 1. Check and install
+
+Run `codex plugin list` and `codex mcp list`. If Noodles is installed and a
+Noodles read succeeds, setup is complete.
+
+For a `duplicate key` error, proceed to targeted repair below only when
+the error identifies the `noodles-remote` table. Stop on unrelated or
+unidentified duplicates without rewriting the profile.
+
+If the plugin is missing, request command approval and run:
+
+```sh
+codex plugin marketplace add SOURCE && codex plugin add noodles@github-noodles
+```
+
+If a GitHub clone requires Git authentication, ask whether to use GitHub
+CLI to sign in before retrying. Follow [shared authorization](setup-auth.md)
+and run `sh "PLUGIN_ROOT/setup/gh-auth.sh" setup-git` with approval, then
+retry the same source. Don't require GitHub authentication for a local
+marketplace.
+
+If the server isn't registered, register it with approval:
+
+```sh
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" add-server
+```
+
+For a confirmed duplicate Noodles table, run this command with `repair`
+instead of `add-server`, then repeat the checks. It keeps the last entry
+only if it can preserve earlier custom settings. If the installed script isn't available,
+use `SOURCE/setup/codex-config.sh` from the user's local checkout, or
+update the plugin from the same source. Don't invent another config edit.
+Resolve `s` in every new shell.
+
+On Windows the shell writer stops because it can't verify the directory
+and replacement file ACLs. Use supported manual configuration only
+after verifying that storage is private; otherwise stop and use the
+[fallback](setup-fallback.md). Don't bypass the check with Git Bash.
+
+## 2. Ask how to authorize
+
+Skip this step if a token is configured; go to step 4. Otherwise wait for
+installation to finish, then ask and wait:
+
+> Noodles is installed. To connect it, reply with 1 or 2:
+>
+> Both options save a token in your user-level `config.toml` in plain text.
+> The full GitHub CLI token can grant broader access; a browser token can
+> be limited to `write:noodles` unless you need linked private resources.
+>
+> 1. Use GitHub CLI to set up the token for me; install the CLI if needed.
+> 2. Create a token in my browser and enter it privately in my terminal.
+>
+> Don't paste a token into chat.
+
+Use a blocking question tool only if it truly waits for the answer.
+Otherwise end the turn with the numbered message. Preserve the choice
+after `done`; don't restart sign-in or ask again.
+
+## 3. Save the token
+
+**Option 1:** follow [shared authorization](setup-auth.md) using the
+CLI's command approval. When sign-in completes successfully, request
+approval and run:
+
+```sh
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" save-token
+```
+
+**Option 2:** send the
+[browser-token steps](setup-auth.md#create-a-browser-token), followed by
+this command in the same message. The **user** runs it in a separate
+terminal; the agent must not run a hidden prompt on their behalf. It
+needs Bash on a supported POSIX host:
+
+```sh
+bash -c 'set +x; s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"; test -f "$s" || exit 1; IFS= read -r -s -p "GitHub token (hidden): " t; printf "\n"; printf "%s\n" "$t" | sh "$s" save-token-stdin'
+```
+
+Paste only into that hidden terminal prompt, never into the Codex
+conversation. After the command succeeds, reply `done` without the token.
+
+The script updates authorization without replacing other server settings.
+For explicitly approved replacement of an existing static header, add
+`--replace-existing` to `save-token` or `save-token-stdin`. It won't
+replace other credential methods. Don't run `codex mcp add` afterward.
+
+## 4. Restart and verify
+
+Check `codex mcp list` for the configured server. It should show `Bearer
+token`, but that alone does not prove the token works.
+
+Have the user run in their own terminal, not inside the agent's tool:
+
+```sh
+codex --no-daemon fork --last "continue"
+```
+
+This starts a fresh process with a copy of the conversation. If there is
+no prior conversation, use `codex --no-daemon` instead. Do not send
+ChatGPT settings or MCP toggle instructions to CLI users.
+
+In the new session, confirm Noodles tools are exposed and make a
+read-only call to the requested Noodle before continuing the task.
+If it fails, report the specific error without credentials, then use
+[shared credential recovery](setup-auth.md#recover-after-one-reload).
+Return to step 3 only for an approved replacement; don't repeatedly reload.

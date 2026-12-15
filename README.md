@@ -46,158 +46,31 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 ### Agent-assisted setup
 
-**Agents in Codex or the ChatGPT desktop app:** skip this section and
-follow [Noodles setup for Codex agents](docs/codex-setup.md) exactly.
+**Agents: identify your current harness, then read its entire runbook.**
+Use only that harness's install, approval, token-storage, and reload steps.
+The presence of a CLI executable does not identify the active app.
 
-For other hosts, these are the general rules. The install commands and
-token steps are in your host's section below, so read both this section
-and yours:
+| Harness | Runbook |
+| --- | --- |
+| Claude Code terminal or IDE | [Claude Code](docs/claude-code-setup.md) |
+| Claude Desktop (local Code, Chat, or Cowork) | [Claude Desktop](docs/claude-desktop-setup.md) |
+| ChatGPT desktop app local Codex sessions | [ChatGPT app](docs/chatgpt-app-setup.md) |
+| Codex CLI in a terminal | [Codex CLI](docs/codex-cli-setup.md) |
+| Other, unknown, hosted-only, or missing required controls | [Fallback](docs/setup-fallback.md) |
 
-- [Copilot CLI and Copilot App](#copilot-cli-and-copilot-app)
-- [Claude Code](#claude-code), including Claude Desktop's local **Code** tab
-- [Codex](#codex), including the ChatGPT desktop app and its
-  [settings steps](#chatgpt-desktop-app)
-- [Pi](#pi)
+All four runbooks share the same [authorization decision tree](docs/setup-auth.md):
+choose GitHub CLI or browser token; for the CLI path, reuse an existing
+installation or install for the detected OS using Homebrew, winget, or a
+checksum-verified binary download. Browser-token entry and reload are
+specific to each harness. Codex escalation flags do not apply to Claude.
 
-Follow only the section for your host, OS, and shell. Prefer asking the
-user to **approve setup in the host** over asking them to paste commands.
-Only install or edit configuration on the machine and in the user profile
-the host actually uses.
+Preserve the user's marketplace source, including local paths. Never
+print a token or ask for one in chat. Complete setup before the Noodle
+task, and verify a Noodles read rather than assuming saved configuration
+means connected. Setup permission does not approve any push or PR.
 
-When Noodles is missing, set it up before the user's task, in the same
-turn. Don't end your turn by reporting which setup steps you haven't done
-yet: do the next one. Read-only checks such as `gh --version` and
-`codex mcp list` don't need approval. Your turn should end only with an
-approval prompt, the token question below, or a step only the user
-can do, such as browser sign-in or a restart. If you can't run commands
-at all, say why (for example, a read-only or cloud session), then send
-the remaining install commands followed by the token question. Never end
-with only a status report.
-
-Check what's already configured and skip completed steps. Explain what
-will change, then use the host's approval mechanism for installation,
-credential changes, and configuration writes. To ask for approval, run the
-command so the host shows its approval prompt; don't end your turn by
-describing commands you could have requested. Don't assume approval is
-unavailable: request it the way your host does, and treat it as
-unavailable only if the host rejects the request or says approvals are
-off. Group related steps when
-they can share one approval. If the sandbox blocks setup, request
-permission to run outside it if supported; don't ask the user to disable
-it. Leave browser consent, masked settings fields, and restarts to the
-user. For hosted chat without local access, use the host's connector UI
-only if it supports the required authentication.
-
-Before any token step, finish installing the plugin and check whether
-`gh --version` works. Then ask the user how to provide a GitHub token with
-the `write:noodles` permission, and wait for their answer. Use a choice
-prompt only if it waits for the answer before your turn continues, such
-as Claude Code's question prompt. Otherwise, make the two options below a
-short numbered list at the end of your message and end your turn; the
-user replies with a number. Don't describe either option's
-steps until they choose. Don't choose for them, don't assume they know
-what a token is, and never ask them to paste a token into chat.
-
-Ask only after every earlier setup command has finished and you've
-checked its result. If the user says a question disappeared, ask again as
-a numbered chat message.
-
-If `gh` works, the options are:
-
-1. **Use the GitHub CLI to set up the token automatically (recommended)**
-2. **Create a token in your browser and enter it in settings**
-
-If it doesn't, option 1 is
-**Install the GitHub CLI and set up the token automatically**.
-
-After the user chooses option 1, do its steps yourself: request approval
-for each command and run it, outside the sandbox if it needs network
-access or writes outside the workspace. Don't send the user commands to
-run unless the host refused approval or a step must happen in their
-browser. After they choose option 2, send its steps in a new message, word
-for word, with every link. Don't refer to steps in an earlier message:
-some hosts hide the question after it's answered.
-
-**Option 1, `gh` works:** check that the login has the `write:noodles`
-scope, then request approval for your host's GitHub CLI setup. If the
-scope is missing, refresh it with the sign-in steps below.
-
-**Option 1, `gh` missing:** If `gh` might already be installed but
-missing from your `PATH`, say so. Otherwise install it with approval:
-
-- **macOS with Homebrew** (`brew --version` works): `brew install gh`.
-- **macOS without Homebrew:** request approval to run the command below
-  yourself. Don't send the user
-  to the macOS download on <https://cli.github.com>: it's a bare binary
-  with no installer, and macOS blocks it when opened from Finder. The
-  command downloads the release for the Mac's architecture, checks its
-  checksum, and installs `gh` in `~/.local/bin`:
-
-  ```sh
-  (set -e; v="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest | sed -n 's|.*/tag/v||p')"; [ -n "$v" ] || { echo "Couldn't look up the latest GitHub CLI version." >&2; exit 1; }; a="$(uname -m)"; case "$a" in x86_64) a=amd64;; esac; f="gh_${v}_macOS_${a}.zip"; d="$(mktemp -d)"; cd "$d"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/$f"; curl -fsSLO "https://github.com/cli/cli/releases/download/v${v}/gh_${v}_checksums.txt"; s="$(awk -v f="$f" '$2 == f' "gh_${v}_checksums.txt")"; [ -n "$s" ] || { echo "No checksum found for $f." >&2; exit 1; }; printf '%s\n' "$s" | shasum -a 256 -c -; unzip -q "$f"; mkdir -p "$HOME/.local/bin"; cp "${f%.zip}/bin/gh" "$HOME/.local/bin/gh"; chmod +x "$HOME/.local/bin/gh"; "$HOME/.local/bin/gh" --version)
-  ```
-
-  If `~/.local/bin` isn't on the `PATH`, use `~/.local/bin/gh` in place
-  of `gh` in every later command, including the sign-in and setup
-  commands.
-- **Windows:** if `winget --version` works, `winget install --id GitHub.cli`.
-  Otherwise, have them open <https://cli.github.com>, click
-  **Download for Windows**, and run the installer.
-- **Linux:** have them open <https://cli.github.com> and follow the
-  instructions for their distribution.
-
-Then sign them in without a terminal. Request approval to run
-`gh auth login --hostname github.com --web --git-protocol https --scopes write:noodles`
-yourself (use `gh auth refresh --hostname github.com --scopes write:noodles`
-if they're already signed in without the scope). Without a terminal, it
-prints a one-time code and <https://github.com/login/device>, then waits
-until the user approves. Keep it running, in the background if your host
-would otherwise block until it exits. Send the user the code and the
-link, open the link for them (`open` on macOS, `start` on Windows), and
-tell them to enter the code and approve. The code only works for this
-sign-in and isn't a token, so it's safe to show. When the command exits,
-continue with the GitHub CLI setup for your host.
-
-One sign-in is enough: `--scopes write:noodles` already requests the
-scope, so don't follow `gh auth login` with `gh auth refresh`. Refresh only
-if a scope check that succeeded shows `write:noodles` missing. If the
-check itself fails, for example with a DNS or network error in the
-sandbox, rerun the same check outside the sandbox instead of signing in
-again.
-
-If you can't keep the command running, on macOS write it to a temporary
-`.command` file and `open` it, which runs it in a new Terminal window.
-Otherwise, give them the command to run in a terminal.
-
-**Option 2:** send this, replacing the last step with your host's steps
-for entering the token, numbered and copied in full (for example, steps
-2–5 of [ChatGPT desktop app](#chatgpt-desktop-app)):
-
-> 1. Open
->    <https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles>.
->    Sign in to GitHub if asked. The `write:noodles` box is already
->    checked. Also check `repo` if you need linked private issues or pull
->    requests.
-> 2. Scroll down, click **Generate token**, and copy the token it shows.
->    GitHub shows it only once.
-> 3. *(your host's steps for entering the token)*
->
-> Don't paste the token into this chat. Tell me when you've saved it.
-
-Then wait for them to say they've saved the token, and continue setup.
-
-Never ask for or print a token in chat. Only use `gh auth token` inside a
-command that passes it to the host without exposing it in output, logs, or
-command arguments. If `GH_TOKEN` or `GITHUB_TOKEN` is set, `gh auth refresh`
-can't update that credential. Don't silently switch credential sources.
-
-If approval, local access, or interactive sign-in isn't available, explain
-what's blocked and give the remaining commands and clicks in one message,
-including how to restart. If approvals are off, say the user can turn them
-on in the host's approval or permission setting and ask again. Copy each
-command in full, with the user's marketplace source filled in. Don't ask
-the user to redo successful steps, summarize the steps, or just send them
-a link to this README.
+For Copilot, use [its install steps](#copilot-cli-and-copilot-app) and
+[authorization](#authorization). For Pi, use [Pi setup](docs/pi.md).
 
 ### Copilot CLI and Copilot App
 
@@ -219,6 +92,10 @@ Check the connection under **Customize > Installed**.
 
 ### Claude Code
 
+Agents: follow the [Claude Code runbook](docs/claude-code-setup.md), or
+the [Claude Desktop runbook](docs/claude-desktop-setup.md) in that app.
+The following is a manual installation reference, not a second runbook.
+
 ```sh
 claude plugin marketplace add https://github.com/github/noodles-plugin.git && claude plugin install noodles@github-noodles
 ```
@@ -236,10 +113,12 @@ your user) if no credential store is available. Use a token with the
   login and its scopes:
 
   ```sh
-  gh auth status --hostname github.com
+  gh auth status --active --hostname github.com
   ```
 
-  If you're not signed in, run
+  Use GitHub CLI 2.81.0 or newer; update it or use a browser token if
+  needed. The CLI token can grant broader access than a PAT limited to
+  `write:noodles`. If you're not signed in, run
   `gh auth login --hostname github.com --scopes write:noodles`, which signs
   you in and adds the scope in one browser approval. If you're signed in but
   the `Token scopes:` line doesn't include `write:noodles`, add it and
@@ -268,25 +147,10 @@ message.
 **Never run `! gh auth token` in Claude Code:** shell-command output is
 added to the session history. Do not paste the token into chat.
 
-Agents in local Claude Code, including Claude Desktop's local **Code**
-tab: after installing and
-[checking the scope](#noodles-tools-fail-with-403-insufficient-scope-or-resource-not-accessible),
-ask for approval to configure the token on stdin if
-`claude plugin configure --values-stdin` is available. In a POSIX shell:
-
-```sh
-(
-  set +x
-  t="$(gh auth token --hostname github.com)" || exit 1
-  case "$t" in ''|*[!A-Za-z0-9_]*) exit 1 ;; esac
-  printf '{"github_token":"%s"}\n' "$t" |
-    claude plugin configure noodles@github-noodles --values-stdin
-)
-```
-
-Otherwise use the masked dialog above, including `/reload-plugins` when
-needed. This doesn't configure Claude Chat or Cowork, which use their own
-connector settings.
+For agent-assisted private configuration through
+`claude plugin configure --values-stdin`, use the
+[Claude Code runbook](docs/claude-code-setup.md). The masked dialog is the
+fallback when that flag is unavailable.
 
 Run the same `/plugin configure` command to replace the token later.
 
@@ -294,33 +158,43 @@ After saving the token, restart Claude Code so it loads `noodles-remote`.
 To keep your conversation, exit and run `claude --continue` in the same
 directory. Use `/mcp` to check the connection.
 
+### Claude Desktop
+
+Follow the [Claude Desktop runbook](docs/claude-desktop-setup.md). Its
+local Code tab uses Claude plugin configuration; Chat and Cowork use
+connector settings. A terminal installation does not connect every tab.
+Use the [fallback](docs/setup-fallback.md) if the active surface cannot
+load the requested local plugin or accept a private bearer credential.
+
 ### Codex
 
-Agents in Codex, including the ChatGPT desktop app: follow
-[Noodles setup for Codex agents](docs/codex-setup.md) exactly, and don't
-run the commands in this section.
+Agents: follow the [Codex CLI runbook](docs/codex-cli-setup.md) in a
+terminal, or the [ChatGPT app runbook](docs/chatgpt-app-setup.md) in the app.
+Do not mix their token-entry or restart instructions.
 
-Saving the token in plain text in `config.toml` is the supported setup.
-Tell the user, but don't refuse because of it or switch to the
-`GITHUB_PAT` option below unless they ask for it.
+The file-based setup saves tokens in plain text in the user-level
+`config.toml`. The full `gh` token may carry broader permissions, such
+as `repo` and `read:org`. To use a narrower classic PAT, choose
+[setup without GitHub CLI](#without-the-github-cli) or the
+[app settings](#chatgpt-desktop-app). Don't switch an existing credential
+method without approval.
 
 Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
 server. The setup command below needs the GitHub CLI installed and signed
 in. Without it, use the [ChatGPT desktop app](#chatgpt-desktop-app)
 settings in that app, or [enter a token in the Codex CLI](#without-the-github-cli).
-Check your token's scopes with the GitHub CLI steps under
-[Claude Code](#claude-code). The command installs the plugin and saves your
-`gh` token in Codex's user configuration. Agents: run it on the same host
-as Codex, outside the sandbox if needed. If you can't get approval, give
-the user the command to run in a terminal.
+For manual setup after signing in with `write:noodles`, install the
+plugin and run its packaged script. Replace the marketplace source with
+your local folder if that's what you're testing:
 
 ```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles && (set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml")
+codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" save-token
 ```
 
-On Windows, use Git Bash, not PowerShell, for this command. Verify that
-Windows file permissions protect `config.toml` before saving a token;
-`chmod 600` alone is not a Windows access control.
+The config writer stops on Windows because it cannot verify ACLs on the
+directory and replacement file. Use the harness's supported controls only
+if you can verify private storage. Git Bash does not bypass this check.
 
 In the ChatGPT desktop app, reload `noodles-remote` from the **MCPs** tab
 as in step 5 of [ChatGPT desktop app](#chatgpt-desktop-app). Hosted
@@ -338,15 +212,17 @@ works while that conversation is still open in another window, which
 starts a fresh Codex process instead of reusing Codex's background server,
 which may still have the old settings.
 
-The setup command doesn't print the token and stops if `gh` returns none.
-Run the credential-saving part again to replace the token after it changes.
+The script doesn't print the token and stops if `gh` returns none.
+To explicitly rotate an existing static token, add `--replace-existing`
+to `save-token` (or `save-token-stdin` for a PAT).
 Never paste the token into a Codex chat. Run `codex mcp list` to check that
 `noodles-remote` shows `Bearer token`.
 
-To keep the token out of `config.toml`, replace everything after
-`codex plugin add noodles@github-noodles` with
+As a manual opt-in alternative **for a server that isn't already
+registered**, to keep the token out of `config.toml`, use
 `codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles --bearer-token-env-var GITHUB_PAT`.
-Then always start Codex like this, from a terminal:
+Do not use `mcp add` to replace an existing entry: it can discard that
+server's settings. Start Codex like this from a terminal:
 
 ```sh
 GITHUB_PAT="$(gh auth token --hostname github.com)" codex --no-daemon
@@ -363,7 +239,7 @@ terminal. It asks for the token without showing it and saves it in
 `config.toml`:
 
 ```sh
-(set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && printf 'GitHub token: ' && IFS= read -rs t && echo && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
+bash -c 'set +x; s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh"; test -f "$s" || exit 1; IFS= read -r -s -p "GitHub token (hidden): " t; printf "\n"; printf "%s\n" "$t" | sh "$s" save-token-stdin'
 ```
 
 Agents: this command reads from the keyboard, so you can't run it for the
@@ -376,6 +252,12 @@ running the setup command. First install the plugin:
 
 ```sh
 codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles
+```
+
+Register the server with the installed plugin's script if it isn't listed:
+
+```sh
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" add-server
 ```
 
 Then:
@@ -397,8 +279,8 @@ Then:
 
 Use the same steps to replace the token later.
 
-Agents in the ChatGPT desktop app: follow
-[Noodles setup for Codex agents](docs/codex-setup.md). Never ask for the token in chat.
+Agents in the ChatGPT desktop app: follow the
+[ChatGPT app runbook](docs/chatgpt-app-setup.md). Never ask for a token in chat.
 
 ### Pi
 
@@ -430,69 +312,38 @@ appear. Supply a token for your host, then restart it:
 
 ### Noodles tools fail with 403, "Insufficient scope", or "Resource not accessible"
 
-The token connects but lacks the `write:noodles` scope. If you use the
-GitHub CLI, check the scopes of your `gh` login without showing the token:
+A 403 can mean insufficient scope or missing access to the requested
+Noodle or linked repository. First verify which credential the harness
+uses and which account it belongs to. A scoped `gh` login does not prove
+that Codex's stored token is stale or that it came from `gh`.
 
-```sh
-gh auth status --active --hostname github.com --json hosts --jq '(.hosts["github.com"] // [])[] | {state, scopes}'
-```
-
-Agents: if the active login is missing `write:noodles`, ask for approval
-to refresh it. The user completes consent in their browser. If the host
-can't support the interactive prompt, give them the command to run in
-their terminal:
-
-```sh
-gh auth refresh --hostname github.com --scopes write:noodles
-```
-
-This replaces the `gh` token, so pass the new one to your host as in
-[Noodles tools are missing](#noodles-tools-are-missing). Codex keeps the
-old token in `config.toml` until you save the new one, so restarting alone
-doesn't help. In local Codex, use `codex mcp list` to identify how the
-server gets its token. If it's stored in `config.toml`, ask for approval to
-rerun just the credential-saving part of [Codex setup](#codex), then have
-the user restart their host. If `Bearer Token Env Var` is `GITHUB_PAT`,
-the user needs to relaunch from the terminal that supplies it.
-
-For a manual CLI fallback, use the matching command below:
-
-If the token is saved in `config.toml`, this refreshes the scope, saves the
-new token, and continues the conversation in a new session:
-
-```sh
-gh auth refresh --hostname github.com --scopes write:noodles && (set +x; umask 077 && d="${CODEX_HOME:-$HOME/.codex}" && mkdir -p "$d" && t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && touch "$d/config.toml" && awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/)} !s' "$d/config.toml" > "$d/config.toml.tmp" && mv "$d/config.toml.tmp" "$d/config.toml" && chmod 600 "$d/config.toml" && printf '\n[mcp_servers.noodles-remote]\nurl = "https://api.githubcopilot.com/mcp/x/noodles"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$t" >> "$d/config.toml") && codex --no-daemon fork --last "continue"
-```
-
-If they use `GITHUB_PAT`, this refreshes the scope and continues the
-conversation with the new token, without changing Codex's config:
-
-```sh
-gh auth refresh --hostname github.com --scopes write:noodles && (set +x; t="$(gh auth token --hostname github.com)" && [ -n "$t" ] && GITHUB_PAT="$t" codex --no-daemon fork --last "continue")
-```
-
-If the scope is already listed, Codex still has an old token: give the
-matching command without the `gh auth refresh ... &&` part.
-
-If you use a personal access token instead of `gh`, check its scopes at
-<https://github.com/settings/tokens>.
+Follow [shared credential recovery](docs/setup-auth.md#recover-after-one-reload).
+If your setup uses GitHub CLI, use version 2.81.0 or newer and check the
+active account with the [shared status command](docs/setup-auth.md#sign-in-with-writenoodles).
+Check a classic PAT's scopes at <https://github.com/settings/tokens>.
+Only replace the configured credential with approval and reload once.
+For an environment credential, update that same environment outside
+chat instead of automatically saving a new token to `config.toml`.
 
 ### Codex reports a duplicate key in `config.toml`
 
 If a `codex` command fails with `duplicate key` at
 `[mcp_servers.noodles-remote]`, `config.toml` has more than one
 `noodles-remote` entry, and every `codex` command fails until it's fixed.
-This keeps the last entry, which holds the newest token, removes the
-others, and saves the old file as `config.toml.bak`. It prints only the
-section names, not their values:
+Use the packaged repair script. It keeps the last Noodles entry and
+removes the others without printing credentials, provided earlier entries
+don't contain custom settings and the candidate passes Codex validation.
+Do not run it for an unrelated or unidentified duplicate. The last entry
+isn't necessarily a working token; verify after reloading:
 
 ```sh
-f="${CODEX_HOME:-$HOME/.codex}/config.toml"; cp -p "$f" "$f.bak" && awk -v n="$(grep -Ec '^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$' "$f")" '/^[[:space:]]*\[/{if($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)\][[:space:]]*$/)k++; s=($0 ~ /^[[:space:]]*\[mcp_servers\.("noodles-remote"|noodles-remote)(\..*)?\][[:space:]]*$/) && k<n} !s' "$f.bak" > "$f.tmp" && mv "$f.tmp" "$f" && chmod 600 "$f" && grep -n '^[[:space:]]*\[' "$f"
+s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" repair
 ```
 
-Once `codex mcp list` works again, delete the backup, which also holds the
-token: `rm "${CODEX_HOME:-$HOME/.codex}/config.toml.bak"`. Then reload
-`noodles-remote` as in step 5 of [ChatGPT desktop app](#chatgpt-desktop-app).
+If the plugin hasn't installed yet, run `sh setup/codex-config.sh repair`
+from the user's approved local plugin checkout. Then follow the matching
+[Codex CLI](docs/codex-cli-setup.md) or
+[ChatGPT app](docs/chatgpt-app-setup.md) runbook to reload and verify.
 
 ## First use
 

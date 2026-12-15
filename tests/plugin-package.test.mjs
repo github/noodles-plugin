@@ -114,7 +114,10 @@ test("release packaging is architecture-neutral and complete", async (t) => {
     const files = (listing) => listing.trim().split("\n").filter((path) => !path.endsWith("/")).sort();
     assert.deepEqual(files(zipListing), files(tarListing));
     assert.deepEqual(files(tarListing), [
-        "LICENSE", "README.md", "assets/logo.svg", "docs/codex-setup.md", "docs/pi.md", "plugin.json", "mcp.json", "setup/codex-config.sh",
+        "LICENSE", "README.md", "assets/logo.svg", "plugin.json", "mcp.json",
+        ...["codex-setup", "claude-code-setup", "claude-desktop-setup", "chatgpt-app-setup",
+            "codex-cli-setup", "setup-auth", "setup-fallback", "pi"].map((name) => `docs/${name}.md`),
+        "setup/codex-config.sh", "setup/codex-config.awk", "setup/install-gh.sh", "setup/gh-auth.sh",
         "mcp/claude.mcp.json",
         ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".github/plugin/marketplace.json",
         "skills/noodles/SKILL.md",
