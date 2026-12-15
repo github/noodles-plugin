@@ -276,14 +276,11 @@ Paste a Noodle URL and describe the task.
 
 ```text
 Use this Noodle as context and help me plan the next implementation step:
-https://github.com/planning-tracking/noodles/<owner>/<noodle-number>
+https://noodles.github.com/<owner>/<number>
 ```
 
-Redirect links at `https://noodles.github.com/<owner>/<number>` and legacy
-`https://github.com/orgs/<organization>/planning/workstreams/<number>` links
-also work. Personal links use
-`https://github.com/users/<username>/planning/workstreams/<number>`.
-All formats accept `/documents/<Doc ID>` for a shared Doc.
+Append `/documents/<Doc ID>` to open or share a specific Doc:
+`https://noodles.github.com/<owner>/<number>/documents/<Doc ID>`.
 
 ### Noodle / Doc Canvas
 

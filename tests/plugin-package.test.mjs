@@ -95,7 +95,9 @@ test("version updates keep every plugin manifest in lockstep", async (t) => {
     }
 });
 
-test("release packaging is architecture-neutral and complete", async (t) => {
+test("release packaging is architecture-neutral and complete", {
+    skip: process.platform === "win32" && "release packaging runs on Linux",
+}, async (t) => {
     const output = await mkdtemp(join(tmpdir(), "noodles-package-test-"));
     const caller = await mkdtemp(join(tmpdir(), "noodles-package-caller-"));
     t.after(() => rm(output, { recursive: true, force: true }));
@@ -123,8 +125,6 @@ test("release packaging is architecture-neutral and complete", async (t) => {
         "skills/noodles/SKILL.md",
         ...(await readdir(join(root, "skills/noodles/reference"))).map((name) => `skills/noodles/reference/${name}`),
         "com.github.copilot/extensions/noodle-doc/manifest.json",
-        "com.github.copilot/extensions/noodle-doc/Fraunces-variable.woff2",
-        "com.github.copilot/extensions/noodle-doc/OFL.txt",
         "com.github.copilot/extensions/noodle-doc/viewer.css",
         ...["extension", "canvas", "doc-context", "target-store", "github-auth", "noodle-api", "http-server", "viewer-html", "viewer-app", "viewer-editor", "markdown-render"].map((name) =>
             `com.github.copilot/extensions/noodle-doc/${name}.mjs`),

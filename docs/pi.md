@@ -88,7 +88,7 @@ Restart Pi and use a natural prompt with a Noodle URL:
 
 ```text
 Use this Noodle as context and help me plan the next implementation step:
-https://github.com/planning-tracking/noodles/<owner>/<number>
+https://noodles.github.com/<owner>/<number>
 ```
 
 ## Update

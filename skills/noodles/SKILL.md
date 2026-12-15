@@ -1,6 +1,6 @@
 ---
 name: noodles
-description: Work with GitHub Noodles, Docs, Pages, and Context. Use for Noodles setup when tools are missing and for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle.
+description: Work with GitHub Noodles, status updates, Docs, Pages, and Context. Use for Noodles setup when tools are missing and for handoffs from a Noodle, Doc, or selected passage, including resumed work, spec refinement, and linking a resulting PR. Also use for HTML Docs, dashboards, and reports in a Noodle.
 ---
 
 # Noodles
@@ -69,7 +69,26 @@ uncertain, check the current state before another attempt.
   [Sections](reference/sections.md) for bookmark colors, and
   [starred pages](reference/starred-pages.md) for personal stars and ordering.
 - Before deleting a Section, confirm whether to move its descendants up or
-  delete them. Read decision history before removing a transition.
+  delete them. Read a decision's entries before deleting its latest decision
+  or reopen entry.
+- Describe a decision's status the way the Noodles UI does: Opened, Reopened
+  (an open decision whose latest status entry is a reopen), or Decided.
+
+### Publishing to Updates
+
+The Updates feed belongs to the Noodle, not to a Page. Use
+`noodle_list_status_updates` (oldest first) to find entries and
+`noodle_get_status_update` to read one. Before publishing, show the target
+Noodle, status (`on_track`, `at_risk`, or `off_track`), title (or note that
+GitHub sets a default), and exact Markdown. Wait for approval, then call
+`noodle_create_status_update` once. If any detail changes, ask again. The
+result contains metadata only; read the update by its `id` to see the
+Markdown. If the outcome is uncertain, list the updates before trying again.
+If an error says the update was created, don't publish again; read it with
+the `status_update_id` given in the error. If the tool is unavailable, report
+that the update was not posted. Do not edit the home Doc or create a Page
+instead. To change a published update, don't post a second one unless the
+user asks for that.
 
 ### Editing Markdown
 
