@@ -4,6 +4,13 @@ Use this runbook only for the ChatGPT desktop app's local Codex sessions.
 The [Codex CLI](codex-cli-setup.md) and hosted ChatGPT are different
 harnesses. Read this entire file before executing anything.
 
+**Before proceeding:** if the user says the active session is in Codex
+CLI, stop using this runbook and follow the
+[Codex CLI runbook](codex-cli-setup.md) instead, even if an earlier
+message or handoff pointed here. For an unknown active client, use the
+[fallback](setup-fallback.md) to identify it; do not assume the desktop
+app because the client uses Codex or a browser to sign in.
+
 ## Rules
 
 - Execute on the desktop machine and in the profile used by the app.
@@ -124,7 +131,8 @@ reload and a read-only Noodles check.
 If a token is already saved, skip to step 4. Otherwise, after installation
 and server registration finish, send this and wait:
 
-> Noodles is installed. To connect it, reply with 1 or 2:
+> Noodles is installed in the ChatGPT desktop app. To connect it, reply
+> with 1 or 2:
 >
 > Both options save a token in your user-level `config.toml` in plain text.
 > The full GitHub CLI token can grant broader access; a browser token can

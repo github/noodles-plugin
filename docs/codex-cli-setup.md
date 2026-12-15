@@ -2,6 +2,10 @@
 
 Use this runbook for interactive terminal Codex, not the
 [ChatGPT desktop app](chatgpt-app-setup.md). Read this entire file first.
+If the user identifies this session as Codex CLI, follow this runbook
+even if an earlier handoff or response mentioned the ChatGPT app. For a
+browser-created token, use the hidden terminal prompt in step 3; never
+send ChatGPT settings instructions. Preserve this choice after sign-in.
 
 ## Rules
 
@@ -65,7 +69,7 @@ after verifying that storage is private; otherwise stop and use the
 Skip this step if a token is configured; go to step 4. Otherwise wait for
 installation to finish, then ask and wait:
 
-> Noodles is installed. To connect it, reply with 1 or 2:
+> Noodles is installed in Codex CLI. To connect it, reply with 1 or 2:
 >
 > Both options save a token in your user-level `config.toml` in plain text.
 > The full GitHub CLI token can grant broader access; a browser token can

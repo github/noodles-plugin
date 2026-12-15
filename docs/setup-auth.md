@@ -3,6 +3,10 @@
 This is a helper for the harness runbooks, not a standalone setup flow.
 Return to the calling runbook after the requested action. It decides when
 to ask the token question, where to store the token, and how to reload.
+The active client and the credential source are separate choices. If
+the active client is unknown, identify it with the
+[setup router](../README.md#agent-assisted-setup) before offering token
+options. Keep both choices when resuming after consent or token entry.
 
 ## Common decision tree
 
@@ -19,11 +23,13 @@ and reload mechanisms differ:
    include broader permissions (such as `repo` and `read:org`). A classic
    browser token can be limited to `write:noodles` unless linked private
    resources require `repo`. State where this harness stores the token.
-4. **CLI:** detect a supported `gh`, otherwise use the OS/package-manager/
+4. **GitHub CLI:** detect a supported `gh`, otherwise use the OS/package-manager/
    binary branches below. Check the active account and its scope, sign in
    or refresh only if required, then return to the harness's token-storage step.
-5. **Browser:** don't install `gh`. Send the browser-token instructions
-   and that harness's private token-entry steps together, then wait.
+5. **Browser-created token:** don't install `gh`. Send token creation and
+   the active client's private entry steps together, then wait. Browser
+   sign-in does not imply the ChatGPT app. For Codex CLI, the entry step
+   is the hidden terminal prompt in its runbook, not app settings.
 6. Reload that harness once and verify a Noodles read. Don't claim success
    from installation or configuration status alone.
 

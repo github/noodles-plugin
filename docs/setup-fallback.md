@@ -8,9 +8,11 @@ storage, or restart commands.
 ## 1. Identify the actual client
 
 Determine the app, active surface (terminal, Code, Chat, or Cowork), and
-where its MCP client runs. Use visible environment information first. If
-still ambiguous, ask one short question using the host's supported
-question mechanism; otherwise use a plain chat question and wait.
+where its MCP client runs. The user's current client takes precedence
+over a pasted handoff or an earlier client choice. If still ambiguous,
+ask one short question using the host's supported question mechanism;
+otherwise use a plain chat question and wait. Don't offer token choices
+before the client is known.
 
 Route known clients:
 
@@ -72,8 +74,9 @@ their separate terminal, never through chat.
 
 The browser branch uses the
 [browser-token instructions](setup-auth.md#create-a-browser-token) without
-installing the CLI. For either branch, include
-the verified UI steps for entering `Authorization: Bearer YOUR_TOKEN`.
+installing `gh`. For a known client, use its runbook's private token-entry
+steps even when the agent cannot execute commands. Only give UI steps if
+that client actually supports them; don't substitute another client's UI.
 Never ask for the token in chat or put it in a URL. Never share a personal
 token through an organization-wide connector.
 

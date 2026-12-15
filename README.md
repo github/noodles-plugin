@@ -46,13 +46,16 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 ### Agent-assisted setup
 
-**Agents: identify your current harness, then read its entire runbook.**
-Use only that harness's install, approval, token-storage, and reload steps.
-The presence of a CLI executable does not identify the active app.
-An explicit "I'm using Codex CLI" selects the terminal runbook. Do not
-infer the ChatGPT desktop app from the shared Codex config, a browser
-sign-in, or earlier app instructions. Carry the selected harness through
-credential setup and restart.
+**Agents: identify the active client before opening a setup runbook.**
+Use the user's current client, even if a pasted handoff names another one.
+If you cannot distinguish a Codex terminal session from the ChatGPT desktop
+app, ask which one the user is in and wait. A `codex` executable, shared
+config, or browser sign-in does not identify the client.
+
+Read only the matching runbook in full. If the user supplied an accessible
+local marketplace checkout, read its runbook rather than a cached copy.
+Name the client when offering token choices and keep it through token
+entry and restart. Choosing a browser token does not change the client.
 
 | Harness | Runbook |
 | --- | --- |
@@ -172,56 +175,16 @@ load the requested local plugin or accept a private bearer credential.
 
 ### Codex
 
-Agents: follow the [Codex CLI runbook](docs/codex-cli-setup.md) in a
-terminal, or the [ChatGPT app runbook](docs/chatgpt-app-setup.md) in the app.
-Do not mix their token-entry or restart instructions.
-
 The file-based setup saves tokens in plain text in the user-level
 `config.toml`. The full `gh` token may carry broader permissions, such
-as `repo` and `read:org`. To use a narrower classic PAT, choose
-[setup without GitHub CLI](#without-the-github-cli) or the
-[app settings](#chatgpt-desktop-app). Don't switch an existing credential
-method without approval.
+as `repo` and `read:org`, than a classic PAT limited to `write:noodles`.
+Don't switch an existing credential method without approval.
 
-Codex doesn't ask for a token, and `codex mcp login` doesn't work with this
-server. The setup command below needs the GitHub CLI installed and signed
-in. Without it, use the [ChatGPT desktop app](#chatgpt-desktop-app)
-settings in that app, or [enter a token in the Codex CLI](#without-the-github-cli).
-For manual setup after signing in with `write:noodles`, install the
-plugin and run its packaged script. Replace the marketplace source with
-your local folder if that's what you're testing:
+#### Codex CLI
 
-```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" save-token
-```
-
-The config writer stops on Windows because it cannot verify ACLs on the
-directory and replacement file. Use the harness's supported controls only
-if you can verify private storage. Git Bash does not bypass this check.
-
-**Codex CLI only:** after saving the token, restart from a terminal:
-
-```sh
-codex --no-daemon fork --last "continue"
-```
-
-`fork` copies your last conversation, so it
-works while that conversation is still open in another window, which
-`resume` doesn't allow. If you have no earlier Codex conversation, run
-`codex --no-daemon` instead of the final `fork` command. `--no-daemon`
-starts a fresh Codex process instead of reusing Codex's background server,
-which may still have the old settings.
-
-**ChatGPT desktop app only:** reload `noodles-remote` from the **MCPs**
-tab as in step 5 of [ChatGPT desktop app](#chatgpt-desktop-app). Hosted
-ChatGPT chat doesn't read this local configuration.
-
-The script doesn't print the token and stops if `gh` returns none.
-To explicitly rotate an existing static token, add `--replace-existing`
-to `save-token` (or `save-token-stdin` for a PAT).
-Never paste the token into a Codex chat. Run `codex mcp list` to check that
-`noodles-remote` shows `Bearer token`.
+Follow the [Codex CLI runbook](docs/codex-cli-setup.md) for installation,
+GitHub CLI or browser-token setup, and restart. Both credential options
+work in the terminal without opening ChatGPT.
 
 As a manual opt-in alternative **for a server that isn't already
 registered**, to keep the token out of `config.toml`, use
@@ -236,50 +199,11 @@ GITHUB_PAT="$(gh auth token --hostname github.com)" codex --no-daemon
 This doesn't work in the ChatGPT desktop app or the Codex IDE extension,
 which don't receive your terminal's environment.
 
-#### Without the GitHub CLI
-
-In the ChatGPT desktop app, use its [settings](#chatgpt-desktop-app). In
-the Codex CLI, follow
-[terminal token entry](docs/codex-cli-setup.md#3-save-the-token). It uses
-a hidden prompt and saves the MCP header in `config.toml` without opening
-the app.
-
 #### ChatGPT desktop app
 
-Without the GitHub CLI, enter the token in the app's settings instead of
-running the setup command. First install the plugin:
-
-```sh
-codex plugin marketplace add github/noodles-plugin && codex plugin add noodles@github-noodles
-```
-
-Register the server with the installed plugin's script if it isn't listed:
-
-```sh
-s="$(ls -dt "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/github-noodles/noodles/*/ | head -n 1)setup/codex-config.sh" && test -f "$s" && sh "$s" add-server
-```
-
-Then:
-
-1. Get a token with `write:noodles`: create a
-   [classic token](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
-   in your browser (also select `repo` for linked private issues or pull
-   requests), use one you already have, or run
-   `gh auth token --hostname github.com` in your own terminal if you have
-   the GitHub CLI.
-2. In the ChatGPT desktop app, open **Settings**. Under **Integrations**,
-   select **Plugins**, then switch to the **MCPs** tab.
-3. Click the gear icon next to `noodles-remote`.
-4. Under **Headers**, add a header. Name it `Authorization`. Set its
-   value to `Bearer YOUR_TOKEN`: the word `Bearer`, a space, and then the
-   token you copied in place of `YOUR_TOKEN`. Click **Save**.
-5. Still on the **MCPs** tab, turn `noodles-remote` off and back on, then
-   click the refresh icon that appears to reload it.
-
-Use the same steps to replace the token later.
-
-Agents in the ChatGPT desktop app: follow the
-[ChatGPT app runbook](docs/chatgpt-app-setup.md). Never ask for a token in chat.
+Follow the [ChatGPT app runbook](docs/chatgpt-app-setup.md) only for an
+active local session in the desktop app. Its settings and reload
+instructions apply only to that app, not the terminal or hosted ChatGPT.
 
 ### Pi
 
