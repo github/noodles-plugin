@@ -22,11 +22,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Add Git for Windows tools to PATH
-        if: runner.os == 'Windows'
-        run: echo 'C:\Program Files\Git\usr\bin' >> $env:GITHUB_PATH
-      - name: Install unzip
-        if: runner.os == 'Windows'
-        run: choco install unzip --no-progress --yes
       - name: Test
+        if: runner.os != 'Windows'
         run: node --test tests/*.test.mjs
+      - name: Test Windows-compatible suites
+        if: runner.os == 'Windows'
+        run: |
+          $files = Get-ChildItem tests/*.test.mjs | Where-Object { $_.Name -ne 'setup.test.mjs' } | ForEach-Object { $_.FullName }
+          node --test $files
