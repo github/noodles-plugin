@@ -99,8 +99,8 @@ says not to retry, stop and report it. Use the same rules for decision Markdown.
 
 Noodles requires `write:noodles` (`read:noodles` for read-only), so standard
 GitHub calls can succeed while `noodles-remote` or Noodle Canvas fails with
-`re-authentication required`, `401`, or `403`. Give the recovery steps for the
-active host:
+`re-authentication required`, `401`, `403`, or a `404` when the token lacks
+Noodles scope. Give the recovery steps for the active host:
 
 - **Copilot App:** Enable **Settings > Experimental > Noodles**. If Noodles
   still asks to re-authenticate while signed in, open **Settings > Accounts**

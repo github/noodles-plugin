@@ -965,7 +965,92 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         return true;
     });
 
-    // A surfaced 403 invalidates cachedCliToken without auto-retrying writes, while optional allowForbidden 403s keep the cache warm.
+    // Missing-scope 404s (classic OAuth / classic PAT before existence check) vs genuine 404s.
+    workstreamStatus = 404;
+    const beforeScope404Clears = clearCacheCalls;
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo",
+        "X-Accepted-OAuth-Scopes": "read:noodles",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /token is missing write:noodles/);
+        assert.match(err.message, /returns 404 without checking whether this Noodle exists/);
+        assert.equal(resolveOverviewErrorSyncLabel(err), "Auth required");
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 1);
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "",
+        "X-Accepted-OAuth-Scopes": "read:noodles",
+    };
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /token is missing write:noodles/);
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 2);
+
+    workstreamHeaders = {
+        "X-OAuth-Scopes": "repo, read:noodles",
+        "X-Accepted-OAuth-Scopes": "write:noodles",
+    };
+    await assert.rejects(client.fetchDoc(target, docId, "corkboard"), (err) => {
+        assert.equal(err.status, 404);
+        assert.equal(err.authRequired, true);
+        assert.match(err.message, /write:noodles is required \(token only has read:noodles\)/);
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeScope404Clears + 3);
+
+    for (const normalNotFoundHeaders of [
+        { "X-OAuth-Scopes": "repo, write:noodles", "X-Accepted-OAuth-Scopes": "read:noodles" },
+        {},
+    ]) {
+        workstreamHeaders = normalNotFoundHeaders;
+        await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+            assert.equal(err.status, 404);
+            assert.equal(err.authRequired, false);
+            assert.equal(err.message, "Could not find the requested resource to read Noodle metadata.");
+            assert.equal(resolveOverviewErrorSyncLabel(err), "Error");
+            return true;
+        });
+    }
+    assert.equal(clearCacheCalls, beforeScope404Clears + 3);
+
+    // Loopback server preserves authRequired on missing-scope 404s and omits it on genuine 404s.
+    let loopbackErr = new NoodleApiError("Missing scope 404", 404, { authRequired: true });
+    const loopbackAuthServer = await startNoodleCanvasServer({
+        initialTarget: target,
+        apiClient: {
+            fetchNoodleOverview: async () => { throw loopbackErr; },
+        },
+    });
+    try {
+        const missingScopeRes = await fetch(`${loopbackAuthServer.origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: loopbackAuthServer.token },
+        });
+        assert.equal(missingScopeRes.status, 404);
+        const missingScopeJson = await missingScopeRes.json();
+        assert.equal(missingScopeJson.authRequired, true);
+        assert.equal(resolveOverviewErrorSyncLabel({ status: 404, data: missingScopeJson }), "Auth required");
+
+        loopbackErr = new NoodleApiError("Not found", 404);
+        const normal404Res = await fetch(`${loopbackAuthServer.origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: loopbackAuthServer.token },
+        });
+        assert.equal(normal404Res.status, 404);
+        const normal404Json = await normal404Res.json();
+        assert.equal("authRequired" in normal404Json, false);
+        assert.equal(resolveOverviewErrorSyncLabel({ status: 404, data: normal404Json }), "Error");
+    } finally {
+        await loopbackAuthServer.close();
+    }
+
+    // A surfaced 403 invalidates cachedCliToken without auto-retrying writes, while optional allowForbidden 403/404s keep the cache warm.
     const cliTokens = ["gho_old_readonly_token\n", "gho_refreshed_write_token\n"];
     let ghTokenReads = 0;
     const sentPatches = [];
@@ -981,7 +1066,13 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
                 return new Response(JSON.stringify({ type: "Organization" }), { status: 200 });
             }
             if (parsed.pathname === "/orgs/example-org/workstreams/42/agent-participations") {
-                return new Response("Forbidden", { status: 403 });
+                return new Response("Not Found", {
+                    status: 404,
+                    headers: {
+                        "X-OAuth-Scopes": "repo, read:noodles",
+                        "X-Accepted-OAuth-Scopes": "write:noodles",
+                    },
+                });
             }
             if (init.method === "PATCH") {
                 sentPatches.push(init.headers.Authorization);
@@ -1012,6 +1103,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
 
     assert.equal(resolveOverviewErrorSyncLabel({ status: 401 }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 403 }), "Auth required");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 404, authRequired: true }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 404 }), "Error");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 429 }), "Error");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 502 }), "Offline");
