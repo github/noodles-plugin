@@ -29,6 +29,10 @@ test("plugin manifests expose the skill, Canvas, and hosted MCP server", async (
     assert.equal("skills" in portable, false);
     assert.equal(claude.skills, "./skills/");
     assert.equal(claude.mcpServers, "./mcp/claude.mcp.json");
+    assert.deepEqual(Object.keys(claude.userConfig), ["github_token"]);
+    assert.equal(claude.userConfig.github_token.type, "string");
+    assert.equal(claude.userConfig.github_token.required, true);
+    assert.equal(claude.userConfig.github_token.sensitive, true);
     const remote = {
         type: "streamable-http",
         url: "https://api.githubcopilot.com/mcp/x/noodles",
@@ -42,7 +46,7 @@ test("plugin manifests expose the skill, Canvas, and hosted MCP server", async (
             "noodles-remote": {
                 ...remote,
                 type: "http",
-                headers: { Authorization: "Bearer ${GITHUB_PAT}" },
+                headers: { Authorization: "Bearer ${user_config.github_token}" },
             },
         },
     });

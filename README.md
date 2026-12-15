@@ -22,7 +22,8 @@ Follow the on-screen authorization prompt. To update access:
   gh auth refresh --hostname github.com --scopes write:noodles
   ```
 
-  Follow the prompt. Claude Code and Pi can use this credential.
+  Follow the prompt. Pi can use this credential, and you can paste it into
+  Claude Code as described below.
 - **Copilot CLI:** `/login` does not request the Noodles scope. After
   refreshing the `gh` credential above, start Copilot in the same shell:
 
@@ -67,12 +68,14 @@ Check the connection under **Customize > Installed**.
 claude plugin marketplace add https://github.com/github/noodles-plugin.git && claude plugin install noodles@github-noodles
 ```
 
-Start Claude Code from a shell with your authorized GitHub token:
-
-```sh
-export GITHUB_PAT="$(gh auth token --hostname github.com)"
-claude
-```
+In Claude Code, run `/plugin configure noodles@github-noodles` and enter a
+GitHub token with `write:noodles` in the masked field. If you installed the
+plugin during this session, run `/reload-plugins` first.
+Use `gh auth token --hostname github.com` in a separate terminal after
+authorizing GitHub CLI, or create a
+[classic token with `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles).
+Paste the token only into the masked field, never into chat. If you used
+`GITHUB_PAT` before, configure the token once using the same command.
 
 Use `/mcp` in Claude Code to check the connection.
 
