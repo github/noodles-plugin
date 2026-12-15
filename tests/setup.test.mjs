@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
@@ -17,11 +17,15 @@ async function fixture(t) {
     const bin = join(directory, "bin");
     const home = join(directory, "home");
     const windows = process.platform === "win32";
+    const windowsTools = windows ? (await exec("cygpath", ["-w", "/usr/bin"])).stdout.trim() : "";
     await mkdir(bin);
     await mkdir(home);
     const linkCommand = async (name, source) => {
         const target = windows ? (await exec("cygpath", ["-w", source])).stdout.trim() : source;
-        await symlink(target, join(bin, windows ? `${name}.exe` : name), windows ? "file" : undefined);
+        await symlink(target, join(bin, name), windows ? "file" : undefined);
+        if (windows && name === "sh") {
+            await symlink(target, join(bin, "sh.exe"), "file");
+        }
     };
     for (const name of ["sh", "awk", "grep", "mktemp", "unzip", "tar", "gzip", "find",
         "mkdir", "cp", "chmod", "rm", "dirname", "stat", "id", "ls", "cat", "cmp", "mv"]) {
@@ -32,7 +36,7 @@ async function fixture(t) {
     await linkCommand(checksumPath.trim().endsWith("/shasum") ? "shasum" : "sha256sum", checksumPath.trim());
     const env = {
         ...process.env,
-        PATH: bin,
+        PATH: windows ? `${bin}${delimiter}${windowsTools}` : bin,
         HOME: home,
         CODEX_HOME: join(home, ".codex"),
         FIXTURES: directory,
