@@ -126,6 +126,10 @@ replace other credential methods. Don't run `codex mcp add` afterward.
 
 ## 4. Restart and verify
 
+Successful browser sign-in or token saving does not change the active
+harness. If a prior reply sent the user to ChatGPT settings, correct it
+and continue here. Do not repeat authorization just to restart.
+
 Check `codex mcp list` for the configured server. It should show `Bearer
 token`, but that alone does not prove the token works.
 

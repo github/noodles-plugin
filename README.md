@@ -49,6 +49,10 @@ The `repo` scope may also be needed for linked issues and pull requests.
 **Agents: identify your current harness, then read its entire runbook.**
 Use only that harness's install, approval, token-storage, and reload steps.
 The presence of a CLI executable does not identify the active app.
+An explicit "I'm using Codex CLI" selects the terminal runbook. Do not
+infer the ChatGPT desktop app from the shared Codex config, a browser
+sign-in, or earlier app instructions. Carry the selected harness through
+credential setup and restart.
 
 | Harness | Runbook |
 | --- | --- |
@@ -196,10 +200,7 @@ The config writer stops on Windows because it cannot verify ACLs on the
 directory and replacement file. Use the harness's supported controls only
 if you can verify private storage. Git Bash does not bypass this check.
 
-In the ChatGPT desktop app, reload `noodles-remote` from the **MCPs** tab
-as in step 5 of [ChatGPT desktop app](#chatgpt-desktop-app). Hosted
-ChatGPT chat doesn't read this local configuration. In the CLI, restart
-from a terminal:
+**Codex CLI only:** after saving the token, restart from a terminal:
 
 ```sh
 codex --no-daemon fork --last "continue"
@@ -211,6 +212,10 @@ works while that conversation is still open in another window, which
 `codex --no-daemon` instead of the final `fork` command. `--no-daemon`
 starts a fresh Codex process instead of reusing Codex's background server,
 which may still have the old settings.
+
+**ChatGPT desktop app only:** reload `noodles-remote` from the **MCPs**
+tab as in step 5 of [ChatGPT desktop app](#chatgpt-desktop-app). Hosted
+ChatGPT chat doesn't read this local configuration.
 
 The script doesn't print the token and stops if `gh` returns none.
 To explicitly rotate an existing static token, add `--replace-existing`
@@ -296,12 +301,11 @@ appear. Supply a token for your host, then restart it:
 - **Claude Code:** run `/reload-plugins` if you just installed the plugin,
   then `/plugin configure noodles@github-noodles`, then restart with
   `claude --continue`.
-- **Codex:** run the setup command in [Codex](#codex). If you use
-  `GITHUB_PAT` instead, start Codex with `--no-daemon` from the terminal
-  where it's set. Without that flag, Codex may reuse a background server
-  that started without the variable. In the ChatGPT desktop app, you can
-  set the header in settings instead; see
-  [ChatGPT desktop app](#chatgpt-desktop-app).
+- **Codex CLI:** follow [terminal setup and restart](docs/codex-cli-setup.md).
+  If you use `GITHUB_PAT`, start Codex with `--no-daemon` from the terminal
+  where it's set so it doesn't reuse a server started without the variable.
+- **ChatGPT desktop app:** use the [app settings](#chatgpt-desktop-app)
+  to save the header and reload.
 - **Copilot CLI and Copilot App:** follow [Authorization](#authorization).
 
 ### Noodles tools fail with 403, "Insufficient scope", or "Resource not accessible"

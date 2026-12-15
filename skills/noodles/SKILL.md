@@ -34,6 +34,11 @@ If Noodles tools are missing or authentication needs setup, first identify
 the current harness and follow its runbook from the
 [setup router](../../README.md#agent-assisted-setup). Use the fallback for
 an unknown host; don't borrow another harness's approval or token settings.
+If the user says they're in Codex CLI, use the
+[Codex CLI runbook](../../docs/codex-cli-setup.md), even if earlier messages
+mention ChatGPT settings. Use the app runbook only when the active session
+is confirmed to be in the ChatGPT desktop app. Keep that choice when
+resuming after browser sign-in or token entry.
 
 For new or resumed handoffs, follow the [Doc handoff steps](reference/context-assembly.md#doc-implementation-handoffs).
 For other multi-source tasks, see [linked sources](reference/context-assembly.md#linked-sources).
