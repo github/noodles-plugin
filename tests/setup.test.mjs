@@ -16,15 +16,20 @@ async function fixture(t) {
     t.after(() => rm(directory, { recursive: true, force: true }));
     const bin = join(directory, "bin");
     const home = join(directory, "home");
+    const windows = process.platform === "win32";
     await mkdir(bin);
     await mkdir(home);
+    const linkCommand = async (name, source) => {
+        const target = windows ? (await exec("cygpath", ["-w", source])).stdout.trim() : source;
+        await symlink(target, join(bin, windows ? `${name}.exe` : name), windows ? "file" : undefined);
+    };
     for (const name of ["sh", "awk", "grep", "mktemp", "unzip", "tar", "gzip", "find",
         "mkdir", "cp", "chmod", "rm", "dirname", "stat", "id", "ls", "cat", "cmp", "mv"]) {
         const { stdout } = await exec("sh", ["-c", `command -v ${name}`]);
-        await symlink(stdout.trim(), join(bin, name));
+        await linkCommand(name, stdout.trim());
     }
     const { stdout: checksumPath } = await exec("sh", ["-c", "command -v sha256sum || command -v shasum"]);
-    await symlink(checksumPath.trim(), join(bin, checksumPath.trim().endsWith("/shasum") ? "shasum" : "sha256sum"));
+    await linkCommand(checksumPath.trim().endsWith("/shasum") ? "shasum" : "sha256sum", checksumPath.trim());
     const env = {
         ...process.env,
         PATH: bin,
