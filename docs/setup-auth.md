@@ -31,7 +31,13 @@ Hand a command to the user only when it would reveal a credential or
 sign-in code, needs a private prompt, starts the client session they'll
 use, or the host can't run it. `gh auth login` and `gh auth refresh` can
 display a one-time device code that can authorize sign-in, so the user
-runs them in their own terminal; don't relay or ask for the code.
+runs them in a private terminal; don't relay or ask for the code.
+
+A private terminal is one whose output the agent can't read. Use the
+client guide to choose one. An integrated terminal is private only if
+the client documents that the agent can't read it. Otherwise, use a
+terminal outside the client.
+
 Unsetting variables (for example, with `env -u`) doesn't change what a
 command prints: `gh auth token` always outputs the token, so never run
 it in agent tooling.
@@ -81,7 +87,7 @@ paste full client config or unredacted debug logs into chat.
    to confirm the intended account and check its scopes.
 3. If signed out, have the user run
    `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth login --hostname github.com --scopes write:noodles`
-   in their own terminal. If signed in but missing the scope, have them run
+   in a private terminal. If signed in but missing the scope, have them run
    `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth refresh --hostname github.com --scopes write:noodles`.
    In other shells, unset the same variables first. They complete the
    browser prompt and reply when done, without sharing its code. Then
@@ -95,8 +101,8 @@ paste full client config or unredacted debug logs into chat.
    SSH setup instead. Retry the same approved source.
 
 If the user needs to copy the stored token into a private client field,
-only they should run `gh auth token --hostname github.com` in their
-separate terminal, not in agent tooling or a terminal whose output is
+only they should run `gh auth token --hostname github.com` in a private
+terminal, not in agent tooling or a terminal whose output is
 shared with the conversation. Stop if retrieval fails or yields no token.
 
 ## Troubleshoot the connection

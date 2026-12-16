@@ -5,6 +5,11 @@ Use this for the Claude Code terminal or IDE, not a
 [shared setup guidance](setup-auth.md) and Claude Code's native
 permissions.
 
+Claude can read its integrated terminal. When the
+[shared guidance](setup-auth.md#who-runs-each-command) says the user
+should run a command, have them use a separate terminal outside Claude,
+not the integrated terminal or a `!` command.
+
 1. Check `claude plugin list` and `/mcp`. If the plugin is missing, use
    the [README install commands](../README.md#claude-code) with the
    user's approved marketplace source. If that source requires Git
