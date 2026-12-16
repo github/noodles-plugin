@@ -41,8 +41,8 @@ the user approves, give the user the command for a private terminal.
 
 A private terminal is one whose output the agent can't read. Use the
 client guide to choose one. An integrated terminal is private only if
-the client guide says the agent can't read it, or says how to block
-that access. Otherwise, use a terminal outside the client.
+the client guide says the agent can't read it. Otherwise, use a
+terminal outside the client.
 
 Unsetting variables (for example, with `env -u`) doesn't change what a
 command prints: `gh auth token` always outputs the token, so never run

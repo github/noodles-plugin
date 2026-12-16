@@ -6,26 +6,12 @@ Use this for the Claude Code terminal or IDE, not a
 permissions.
 
 Keep the user in Claude when possible. Run commands with no secret in
-their output yourself, with approval. Claude Code's VS Code extension
-can read the integrated terminal's recent commands and output, so
-before the user runs a command there that the
-[shared guidance](setup-auth.md#who-runs-each-command) hands to them,
-offer to block that
-access. With approval, add this rule to `~/.claude/settings.json`
-(merge it with any existing rules):
-
-```json
-{
-  "permissions": {
-    "deny": ["mcp__claude-vscode__getTerminalCommands"]
-  }
-}
-```
-
-This also blocks Claude from reading that terminal for other tasks
-until the rule is removed. Don't use a `!` command or `@terminal`
-mention for that output. Without the rule, or outside VS Code, have
-the user run those commands in a separate terminal.
+their output yourself, with approval. Claude can read its integrated
+terminal, so when the
+[shared guidance](setup-auth.md#who-runs-each-command) hands a command
+to the user, have them run it in a separate terminal outside Claude.
+Don't use the integrated terminal, a `!` command, or an `@terminal`
+mention for that output, and don't change Claude's settings to hide it.
 
 1. Check `claude plugin list` and `/mcp`. If the plugin is missing, use
    the [README install commands](../README.md#claude-code) with the
