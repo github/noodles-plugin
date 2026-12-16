@@ -79,7 +79,9 @@ fully supported; use a supported client if blocked.
    agent tooling. Open a fresh session or use
    `codex --no-daemon fork --last "continue"` in place of `codex --no-daemon`
    to resume from a copy of the previous conversation.
-4. Verify a read in the new session. If it fails, use
+4. Verify a read in the new session, then
+   [finish the original request](setup-auth.md#finish-the-original-request).
+   If the read fails, use
    [shared recovery](setup-auth.md#troubleshoot-the-connection).
 
 ## Duplicate configuration keys

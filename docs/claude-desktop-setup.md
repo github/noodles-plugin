@@ -32,5 +32,8 @@ connector. In a private header field, enter `Authorization` with value
 or the tab cannot load the approved local plugin, explain the limitation
 and use a supported client. A connector does not install the plugin.
 
-In either surface, verify a read in the new or reloaded session. If it
-fails, use [shared recovery](setup-auth.md#troubleshoot-the-connection).
+In either surface, verify a read in the new or reloaded session, then
+[finish the original request](setup-auth.md#finish-the-original-request).
+A new session doesn't have the original request, so give the user the
+prompt described there first. If the read fails, use
+[shared recovery](setup-auth.md#troubleshoot-the-connection).

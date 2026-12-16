@@ -48,5 +48,6 @@ mention for that output, and don't change Claude's settings to hide it.
    output becomes part of the conversation.
 3. If `/mcp` still doesn't show the server after saving, restart the
    client. In the terminal, exit and run `claude --continue` in the
-   same directory to keep the conversation. Verify a read before
-   continuing; if it fails, [troubleshoot the connection](setup-auth.md#troubleshoot-the-connection).
+   same directory to keep the conversation. Verify a read, then
+   [finish the original request](setup-auth.md#finish-the-original-request);
+   if the read fails, [troubleshoot the connection](setup-auth.md#troubleshoot-the-connection).

@@ -68,7 +68,12 @@ follow the matching guide:
 
 Agents: follow the [shared setup and troubleshooting guidance](docs/setup-auth.md)
 before running commands or handling authorization. The current client takes
-precedence over the source of a pasted handoff.
+precedence over the source of a pasted handoff. If your installed copy of
+this README doesn't list your client, or a linked guide is missing, it may
+be out of date: read the current
+[agent-assisted setup](https://github.com/github/noodles-plugin#agent-assisted-setup)
+and offer to update the plugin with the client's update command before
+concluding the client is unsupported.
 
 ### Copilot CLI and Copilot App
 

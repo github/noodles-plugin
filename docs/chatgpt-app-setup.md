@@ -26,8 +26,12 @@ a failed privacy check or a denied command.
 1. First confirm that the agent's shell runs on the app's machine and
    uses its profile (the same `CODEX_HOME`, `~/.codex` by default). A
    terminal on another host does not configure the app. Then run
-   `codex plugin list` and `codex mcp list`. With approval, add any
-   missing pieces yourself, one at a time:
+   `codex plugin list` and `codex mcp list`. If `noodles-remote` already
+   has a credential (`Auth` shows `Bearer token` or OAuth, or
+   `Bearer Token Env Var` names a variable) and a read works, skip to
+   [finish the original request](setup-auth.md#finish-the-original-request);
+   don't register it again or save another header. Otherwise, with
+   approval, add any missing pieces yourself, one at a time:
 
    ```sh
    codex plugin marketplace add SOURCE
@@ -51,8 +55,8 @@ a failed privacy check or a denied command.
    Replace `SOURCE` with the approved marketplace source, quoted. Run
    `codex mcp add` if `noodles-remote` isn't listed, or if
    `codex mcp list` shows it with no credential (`Bearer Token Env Var`
-   is `-` and `Auth` isn't `Bearer token`), as it does right after the
-   plugin installs. That same-name entry takes precedence over the
+   is `-` and `Auth` isn't `Bearer token` or OAuth), as it does right
+   after the plugin installs. That same-name entry takes precedence over the
    plugin's bundled server, so the header below is saved on it. Don't
    run it on an entry that already has a credential: it replaces that
    entry. It adds the server without a credential and prints
@@ -60,8 +64,15 @@ a failed privacy check or a denied command.
    exits with `Dynamic client registration not supported`. That error is
    expected: the server is saved, so confirm with `codex mcp list` and
    continue. Don't retry the command or run `codex mcp login`.
-2. The app saves the header in plaintext in `config.toml`. Tell the user
-   this before they choose a credential, then confirm the profile is
+2. The app saves the header in plaintext in `config.toml`, where agent
+   tools running as the user can read it, so a Doc with injected
+   instructions could try to get an agent to reveal it. Tell the user
+   this before they choose a credential, and recommend a
+   [classic token](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
+   with only `write:noodles` and an expiration date over the broader
+   GitHub CLI token. Never read the profile's contents (for example with
+   `cat` or `grep`) or run `codex mcp get --json`, which prints header
+   values. Then confirm the profile is
    private before they enter one. Check permissions without reading the
    file's contents: on macOS or Linux, run
    `ls -lde "${CODEX_HOME:-$HOME/.codex}" "${CODEX_HOME:-$HOME/.codex}/config.toml"`
@@ -76,8 +87,8 @@ a failed privacy check or a denied command.
    directory. On Windows, run `icacls` on the file, which must grant
    access only to the user, SYSTEM, and Administrators. If you can't
    confirm privacy, stop before credential entry and explain why.
-3. The only step for the user is entering the credential. After they
-   choose one, send these steps and wait. In the app, open
+3. Only if step 1 found no working credential, the user enters one.
+   After they choose one, send these steps and wait. In the app, open
    **Settings > MCP servers** (in some versions,
    **Settings > Integrations > Plugins > MCPs**). Select `noodles-remote`
    and confirm its URL is exactly
@@ -89,10 +100,12 @@ a failed privacy check or a denied command.
    header, recheck that step 1 added the same-name entry, then restart
    the app. If headers still can't be saved, say so and use a supported
    client; don't edit `config.toml` for the user.
-4. Ask the user to select **Restart** for the server, or start a new
-   local chat if the current one lacks the tools. Recheck
+4. Ask the user to select **Restart** for the server. If the current
+   chat still lacks the tools, give them the prompt from
+   [finish the original request](setup-auth.md#finish-the-original-request)
+   and have them paste it into a new local chat. Recheck
    `codex mcp list` and that `config.toml` is still `600`, then verify a
-   read. If it fails, use
+   read and finish the original request. If the read fails, use
    [shared recovery](setup-auth.md#troubleshoot-the-connection); for a
    confirmed duplicate Noodles entry in the local profile, see
    [duplicate configuration keys](codex-cli-setup.md#duplicate-configuration-keys).

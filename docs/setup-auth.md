@@ -1,6 +1,8 @@
 # Guide a user through Noodles setup
 
-Use this guide only when the user asks for setup help. Identify the
+Use this guide when the user or their handoff asks for setup, or when
+Noodles tools are missing for a Noodles task. Get consent before
+changing anything, as described below. Identify the
 active client, surface (terminal, IDE, or desktop tab), and machine
 where its MCP runs. Ask if unclear: a `claude` or `codex` executable or a
 browser sign-in does not identify the client. A remote terminal cannot
@@ -83,14 +85,15 @@ paste full client config or unredacted debug logs into chat.
    new terminal if `PATH` did not refresh. Do not replace a user-local
    `gh` symlink or overwrite its target; use the manager that owns it or
    ask the user to choose a separate installation.
-2. Use a private terminal with shell tracing off and `GH_DEBUG` and
-   `DEBUG` unset for all authentication commands, including marketplace
-   troubleshooting. Unset `GH_TOKEN` and `GITHUB_TOKEN` in that terminal
-   when using stored credentials; those variables can override the
-   active login, and `gh auth refresh` cannot update them. In a POSIX
-   shell, prefix individual agent-run commands with
-   `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG` instead of
-   writing a script. Run
+2. Run `gh auth status`, `gh auth login`, and `gh auth refresh`
+   yourself, as described in [who runs each command](#who-runs-each-command).
+   In a POSIX shell, prefix each one with
+   `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG` rather than
+   writing a script: `GH_TOKEN` and `GITHUB_TOKEN` override the stored
+   login (and `gh auth refresh` can't update them), and the debug
+   variables can log credentials. A private terminal is only for
+   commands the user runs; there, have them turn off shell tracing and
+   unset the same variables first. Run
    `gh auth status --active --hostname github.com` (without `--show-token`)
    to confirm the intended account and check its scopes. These commands
    need network access. Without it (for example, in a sandbox), the status
@@ -124,6 +127,12 @@ shared with the conversation. Stop if retrieval fails or yields no token.
 
 ## Troubleshoot the connection
 
+- **Read-only or missing capability:** Use only the tools provided by the
+  `noodles-remote` server, not another GitHub connector or app that also
+  exposes GitHub or Noodles tools. Don't conclude that access is
+  read-only from tool lists, capability labels, or connector metadata.
+  To check write access, make the approved write once and report its
+  exact error, without credentials. If it fails, use the bullets below.
 - **Plugin installed but no tools, or 401:** Check that the right profile
   has a credential and uses the expected server URL. Use that client's
   reload instructions once; don't repeat sign-in just to reload.
@@ -137,7 +146,22 @@ shared with the conversation. Stop if retrieval fails or yields no token.
   cannot connect with the required credential, name the limitation and
   direct the user to a supported client.
 
+## Finish the original request
+
 Confirm the Noodles tools are available and make a read-only call to the
 requested Noodle. A saved credential or a server listed in settings
 doesn't establish that it works. Report failures without credentials.
+
+After the read succeeds, continue with the user's original request.
+Setup is a step toward it, not the end. For example, create the
+requested page with `noodle_create_doc` once and share its link,
+following the skill's approval rules for writes.
+
+If setup needs a new session, first give the user a short prompt to
+paste there that restates the original request and destination
+(Noodle and Doc URLs) and contains no credentials. Where the client can
+resume a conversation (`claude --continue`,
+`codex --no-daemon fork --last`), it keeps the original request; check
+it's the intended conversation before continuing.
+
 Setup approval does not authorize unrelated work, pushes, or PRs.
