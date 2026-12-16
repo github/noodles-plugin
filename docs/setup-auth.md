@@ -1,0 +1,93 @@
+# Guide a user through Noodles setup
+
+Use this guide only when the user asks for setup help. Identify the
+active client, surface (terminal, IDE, or desktop tab), and machine
+where its MCP runs. Ask if unclear: a `claude` or `codex` executable or a
+browser sign-in does not identify the client. A remote terminal cannot
+configure a desktop profile on another machine.
+
+Start with read-only checks and skip completed steps. Explain the exact
+next command or setting and get consent before installing or upgrading
+software, changing credentials, or writing to a user profile. Follow the
+host's actual approval rules. Preserve the user's marketplace source
+(including an approved local checkout); if it is inaccessible, do not
+silently replace it. Do not locate or execute scripts from a plugin cache.
+If you cannot act, give exact user-terminal or UI steps for that client,
+then resume at the blocked step when the user returns.
+
+## Choose a credential
+
+The Noodles MCP is `https://api.githubcopilot.com/mcp/x/noodles`. Confirm
+that URL before entering a bearer token. Use `write:noodles` for edits,
+or `read:noodles` for read-only access where available. `repo` may also be
+needed for linked private resources.
+
+For clients that accept a bearer token, offer the user a
+[classic personal access token](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
+or their stored GitHub CLI OAuth token. Explain that the latter can have
+broader permissions and how the client stores the token before they
+choose. A browser-created token does not require `gh`.
+
+The user enters the credential privately in the client's own control or
+loads it into their own terminal environment. Never ask for a token in
+chat, put it in a command argument or URL, or share a personal token
+through an organization-wide connector. Don't read back a secret or
+paste full client config or unredacted debug logs into chat.
+
+## Use GitHub CLI, if chosen
+
+1. Check `gh --version`. If missing or too old for the required commands,
+   ask before installing or upgrading. Use the
+   [official installation instructions](https://github.com/cli/cli#installation)
+   for the user's OS and existing package manager. On Windows with
+   `winget`, use `winget install --id GitHub.cli --exact` or
+   `winget upgrade --id GitHub.cli --exact` as appropriate. Let the user
+   review any source or package agreements; for a non-interactive run,
+   add `--disable-interactivity --accept-source-agreements
+   --accept-package-agreements` only with their explicit consent. Open a
+   new terminal if `PATH` did not refresh. Do not replace a user-local
+   `gh` symlink or overwrite its target; use the manager that owns it or
+   ask the user to choose a separate installation.
+2. Use a private terminal with shell tracing off and `GH_DEBUG` and
+   `DEBUG` unset for all authentication commands, including marketplace
+   troubleshooting. Unset `GH_TOKEN` and `GITHUB_TOKEN` in that terminal
+   when using stored credentials; those variables can override the
+   active login, and `gh auth refresh` cannot update them. Run
+   `gh auth status --active --hostname github.com` (without `--show-token`)
+   to confirm the intended account and check its scopes.
+3. If signed out, run `gh auth login --hostname github.com --scopes write:noodles`.
+   If signed in but missing the scope, run
+   `gh auth refresh --hostname github.com --scopes write:noodles`.
+   Let the user complete any browser prompt. Do not force a Git protocol:
+   if prompted, have the user keep their existing preference (check with
+   `gh config get git_protocol --host github.com`) or choose one.
+4. If a private GitHub marketplace still cannot clone, check that Git is
+   using the intended account and protocol. For HTTPS only, discuss
+   `gh auth setup-git --hostname github.com` before running it: it
+   changes Git's credential helper. For SSH, troubleshoot the existing
+   SSH setup instead. Retry the same approved source.
+
+If the user needs to copy the stored token into a private client field,
+only they should run `gh auth token --hostname github.com` in their
+separate terminal, not in agent tooling or a terminal whose output is
+shared with the conversation. Stop if retrieval fails or yields no token.
+
+## Troubleshoot the connection
+
+- **Plugin installed but no tools, or 401:** Check that the right profile
+  has a credential and uses the expected server URL. Use that client's
+  reload instructions once; don't repeat sign-in just to reload.
+- **403 or 404:** Check the credential the client actually uses, its
+  Noodles scope, the account's access to the target, and organization
+  [SSO](https://noodles.github.com). A working GitHub CLI login does not
+  prove a client is using that token. Also check `repo` for linked
+  private resources. Get approval before replacing credentials.
+- **OAuth registration error or missing private bearer control:** Don't
+  invent OAuth client credentials or install a proxy. If the surface
+  cannot connect with the required credential, name the limitation and
+  direct the user to a supported client.
+
+Confirm the Noodles tools are available and make a read-only call to the
+requested Noodle. A saved credential or a server listed in settings
+doesn't establish that it works. Report failures without credentials.
+Setup approval does not authorize unrelated work, pushes, or PRs.

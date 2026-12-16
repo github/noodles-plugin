@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
 import { request as httpRequest, createServer as createHttpServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { access, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -331,6 +333,40 @@ test("invalid targets preserve saved state and the selection queue recovers", as
     assert.equal(await readFile(path, "utf8"), before);
     assert.equal((await store.select()).url, docUrl);
 });
+
+for (const { name, codes, succeeds } of [
+    { name: "retries transient errors", codes: ["EPERM", "EACCES", "EBUSY"], succeeds: true },
+    { name: "stops after exhausting retries", codes: Array(6).fill("EPERM"), succeeds: false },
+    { name: "does not retry a non-transient error", codes: ["ENOSPC"], succeeds: false },
+]) {
+    test(`saving a Canvas target ${name} and cleans up the staged file`, async (t) => {
+        const directory = await workspace(t);
+        const path = join(directory, "target.json");
+        const store = createTargetStore(path, "session-a");
+        await store.select(noodleUrl);
+        const rename = fs.rename;
+        let attempts = 0;
+        const mock = t.mock.method(fs, "rename", async (from, to) => {
+            const code = codes[attempts++];
+            if (code) throw Object.assign(new Error(code), { code });
+            await rename(from, to);
+        });
+        syncBuiltinESMExports();
+        try {
+            if (succeeds) {
+                await store.select(docUrl);
+            } else {
+                await assert.rejects(store.select(docUrl), /Could not save/);
+            }
+            assert.equal(attempts, codes.length + Number(succeeds));
+            assert.equal((await store.read()).url, succeeds ? docUrl : noodleUrl);
+            assert.deepEqual(await readdir(directory), ["target.json"]);
+        } finally {
+            mock.mock.restore();
+            syncBuiltinESMExports();
+        }
+    });
+}
 
 test("corrupt and unsupported saved selections surface errors and can be replaced explicitly", async (t) => {
     const path = join(await workspace(t), "target.json");

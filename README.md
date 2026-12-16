@@ -49,6 +49,25 @@ The `repo` scope may also be needed for linked issues and pull requests.
 
 ## Install
 
+### Agent-assisted setup
+
+Installation does not run Noodles onboarding scripts. If you ask an agent
+for help connecting the MCP, it should identify your active client and
+follow the matching guide:
+
+| Client | Guide |
+| --- | --- |
+| Copilot CLI or Copilot App | [Install](#copilot-cli-and-copilot-app) and [authorize](#authorization) |
+| Claude Code terminal or IDE | [Claude Code](docs/claude-code-setup.md) |
+| Claude Desktop (local Code, Chat, or Cowork) | [Claude Desktop](docs/claude-desktop-setup.md) |
+| Codex CLI (experimental) | [Codex CLI](docs/codex-cli-setup.md) |
+| ChatGPT desktop app, local Codex sessions only (experimental) | [ChatGPT desktop](docs/chatgpt-app-setup.md) |
+| Pi | [Pi setup](docs/pi.md) |
+
+Agents: follow the [shared setup and troubleshooting guidance](docs/setup-auth.md)
+before running commands or handling authorization. The current client takes
+precedence over the source of a pasted handoff.
+
 ### Copilot CLI and Copilot App
 
 ```sh

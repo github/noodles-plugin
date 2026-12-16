@@ -30,6 +30,11 @@ relevant `link` items with the native tool for the destination.
 
 ## Handoffs and setup
 
+When Noodles tools are missing or the user asks for help connecting, use
+the [setup router](../../README.md#agent-assisted-setup) for the active
+client. Setup is opt-in: guide the user through the client's own controls
+and commands, and verify a read before resuming the Noodle task.
+
 For new or resumed handoffs, follow the [Doc handoff steps](reference/context-assembly.md#doc-implementation-handoffs).
 For other multi-source tasks, see [linked sources](reference/context-assembly.md#linked-sources).
 Identify the code repository from the Doc, related context, and workspace;
@@ -119,6 +124,9 @@ Noodles scope. Give the recovery steps for the active host:
   configured token environment variable), and restart.
 - **Organization SAML SSO:** Complete SSO at `https://noodles.github.com` (or
   authorize your classic PAT for SSO).
+
+For other clients or persistent errors, use the [setup router](../../README.md#agent-assisted-setup)
+and [shared recovery steps](../../docs/setup-auth.md#troubleshoot-the-connection).
 
 If another tool error occurs, report the operation and specific error, and
 continue unrelated work without bypassing the configured connection.
