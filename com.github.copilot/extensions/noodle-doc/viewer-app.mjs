@@ -4159,8 +4159,8 @@ function initViewerApp() {
                 setSyncState("error", "Error");
             } else {
                 setSyncState("", "Live");
-                focusRefreshController?.markRefreshCompleted();
             }
+            focusRefreshController?.markRefreshCompleted();
         } catch (error) {
             if (overviewGen !== state.overviewGen) return;
             if (contentGen !== state.contentGen) return;
