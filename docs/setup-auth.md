@@ -15,6 +15,25 @@ silently replace it. Do not locate or execute scripts from a plugin cache.
 If you cannot act, give exact user-terminal or UI steps for that client,
 then resume at the blocked step when the user returns.
 
+## Who runs each command
+
+Prefer to run setup commands yourself, through the host's approval, when
+their output contains no secret. Show one native command at a time and
+say what it does. For example: `gh --version`,
+`gh auth status --active --hostname github.com`, `gh auth login` or
+`gh auth refresh` (a one-time device code is not a token), package
+manager installs, and client checks such as `claude plugin list`,
+`codex plugin list`, or `codex mcp list`. Don't write ad hoc shell
+scripts, wrapper functions, or config-file edits in their place; if a
+native command or the client's settings can't do a step, explain the
+manual step.
+
+Hand a command to the user only when it would reveal a credential,
+needs a private prompt, starts the client session they'll use, or the
+host can't run it. Unsetting variables (for example, with `env -u`)
+doesn't change what a command prints: `gh auth token` always outputs
+the token, so never run it in agent tooling.
+
 ## Choose a credential
 
 The Noodles MCP is `https://api.githubcopilot.com/mcp/x/noodles`. Confirm
@@ -52,7 +71,10 @@ paste full client config or unredacted debug logs into chat.
    `DEBUG` unset for all authentication commands, including marketplace
    troubleshooting. Unset `GH_TOKEN` and `GITHUB_TOKEN` in that terminal
    when using stored credentials; those variables can override the
-   active login, and `gh auth refresh` cannot update them. Run
+   active login, and `gh auth refresh` cannot update them. In a POSIX
+   shell, prefix individual agent-run commands with
+   `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG` instead of
+   writing a script. Run
    `gh auth status --active --hostname github.com` (without `--show-token`)
    to confirm the intended account and check its scopes.
 3. If signed out, run `gh auth login --hostname github.com --scopes write:noodles`.
