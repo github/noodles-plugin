@@ -693,7 +693,7 @@ export function createNoodleApiClient({
                 "list Noodle decision entries",
                 { allowForbidden: true, allowTransientFailure: true, envelopeKey: "sub_decisions" },
             );
-            const entries = Array.isArray(rawEntries) ? rawEntries : [];
+            const entries = rawEntries === null ? null : (Array.isArray(rawEntries) ? rawEntries : []);
             return {
                 kind: "decision",
                 decision,
