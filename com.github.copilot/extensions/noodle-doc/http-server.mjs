@@ -640,6 +640,9 @@ export async function startNoodleCanvasServer({
                 writeJson(res, status, {
                     error: message,
                     ...(error instanceof NoodleApiError && error.authRequired ? { authRequired: true } : {}),
+                    ...(error instanceof NoodleApiError && !error.authRequired && (status === 401 || status === 403)
+                        ? { authRequired: false }
+                        : {}),
                 });
             } else {
                 res.end();

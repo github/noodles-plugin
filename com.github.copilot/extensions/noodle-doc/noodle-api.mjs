@@ -252,6 +252,13 @@ function detectMissingNoodlesScope({ response, method = "GET" } = {}) {
     return null;
 }
 
+function isRateLimitedResponse(response) {
+    const remaining = response?.headers?.get?.("x-ratelimit-remaining");
+    if (typeof remaining === "string" && remaining.trim() === "0") return true;
+    const retryAfter = response?.headers?.get?.("retry-after");
+    return typeof retryAfter === "string" && retryAfter.trim().length > 0;
+}
+
 function formatSsoSuffix(response) {
     const ssoHeader = response?.headers?.get?.("x-github-sso");
     return typeof ssoHeader === "string" && /^required\b/i.test(ssoHeader.trim())
@@ -260,6 +267,13 @@ function formatSsoSuffix(response) {
 }
 
 function classifyForbiddenError(operation, details = {}) {
+    if (isRateLimitedResponse(details.response)) {
+        return new NoodleApiError(
+            `GitHub rate limit exceeded while trying to ${operation}. Wait a moment and retry.`,
+            403,
+            { authRequired: false },
+        );
+    }
     const ssoSuffix = formatSsoSuffix(details.response);
     const missingScope = detectMissingNoodlesScope(details);
     if (missingScope === "missing_noodles") {
@@ -322,7 +336,11 @@ function classifyStatusError(operation, status, details) {
         case 422:
             return new NoodleApiError(`GitHub could not process the request to ${operation}. The target content or revision is invalid.`, 422);
         case 429:
-            return new NoodleApiError(`GitHub rate limit reached while trying to ${operation}.`, 429);
+            return new NoodleApiError(
+                `GitHub rate limit exceeded while trying to ${operation}. Wait a moment and retry.`,
+                429,
+                { authRequired: false },
+            );
         default:
             return new NoodleApiError(`GitHub returned status ${status} while trying to ${operation}.`, status);
     }
@@ -515,7 +533,7 @@ export function createNoodleApiClient({
             if (
                 error instanceof NoodleApiError &&
                 ((error.status === 404 && (!error.authRequired || allowForbidden)) ||
-                    (allowForbidden && error.status === 403))
+                    (allowForbidden && error.status === 403 && error.authRequired))
             ) {
                 return [];
             }
@@ -675,7 +693,7 @@ export function createNoodleApiClient({
                 "list Noodle decision entries",
                 { allowForbidden: true, allowTransientFailure: true, envelopeKey: "sub_decisions" },
             );
-            const entries = Array.isArray(rawEntries) ? rawEntries : [];
+            const entries = rawEntries === null ? null : (Array.isArray(rawEntries) ? rawEntries : []);
             return {
                 kind: "decision",
                 decision,

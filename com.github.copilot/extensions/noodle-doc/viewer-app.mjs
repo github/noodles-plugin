@@ -58,7 +58,12 @@ function normalizeNoodleWebUrl(rawUrl) {
 
 export function resolveOverviewErrorSyncLabel(error) {
     const status = error?.status;
-    if (status === 401 || status === 403 || error?.authRequired === true || error?.data?.authRequired === true) {
+    const explicitAuthRequired = typeof error?.authRequired === "boolean"
+        ? error.authRequired
+        : typeof error?.data?.authRequired === "boolean"
+            ? error.data.authRequired
+            : undefined;
+    if (explicitAuthRequired === true || (explicitAuthRequired !== false && (status === 401 || status === 403))) {
         return "Auth required";
     }
     if (typeof status === "number" && status >= 400 && status < 500) return "Error";
@@ -480,7 +485,14 @@ export function renderDecisionDetailHtml(decision, entries = []) {
     const sortedEntries = sortDecisionEntriesChronologically(entries);
 
     let timelineHtml = "";
-    if (sortedEntries.length > 0) {
+    if (entries === null) {
+        timelineHtml = `
+            <section class="decision-timeline" aria-label="Decision timeline">
+                <h2 class="decision-timeline-heading">Timeline</h2>
+                <div class="error-banner" role="alert"><strong>Could not load decision timeline:</strong> Decision entries are temporarily unavailable.</div>
+            </section>
+        `;
+    } else if (sortedEntries.length > 0) {
         const itemsHtml = sortedEntries.map((entry, entryIndex) => {
             const transition = formatDecisionEntryTransition(entry.kind);
             const authorLogin = entry.author?.login || entry.user?.login || "ghost";
@@ -2044,6 +2056,7 @@ function initViewerApp() {
         isEditing: false,
         editSession: null,
         unsavedDrafts: new Map(),
+        decisionEntriesById: new Map(),
         savedLinkRange: null,
         savingTask: false,
         taskSaveId: 0,
@@ -2157,7 +2170,7 @@ function initViewerApp() {
         if (!response.ok) {
             const err = new Error(data.error || `Request failed (${response.status})`);
             err.status = response.status;
-            if (data.authRequired === true) err.authRequired = true;
+            if (typeof data.authRequired === "boolean") err.authRequired = data.authRequired;
             err.data = data;
             throw err;
         }
@@ -3827,12 +3840,13 @@ function initViewerApp() {
         if (selected.kind === "updates") {
             const updatesUnavailable = overview.statusUpdates === null && !Array.isArray(overview.status_updates);
             const updatesList = overview.statusUpdates || overview.status_updates || [];
+            const loadOutcome = updatesUnavailable ? "degraded" : true;
             const payloadKey = updatesUnavailable ? "updates-list:unavailable" : `updates-list:${JSON.stringify(updatesList)}`;
-            if (preserveScroll && state.loadedContentKey === payloadKey) return true;
+            if (preserveScroll && state.loadedContentKey === payloadKey) return loadOutcome;
             state.loadedContentKey = payloadKey;
             renderUpdatesListView(overview);
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
-            return true;
+            return loadOutcome;
         }
 
         if (selected.kind === "section" && selected.id) {
@@ -3920,10 +3934,23 @@ function initViewerApp() {
             const data = await apiFetch(`/api/decision?id=${encodeURIComponent(selected.id)}`);
             if (gen !== state.contentGen) return false;
             const dec = data.decision || {};
-            const rawEntries = data.entries ?? data.sub_decisions ?? dec.entries ?? dec.sub_decisions;
-            const entries = Array.isArray(rawEntries) ? rawEntries : [];
-            const payloadKey = `decision:${JSON.stringify(dec)}:${JSON.stringify(entries)}`;
-            if (preserveScroll && state.loadedContentKey === payloadKey) return true;
+            const entriesUnavailable =
+                (data.entries === null || (data.entries === undefined && data.sub_decisions === null)) &&
+                !Array.isArray(dec.entries) &&
+                !Array.isArray(dec.sub_decisions);
+            const rawEntries = entriesUnavailable
+                ? null
+                : (data.entries ?? data.sub_decisions ?? dec.entries ?? dec.sub_decisions);
+            if (Array.isArray(rawEntries)) {
+                state.decisionEntriesById.set(selected.id, rawEntries);
+            }
+            const cachedEntries = state.decisionEntriesById.get(selected.id);
+            const entries = entriesUnavailable
+                ? (cachedEntries?.length ? cachedEntries : null)
+                : (Array.isArray(rawEntries) ? rawEntries : []);
+            const loadOutcome = entriesUnavailable ? "degraded" : true;
+            const payloadKey = `decision:${JSON.stringify(dec)}:${entries === null ? "unavailable" : JSON.stringify(entries)}`;
+            if (preserveScroll && state.loadedContentKey === payloadKey) return loadOutcome;
             state.loadedContentKey = payloadKey;
             hideSelectionPill();
             setMainPaneFullBleed(false);
@@ -3939,7 +3966,7 @@ function initViewerApp() {
             els.contentContainer.innerHTML = renderDecisionDetailHtml(dec, entries);
             syncPersistentPassageHighlight();
             if (preserveScroll) els.mainPane.scrollTop = scrollTop;
-            return true;
+            return loadOutcome;
         }
 
         let docId = selected.id;
@@ -4068,11 +4095,15 @@ function initViewerApp() {
                 syncHeaderSelectionChip();
                 state.isEditing = false;
                 state.editSession = null;
+                state.decisionEntriesById.clear();
                 state.savedLinkRange = null;
                 state.doc = null;
                 state.htmlDoc = null;
                 state.contentCommitted = false;
                 state.loadedContentKey = null;
+            }
+            if (prevOverview && prevOverview.noodle?.id && prevOverview.noodle.id !== overview.noodle?.id) {
+                state.decisionEntriesById.clear();
             }
             if (prevOverview && prevOverview.noodle?.id && prevOverview.noodle.id === overview.noodle?.id) {
                 if (overview.statusUpdates === null && Array.isArray(prevOverview.statusUpdates)) {
@@ -4124,7 +4155,11 @@ function initViewerApp() {
                 if (contentGen !== state.contentGen) return;
             }
 
-            setSyncState("", "Live");
+            if (committed === "degraded") {
+                setSyncState("error", "Error");
+            } else {
+                setSyncState("", "Live");
+            }
             focusRefreshController?.markRefreshCompleted();
         } catch (error) {
             if (overviewGen !== state.overviewGen) return;
@@ -4177,9 +4212,10 @@ function initViewerApp() {
             starrableDocId: (kind === "doc" || kind === "overview") ? id : null,
         });
         buildSidebar();
+        let committed = false;
         try {
             setSyncState("syncing", "Loading");
-            const committed = await loadSelectedContent({ preserveScroll: false, gen });
+            committed = await loadSelectedContent({ preserveScroll: false, gen });
             if (!committed || gen !== state.contentGen) return;
             state.contentCommitted = true;
         } catch (error) {
@@ -4202,7 +4238,7 @@ function initViewerApp() {
         try {
             await notifySelection(state.selected);
             if (gen !== state.contentGen) return;
-            setSyncState("", "Live");
+            setSyncState(committed === "degraded" ? "error" : "", committed === "degraded" ? "Error" : "Live");
         } catch {
             if (gen !== state.contentGen) return;
             setSyncState("error", "Error");
@@ -5769,6 +5805,7 @@ function initViewerApp() {
                     setMainPaneFullBleed(false);
                     state.isEditing = false;
                     state.editSession = null;
+                    state.decisionEntriesById.clear();
                     state.savedLinkRange = null;
                     state.taskSaveId++;
                     state.savingTask = false;

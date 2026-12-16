@@ -1047,9 +1047,67 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         const normal404Json = await normal404Res.json();
         assert.equal("authRequired" in normal404Json, false);
         assert.equal(resolveOverviewErrorSyncLabel({ status: 404, data: normal404Json }), "Error");
+
+        loopbackErr = new NoodleApiError("GitHub rate limit exceeded.", 403, { authRequired: false });
+        const rateLimitRes = await fetch(`${loopbackAuthServer.origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: loopbackAuthServer.token },
+        });
+        assert.equal(rateLimitRes.status, 403);
+        const rateLimitJson = await rateLimitRes.json();
+        assert.equal(rateLimitJson.authRequired, false);
+        assert.equal(resolveOverviewErrorSyncLabel({ status: 403, data: rateLimitJson }), "Error");
     } finally {
         await loopbackAuthServer.close();
     }
+
+    // Rate-limit 403s (X-RateLimit-Remaining: 0 or Retry-After) and 429s keep auth cache intact, render "Error", and degrade optional collections to null.
+    workstreamStatus = 403;
+    const beforeRateLimitClears = clearCacheCalls;
+    for (const headers of [
+        { "X-RateLimit-Remaining": "0", "X-OAuth-Scopes": "repo" },
+        { "Retry-After": "45-secret-header", "X-OAuth-Scopes": "repo" },
+    ]) {
+        workstreamHeaders = headers;
+        await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+            assert.ok(err instanceof NoodleApiError);
+            assert.equal(err.status, 403);
+            assert.equal(err.authRequired, false);
+            assert.equal(err.message, "GitHub rate limit exceeded while trying to read Noodle metadata. Wait a moment and retry.");
+            assert.doesNotMatch(err.message, /45-secret-header/);
+            assert.equal(resolveOverviewErrorSyncLabel(err), "Error");
+            return true;
+        });
+    }
+    workstreamStatus = 429;
+    workstreamHeaders = {};
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 429);
+        assert.equal(err.authRequired, false);
+        assert.equal(err.message, "GitHub rate limit exceeded while trying to read Noodle metadata. Wait a moment and retry.");
+        assert.equal(resolveOverviewErrorSyncLabel(err), "Error");
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeRateLimitClears);
+
+    const rateLimitedOptionalClient = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-token" },
+        fetchImpl: async (url) => {
+            const path = new URL(url).pathname;
+            if (path === "/users/example-org") return Response.json({ type: "Organization" });
+            if (path === "/orgs/example-org/workstreams/42") return Response.json({ id: "ws-42", number: 42, title: "Org Noodle" });
+            if (path.endsWith("/starred-docs") || path.endsWith("/agent-participations")) {
+                return new Response("Rate limit", { status: 403, headers: { "X-RateLimit-Remaining": "0" } });
+            }
+            return Response.json([]);
+        },
+    });
+    const rateLimitedOverview = await rateLimitedOptionalClient.fetchNoodleOverview(target);
+    assert.equal(rateLimitedOverview.starred_document_ids, null);
+    assert.equal(rateLimitedOverview.agentParticipations, null);
+    await assert.rejects(rateLimitedOptionalClient.fetchAgentParticipations(target), {
+        status: 403,
+        authRequired: false,
+    });
 
     // A surfaced 403 invalidates cachedCliToken without auto-retrying writes, while optional allowForbidden 403/404s keep the cache warm.
     const cliTokens = ["gho_old_readonly_token\n", "gho_refreshed_write_token\n"];
@@ -1104,6 +1162,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
 
     assert.equal(resolveOverviewErrorSyncLabel({ status: 401 }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 403 }), "Auth required");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 403, authRequired: false }), "Error");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 404, authRequired: true }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 404 }), "Error");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 429 }), "Error");
@@ -6019,6 +6078,7 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
     const decisionId = "12345678-1234-4321-8765-123456789abc";
     const apiRequests = [];
     let subDecisionsStatus = 200;
+    let subDecisionsHeaders = {};
 
     const client = createNoodleApiClient({
         authResolver: { resolveToken: async () => "dec-token-xyz" },
@@ -6038,7 +6098,9 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
             }
             if (parsed.pathname === `/orgs/example-org/workstreams/42/decisions/${decisionId}/sub-decisions`) {
                 assert.equal(parsed.searchParams.get("has_markdown"), "true");
-                if (subDecisionsStatus !== 200) return new Response("Unavailable", { status: subDecisionsStatus });
+                if (subDecisionsStatus !== 200) {
+                    return new Response("Unavailable", { status: subDecisionsStatus, headers: subDecisionsHeaders });
+                }
                 return new Response(JSON.stringify([
                     { id: "entry-reopen", kind: "reopen", title: "Memory pressure under burst load", author: { login: "evi-liu" }, created_at: "2026-12-09T14:00:00Z", markdown: "Reopening after **OOM spikes**." },
                     { id: "entry-resolve", kind: "resolution", title: "Ship LRU first", author: { login: "juliekang" }, created_at: "2026-12-08T10:00:00Z", markdown: "Approved LRU with `256MB` cap." },
@@ -6094,8 +6156,24 @@ test("fetchDecision fetches sub-decisions?has_markdown=true and renders Opened/R
     assert.doesNotMatch(detailHtml, /Untitled update/);
     assert.match(detailHtml, /@hubot[\s\S]*?added an update[\s\S]*?<strong>W-TinyLFU<\/strong>/);
 
-    subDecisionsStatus = 503;
+    subDecisionsStatus = 403;
+    subDecisionsHeaders = {};
     assert.deepEqual((await client.fetchDecision(orgTarget, decisionId)).entries, []);
+
+    for (const [status, headers] of [
+        [403, { "X-RateLimit-Remaining": "0" }],
+        [503, {}],
+    ]) {
+        subDecisionsStatus = status;
+        subDecisionsHeaders = headers;
+        const degradedDecision = await client.fetchDecision(orgTarget, decisionId);
+        assert.equal(degradedDecision.entries, null);
+        assert.equal(degradedDecision.sub_decisions, null);
+    }
+    assert.match(
+        renderDecisionDetailHtml(result.decision, null),
+        /class="error-banner"[\s\S]*?Decision entries are temporarily unavailable\./,
+    );
 
     assert.equal(formatDecisionEntriesSummary({ sub_decision_count: 0 }), "");
     assert.equal(formatDecisionEntriesSummary({ sub_decision_count: 1 }), "2 entries");
@@ -6260,6 +6338,8 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
         ]),
     };
 
+    let decisionEntriesUnavailable = false;
+    const coldDecisionId = "99999999-8888-4777-8666-555555555555";
     const server = await startNoodleCanvasServer({
         initialTarget: resolveDocContext(noodleUrl),
         apiClient: {
@@ -6271,7 +6351,12 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
                     ownerType: "organization",
                     noodle: { id: "noodle-polish-42", number: 42, title: "Polish Noodle", overview_document_id: overviewDocId, html_url: "https://noodles.github.com/example-org/42" },
                     docs: stateStore.docs.map((d) => ({ ...d })),
-                    decisions: [{ id: decisionId, title: "Scrollbar Styling", status: "pending", sub_decision_count: 2, latest_status_entry: { id: "sub-2" }, author: { login: "evi-liu" } }],
+                    decisions: [
+                        { id: decisionId, title: "Scrollbar Styling", status: "pending", sub_decision_count: 2, latest_status_entry: { id: "sub-2" }, author: { login: "evi-liu" } },
+                        ...(decisionEntriesUnavailable
+                            ? [{ id: coldDecisionId, title: "Rate-Limited Decision", status: "pending", sub_decision_count: 1, author: { login: "arirose" } }]
+                            : []),
+                    ],
                     statusUpdates: [],
                     agentParticipations: [],
                     starred_document_ids: [...stateStore.starredIds],
@@ -6297,11 +6382,19 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
             },
             fetchDecision: async (_target, id) => ({
                 kind: "decision",
-                decision: { id, title: "Scrollbar Styling", status: "pending", author: { login: "evi-liu" }, markdown: "Initial question about scrollbar track." },
-                entries: [
-                    { id: "sub-1", kind: "resolution", title: "Adopt thin scrollbars", author: { login: "juliekang" }, created_at: "2026-12-09T10:00:00Z", markdown: "Resolved." },
-                    { id: "sub-2", kind: "reopen", title: "Verify dark mode thumb", author: { login: "arirose" }, created_at: "2026-12-10T11:00:00Z", markdown: "Reopened to verify scrollbar track in dark mode." },
-                ],
+                decision: {
+                    id,
+                    title: id === coldDecisionId ? "Rate-Limited Decision" : "Scrollbar Styling",
+                    status: "pending",
+                    author: { login: "evi-liu" },
+                    markdown: "Initial question about scrollbar track.",
+                },
+                entries: decisionEntriesUnavailable
+                    ? null
+                    : [
+                        { id: "sub-1", kind: "resolution", title: "Adopt thin scrollbars", author: { login: "juliekang" }, created_at: "2026-12-09T10:00:00Z", markdown: "Resolved." },
+                        { id: "sub-2", kind: "reopen", title: "Verify dark mode thumb", author: { login: "arirose" }, created_at: "2026-12-10T11:00:00Z", markdown: "Reopened to verify scrollbar track in dark mode." },
+                    ],
             }),
             fetchAgentParticipations: async () => ({ agentParticipations: [] }),
             starDoc: async (_target, id) => {
@@ -6703,6 +6796,58 @@ test("headless Chromium verifies thin transparent scrollbar, 16x16 +/... icons, 
         scrollTopAfterRefresh: savedScrollTop,
     });
     assert.equal(overviewFetchCount, countBeforeFocus + 1);
+
+    // Phase E: Rate-limited / unavailable sub-decisions preserve already-loaded timeline entries on refresh and show unavailable banner + Error sync status on cold open.
+    decisionEntriesUnavailable = true;
+    const degradedDecisionCheck = await sendCdp("Runtime.evaluate", {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `
+            (async () => {
+                const waitFor = async (pred, label) => {
+                    const deadline = performance.now() + 5000;
+                    while (!pred()) {
+                        if (performance.now() > deadline) throw new Error("Timed out waiting for " + label);
+                        await new Promise((r) => requestAnimationFrame(r));
+                    }
+                };
+                document.getElementById("nav-decisions-btn").click();
+                await waitFor(() => document.querySelector(\`button.feed-card[data-select-id="${decisionId}"]\`), "decisions list");
+                document.querySelector(\`button.feed-card[data-select-id="${decisionId}"]\`).click();
+                await waitFor(
+                    () => document.querySelectorAll(".decision-timeline-entry").length === 2 &&
+                        !document.getElementById("sync-status")?.hidden &&
+                        document.getElementById("sync-label")?.textContent === "Error",
+                    "cached timeline preserved with Error sync status",
+                );
+                document.getElementById("refresh-btn").click();
+                await waitFor(
+                    () => document.querySelectorAll(".decision-timeline-entry").length === 2 &&
+                        !document.getElementById("sync-status")?.hidden &&
+                        document.getElementById("sync-label")?.textContent === "Error",
+                    "refresh keeps cached timeline and Error sync status",
+                );
+                document.getElementById("nav-decisions-btn").click();
+                await waitFor(() => document.querySelector(\`button.feed-card[data-select-id="${coldDecisionId}"]\`), "cold decision card");
+                document.querySelector(\`button.feed-card[data-select-id="${coldDecisionId}"]\`).click();
+                await waitFor(
+                    () => document.querySelector(".decision-timeline .error-banner")?.textContent?.includes("temporarily unavailable") &&
+                        !document.getElementById("sync-status")?.hidden &&
+                        document.getElementById("sync-label")?.textContent === "Error",
+                    "cold decision shows unavailable banner and Error sync status",
+                );
+                return {
+                    syncHidden: document.getElementById("sync-status").hidden,
+                    syncLabel: document.getElementById("sync-label").textContent,
+                    bannerText: document.querySelector(".decision-timeline .error-banner")?.textContent?.trim() || "",
+                };
+            })()
+        `,
+    }, sessionId);
+    assert.equal(degradedDecisionCheck.exceptionDetails, undefined);
+    assert.equal(degradedDecisionCheck.result.value.syncHidden, false);
+    assert.equal(degradedDecisionCheck.result.value.syncLabel, "Error");
+    assert.match(degradedDecisionCheck.result.value.bannerText, /Decision entries are temporarily unavailable\./);
 });
 
 test("noodles.github.com URLs are required and preserved across REST coordinates, active selections, and viewer links", async (t) => {
