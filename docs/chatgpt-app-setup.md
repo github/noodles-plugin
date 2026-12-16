@@ -6,9 +6,11 @@ setup. Use the [shared setup guidance](setup-auth.md); if the desktop
 app's version does not expose the necessary controls, use a supported
 client.
 
-For commands the [shared guidance](setup-auth.md#who-runs-each-command)
-says the user should run, have them open the app's integrated terminal
-with Ctrl+` and run the exact command there. The app's agent can't read
+Run setup commands yourself through the app's approval whenever their
+output contains no secret. Only for commands the
+[shared guidance](setup-auth.md#who-runs-each-command) hands to the
+user, have them open the app's integrated terminal with Ctrl+`, then
+paste and run the exact command there. The app's agent can't read
 that terminal's output, so the user can stay in the app. Never ask them
 to paste its output, token, or sign-in code into chat; ask them to reply
 when it's done.

@@ -35,12 +35,14 @@ runs them in a private terminal; don't relay or ask for the code.
 
 A private terminal is one whose output the agent can't read. Use the
 client guide to choose one. An integrated terminal is private only if
-the client documents that the agent can't read it. Otherwise, use a
-terminal outside the client.
+the client guide says the agent can't read it, or says how to block
+that access. Otherwise, use a terminal outside the client.
 
 Unsetting variables (for example, with `env -u`) doesn't change what a
 command prints: `gh auth token` always outputs the token, so never run
-it in agent tooling.
+it in agent tooling with its output visible. The only exception is a
+client guide's pipeline that sends the token straight into the client's
+own credential storage and prints nothing secret.
 
 ## Choose a credential
 
