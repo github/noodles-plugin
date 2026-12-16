@@ -13,10 +13,10 @@ entry and server restart to the user. For other
 the integrated terminal (Ctrl+`), which the agent can't read. Send exact
 steps in the same turn and ask them to reply when done, without pasting
 output, tokens, or codes. Don't end setup as blocked or send the user to
-another session instead. Stop only for a failed privacy check (which
-gates credential entry, not the checks and commands in step 1), or when
-escalation is unavailable or declined and the user won't run the command
-there.
+another session instead. Stop only for a failed privacy check (step 2,
+which gates credential entry; step 1's commands save no credential, so
+they don't wait for it), or when escalation is unavailable or declined
+and the user won't run the command there.
 
 1. Confirm the shell runs on the app's machine and uses its profile
    (same `CODEX_HOME`, default `~/.codex`); a terminal on another host
@@ -47,8 +47,10 @@ there.
    Replace `SOURCE` with the approved marketplace source, quoted. Run
    `codex mcp add` only if `noodles-remote` is missing or has no
    credential, as right after the plugin installs; on an entry with a
-   credential it replaces that entry. The same-name entry overrides the
-   bundled server, so the header below is saved on it. After
+   credential it replaces that entry. It saves only the server URL, not a
+   credential, so it doesn't wait for the step 2 privacy check. The
+   same-name entry overrides the bundled server, so the header below is
+   saved on it. After
    `Added global MCP server 'noodles-remote'`, the OAuth error
    `Dynamic client registration not supported` is expected. Confirm with
    `codex mcp list` and continue; don't retry or run `codex mcp login`.
