@@ -31,20 +31,27 @@ the user run sign-in commands in a separate terminal.
    sign-in, follow the [GitHub CLI troubleshooting steps](setup-auth.md#use-github-cli-if-chosen)
    before retrying.
 2. If just installed, run `/reload-plugins`. Choose how to save the token:
-   - **Stored GitHub CLI login:** once `gh auth status` confirms the
-     intended account and `write:noodles`, you can run this yourself
-     with approval in a POSIX shell (requires `jq` and Claude Code
-     v2.1.285 or newer). The token goes straight into Claude's
-     credential store and is never printed:
+   - **Stored GitHub CLI login:** this saves the full CLI token, which
+     carries every scope on that login (often `repo`, `read:org`, and
+     more), not only `write:noodles`. Before asking for approval, show
+     the user the `Token scopes:` line from `gh auth status` and offer a
+     narrower browser-created token instead. Only if they choose the CLI
+     token, and `gh auth status` confirms the intended account and
+     `write:noodles`, you can run this yourself with approval in a POSIX
+     shell (requires `jq` and Claude Code v2.1.285 or newer). The token
+     goes straight into Claude's credential store and is never printed:
 
      ```sh
      env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth token --hostname github.com | jq -Rc '{github_token: .}' | claude plugin configure noodles@github-noodles --values-stdin
      ```
 
      If it fails, report the error without retrying in another form.
-   - **Browser-created token or no supported pipe:** have the user type
+   - **Browser-created token (least privilege) or no supported pipe:**
+     the user creates a [classic token with only `write:noodles`](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
+     (adding `repo` only if they need linked private issues or pull
+     requests), then types
      `/plugin configure noodles@github-noodles` directly into Claude Code
-     (or use the IDE's plugin configuration dialog) and paste the raw
+     (or uses the IDE's plugin configuration dialog) and pastes the raw
      token into the masked **GitHub token** field.
 
    Claude Code uses its credential store when available and saves a
