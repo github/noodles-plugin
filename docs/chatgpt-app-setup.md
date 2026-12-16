@@ -15,24 +15,46 @@ that terminal's output, so the user can stay in the app. Never ask them
 to paste its output, token, or sign-in code into chat; ask them to reply
 when it's done.
 
-1. In the desktop app, open **Settings > Integrations > Plugins > MCPs**
-   to check for `noodles-remote`. If the plugin is missing, use the
-   app's plugin controls where available and keep the approved
-   marketplace source. If using a local CLI to install, first verify
-   that it operates on the same machine and profile as the app. A
-   terminal installation on another host does not configure the app.
-2. If the app supports private headers, open the settings gear next to
-   `noodles-remote` and verify the URL is exactly
-   `https://api.githubcopilot.com/mcp/x/noodles`. After the user chooses
-   a credential, have them save one `Authorization` header with value
-   `Bearer YOUR_TOKEN` (a space after `Bearer`). This can save a token
-   in plaintext in the local Codex profile: confirm the profile is
-   private first, including its access controls on Windows. Do not
-   assume the app inherits a terminal's `GITHUB_PAT`, or add a second
-   header when updating an existing one.
-3. Use the app's MCP refresh control (toggle the server off and on if
-   needed) or start a new local chat if the current one lacks the
-   tools. Verify a read. If it fails, use
+Don't operate the app's own settings with computer use or screen
+control; the app blocks it. Do the setup with the `codex` CLI instead.
+It shares MCP configuration with the desktop app on the same machine
+and profile. Leave only the credential entry below to the user. If a
+step needs the user, send them its exact steps in the same turn and
+wait. Don't end setup as blocked.
+
+1. First confirm that the agent's shell runs on the app's machine and
+   uses its profile (the same `CODEX_HOME`, `~/.codex` by default). A
+   terminal on another host does not configure the app. Then run
+   `codex plugin list` and `codex mcp list`. With approval, add any
+   missing pieces yourself, one at a time:
+
+   ```sh
+   codex plugin marketplace add SOURCE
+   codex plugin add noodles@github-noodles
+   codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles
+   ```
+
+   Replace `SOURCE` with the approved marketplace source, quoted. Run
+   `codex mcp add` only if `noodles-remote` isn't listed: it replaces an
+   existing entry. It adds the server without a credential and prints
+   `Added global MCP server 'noodles-remote'`. It then tries OAuth and
+   exits with `Dynamic client registration not supported`. That error is
+   expected: the server is saved, so confirm with `codex mcp list` and
+   continue. Don't retry the command or run `codex mcp login`.
+2. The only step for the user is entering the credential. After they
+   choose one, send these steps and wait. In the app, open
+   **Settings > MCP servers** (in some versions,
+   **Settings > Integrations > Plugins > MCPs**). Select `noodles-remote`
+   and confirm its URL is exactly
+   `https://api.githubcopilot.com/mcp/x/noodles`. Under headers, save one
+   `Authorization` header with value `Bearer YOUR_TOKEN` (a space after
+   `Bearer`), editing an existing header rather than adding a second.
+   The app saves this header in plaintext in `config.toml`; tell the user
+   before they choose. Don't assume the app inherits a terminal's
+   `GITHUB_PAT`.
+3. Ask the user to select **Restart** for the server, or start a new
+   local chat if the current one lacks the tools. Recheck
+   `codex mcp list`, then verify a read. If it fails, use
    [shared recovery](setup-auth.md#troubleshoot-the-connection); for a
    confirmed duplicate Noodles entry in the local profile, see
    [duplicate configuration keys](codex-cli-setup.md#duplicate-configuration-keys).
