@@ -13,12 +13,16 @@ to the user, have them run it in a separate terminal outside Claude.
 Don't use the integrated terminal, a `!` command, or an `@terminal`
 mention for that output, and don't change Claude's settings to hide it.
 
-1. Check `claude plugin list` and `/mcp`. If the plugin is missing, use
+Slash commands such as `/mcp`, `/reload-plugins`, and `/plugin configure`
+are typed by the user in Claude Code; you can't run them through a tool.
+Ask the user to run one and tell you what it shows (never a token).
+
+1. Run `claude plugin list` and ask the user to check `/mcp`. If the plugin is missing, use
    the [README install commands](../README.md#claude-code) with the
    user's approved marketplace source. If that source requires Git
    sign-in, follow the [GitHub CLI troubleshooting steps](setup-auth.md#use-github-cli-if-chosen)
    before retrying.
-2. If just installed, run `/reload-plugins`. Choose how to save the token:
+2. If just installed, ask the user to run `/reload-plugins`. Choose how to save the token:
    - **Stored GitHub CLI login:** this saves the full CLI token, which
      carries every scope on that login (often `repo`, `read:org`, and
      more), not only `write:noodles`. Before asking for approval, show

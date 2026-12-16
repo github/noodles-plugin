@@ -2,7 +2,8 @@
 
 Use this only for the ChatGPT desktop app's **local** Codex sessions.
 Hosted ChatGPT and the [Codex CLI](codex-cli-setup.md) use different
-setup. Use the [shared setup guidance](setup-auth.md); if the desktop
+setup; if you can't tell whether this is a desktop chat or a terminal
+`codex` session, ask. Use the [shared setup guidance](setup-auth.md); if the desktop
 app's version does not expose the necessary controls, use a supported
 client.
 
@@ -21,7 +22,8 @@ It shares MCP configuration with the desktop app on the same machine
 and profile. Leave only the credential entry and server restart below
 to the user. If a step needs the user, send them its exact steps in the
 same turn and wait, rather than ending setup as blocked. Stop only for
-a failed privacy check or a denied command.
+a failed privacy check, or when the user declines both escalation and
+running the command in the integrated terminal.
 
 1. First confirm that the agent's shell runs on the app's machine and
    uses its profile (the same `CODEX_HOME`, `~/.codex` by default). A

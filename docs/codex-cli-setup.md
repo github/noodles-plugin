@@ -1,7 +1,9 @@
 # Noodles setup for Codex CLI (experimental)
 
 This is for a terminal session, not [ChatGPT desktop](chatgpt-app-setup.md).
-Use the [shared setup guidance](setup-auth.md). Codex onboarding is not
+If you can't tell whether the user started `codex` in a terminal or is
+in a ChatGPT desktop chat, ask; the guides differ. Use the
+[shared setup guidance](setup-auth.md). Codex onboarding is not
 fully supported; use a supported client if blocked.
 
 1. Check `codex plugin list` and `codex mcp list`. If the plugin is
@@ -37,9 +39,11 @@ fully supported; use a supported client if blocked.
    profile using the
    [Codex MCP configuration reference](https://developers.openai.com/codex/mcp).
    Never run `codex mcp get --json`; it can print credentials.
-3. Agent shells inherit `GITHUB_PAT` by default, so a routine `env`
-   check could reveal it. Before the first launch, have the user
-   privately add this to their Codex `config.toml`:
+3. Only if `noodles-remote` uses `GITHUB_PAT` (`Bearer Token Env Var`
+   in `codex mcp list`, including the entry from step 2): agent shells
+   inherit it by default, so a routine `env` check could reveal it.
+   Before the first launch, have the user privately add this to their
+   Codex `config.toml`:
 
    ```toml
    [shell_environment_policy.filters]
@@ -52,7 +56,9 @@ fully supported; use a supported client if blocked.
    override, which replaces existing exclusions. This applies to every
    launch below, including `fork`, and affects only agent-run shell
    commands. If the user can't add it, use a private method that already
-   works or a supported client, not a plaintext header.
+   works or a supported client, not a plaintext header. If the entry
+   uses another working credential method, skip this step, including
+   the relaunch below, and go to step 4.
 
    For an environment-based credential, launch from the same private
    user terminal where the credential is available. If the user chooses

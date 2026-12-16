@@ -63,7 +63,10 @@ For clients that accept a bearer token, offer the user a
 [classic personal access token](https://github.com/settings/tokens/new?scopes=write:noodles&description=Noodles)
 or their stored GitHub CLI OAuth token. Explain that the latter can have
 broader permissions and how the client stores the token before they
-choose. A browser-created token does not require `gh`.
+choose. `gh` stores its token in the system keyring when available but
+can fall back to a plaintext file; `gh auth status` shows which
+(`(keyring)` or a file path). Mention a plaintext fallback before the
+user relies on that login. A browser-created token does not require `gh`.
 
 The user enters the credential privately in the client's own control or
 loads it into their own terminal environment. Never ask for a token in

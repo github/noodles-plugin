@@ -37,7 +37,9 @@ re-authenticate. Follow the prompt, or update access:
   ```
 
   This uses the refreshed credential instead of a stored Copilot sign-in.
-  See [Copilot CLI authentication](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+  Commands Copilot runs in that session may be able to read the
+  variable, so don't print the environment (for example with `env`)
+  there. See [Copilot CLI authentication](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
   for credential precedence.
 - **Personal access token:** Update your
   [classic token](https://github.com/settings/tokens) with `write:noodles`
