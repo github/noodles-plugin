@@ -27,11 +27,14 @@ scripts, wrapper functions, or config-file edits in their place; if a
 native command or the client's settings can't do a step, explain the
 manual step.
 
-Hand a command to the user only when it would reveal a credential or
-sign-in code, needs a private prompt, starts the client session they'll
-use, or the host can't run it. `gh auth login` and `gh auth refresh` can
-display a one-time device code that can authorize sign-in, so the user
-runs them in a private terminal; don't relay or ask for the code.
+Hand a command to the user only when it would reveal a credential,
+needs a private prompt, starts the client session they'll use, or the
+host can't run it. The one-time code that `gh auth login` and
+`gh auth refresh` print isn't a credential: it only approves the
+sign-in that the waiting `gh` process started, and the token goes to
+that process. Run these commands yourself and relay the code and
+<https://github.com/login/device>, unless the host can't keep the
+command running while the user approves.
 
 A private terminal is one whose output the agent can't read. Use the
 client guide to choose one. An integrated terminal is private only if
@@ -86,14 +89,22 @@ paste full client config or unredacted debug logs into chat.
    `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG` instead of
    writing a script. Run
    `gh auth status --active --hostname github.com` (without `--show-token`)
-   to confirm the intended account and check its scopes.
-3. If signed out, have the user run
-   `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth login --hostname github.com --scopes write:noodles`
-   in a private terminal. If signed in but missing the scope, have them run
+   to confirm the intended account and check its scopes. These commands
+   need network access. Without it (for example, in a sandbox), the status
+   check reports a valid token as invalid. If it shows a DNS or connection
+   error, rerun it with network access, escalating where the host
+   sandboxes commands, before treating the login as invalid.
+3. If signed out, run
+   `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth login --hostname github.com --scopes write:noodles`.
+   If signed in but missing the scope, run
    `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth refresh --hostname github.com --scopes write:noodles`.
-   In other shells, unset the same variables first. They complete the
-   browser prompt and reply when done, without sharing its code. Then
-   rerun the status check. Do not force a Git protocol:
+   In other shells, unset the same variables first. Without a terminal,
+   `gh` prints the one-time code and URL, then waits; it doesn't need
+   Enter. Allow it several minutes (or use a background session the host
+   supports), send the user the code and URL, and wait for their reply.
+   Then check the command's exit status and rerun the status check. If
+   the host stops the command before approval, give the user the same
+   command for a private terminal. Do not force a Git protocol:
    if prompted, have the user keep their existing preference (check with
    `gh config get git_protocol --host github.com`) or choose one.
 4. If a private GitHub marketplace still cannot clone, check that Git is

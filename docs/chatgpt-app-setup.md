@@ -36,8 +36,10 @@ a failed privacy check or a denied command.
    ```
 
    These commands write to the Codex profile, which is outside the
-   workspace, and a Git source also needs network access. The app's
-   default sandbox blocks both: the commands fail with
+   workspace, and a Git source also needs network access. `gh` status
+   checks need network access too, and sign-in also saves its login
+   outside the workspace. The
+   app's default sandbox blocks both: the commands fail with
    `Read-only file system` or a network error. Request escalation for
    each command; if the shell tool accepts `sandbox_permissions`, set it
    to `require_escalated` with a one-line justification. That request is
