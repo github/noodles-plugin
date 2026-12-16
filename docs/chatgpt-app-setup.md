@@ -12,8 +12,11 @@ entry and server restart to the user. For other
 [user-run commands](setup-auth.md#who-runs-each-command), have them use
 the integrated terminal (Ctrl+`), which the agent can't read. Send exact
 steps in the same turn and ask them to reply when done, without pasting
-output, tokens, or codes. Stop only for a failed privacy check, or when
-the user declines both escalation and running the command there.
+output, tokens, or codes. Don't end setup as blocked or send the user to
+another session instead. Stop only for a failed privacy check (which
+gates credential entry, not the checks and commands in step 1), or when
+escalation is unavailable or declined and the user won't run the command
+there.
 
 1. Confirm the shell runs on the app's machine and uses its profile
    (same `CODEX_HOME`, default `~/.codex`); a terminal on another host
@@ -35,9 +38,11 @@ the user declines both escalation and running the command there.
    `Read-only file system` or a network error. Request escalation for
    each; if the shell tool accepts `sandbox_permissions`, set it to
    `require_escalated` with a one-line justification. That request is
-   the user's approval prompt. A sandbox error isn't a refusal, so don't
+   the user's approval prompt. Run each check or command before
+   concluding you can't: a sandbox error isn't a refusal, so don't
    switch to asking the user to configure settings. Only if escalation
-   is declined, give the same commands for the integrated terminal.
+   is unavailable or declined, give the same commands for the
+   integrated terminal.
 
    Replace `SOURCE` with the approved marketplace source, quoted. Run
    `codex mcp add` only if `noodles-remote` is missing or has no

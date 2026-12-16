@@ -144,7 +144,8 @@ toward it, not the end. For example, create the requested page with
 approval rules. Setup approval doesn't authorize unrelated work, pushes,
 or PRs.
 
-Before switching sessions, give the user a credential-free prompt that
-restates the original request and its Noodle and Doc URLs. If resuming
+Only if setup needs a new session (for example, the client must
+restart), give the user a credential-free prompt that restates the
+original request and its Noodle and Doc URLs. If resuming
 with `claude --continue` or `codex --no-daemon fork --last`, confirm
 it's the intended conversation before continuing.
