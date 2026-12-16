@@ -11,6 +11,13 @@ fully supported; use a supported client if blocked.
    `codex plugin add noodles@github-noodles`. The default source is
    `github/noodles-plugin`. Don't substitute another source if a
    private clone fails or a local folder is inaccessible.
+
+   Codex's default sandbox blocks these and `codex mcp add`: they write
+   to the Codex profile outside the workspace, and a Git source needs
+   network access. Request escalation for each one; if the shell tool
+   accepts `sandbox_permissions`, set it to `require_escalated` with a
+   short justification. Treat `Read-only file system` or a network
+   error as a reason to escalate, not as a refusal.
 2. If the server is **not already registered**, you can register it
    with Codex's native command to read a bearer token from the process
    environment, without saving the token in `config.toml`:

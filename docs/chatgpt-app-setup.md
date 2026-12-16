@@ -35,6 +35,17 @@ a failed privacy check or a denied command.
    codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles
    ```
 
+   These commands write to the Codex profile, which is outside the
+   workspace, and a Git source also needs network access. The app's
+   default sandbox blocks both: the commands fail with
+   `Read-only file system` or a network error. Request escalation for
+   each command; if the shell tool accepts `sandbox_permissions`, set it
+   to `require_escalated` with a one-line justification. That request is
+   the user's approval prompt. A sandbox error is not a refusal, so don't
+   switch to asking the user to configure settings. Only if the user
+   declines escalation, give them the same commands for the integrated
+   terminal.
+
    Replace `SOURCE` with the approved marketplace source, quoted. Run
    `codex mcp add` only if `noodles-remote` isn't listed: it replaces an
    existing entry. It adds the server without a credential and prints
@@ -47,7 +58,8 @@ a failed privacy check or a denied command.
    private before they enter one. Check permissions without reading the
    file's contents: on macOS or Linux, run
    `ls -lde "${CODEX_HOME:-$HOME/.codex}" "${CODEX_HOME:-$HOME/.codex}/config.toml"`
-   (on Linux, `ls -ld`). Both must belong to the user, with no group or
+   (on Linux, `ls -ld`, plus `getfacl` on both paths if either shows a
+   `+`). Both must belong to the user, with no group or
    other access and no extra ACL entries. If not, ask to run
    `chmod 700` on the directory and `chmod 600` on the file, then
    recheck. On Windows, run `icacls` on both paths, which must grant
