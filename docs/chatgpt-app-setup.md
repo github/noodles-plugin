@@ -59,10 +59,14 @@ a failed privacy check or a denied command.
    file's contents: on macOS or Linux, run
    `ls -lde "${CODEX_HOME:-$HOME/.codex}" "${CODEX_HOME:-$HOME/.codex}/config.toml"`
    (on Linux, `ls -ld`, plus `getfacl` on both paths if either shows a
-   `+`). Both must belong to the user, with no group or
-   other access and no extra ACL entries. If not, ask to run
-   `chmod 700` on the directory and `chmod 600` on the file, then
-   recheck. On Windows, run `icacls` on both paths, which must grant
+   `+`). `config.toml` must belong to the user, with no group or other
+   access and no extra ACL entries; Codex creates it as `600`. The
+   directory must belong to the user and not be writable by group or
+   others; a readable `755` directory is fine, because it exposes only
+   file names. If the file is too open, run `chmod 600` on it yourself
+   with approval (escalated, since it's outside the workspace), then
+   recheck. Don't hand this to the user or require `chmod 700` on the
+   directory. On Windows, run `icacls` on the file, which must grant
    access only to the user, SYSTEM, and Administrators. If you can't
    confirm privacy, stop before credential entry and explain why.
 3. The only step for the user is entering the credential. After they
@@ -76,7 +80,8 @@ a failed privacy check or a denied command.
    Don't assume the app inherits a terminal's `GITHUB_PAT`.
 4. Ask the user to select **Restart** for the server, or start a new
    local chat if the current one lacks the tools. Recheck
-   `codex mcp list`, then verify a read. If it fails, use
+   `codex mcp list` and that `config.toml` is still `600`, then verify a
+   read. If it fails, use
    [shared recovery](setup-auth.md#troubleshoot-the-connection); for a
    confirmed duplicate Noodles entry in the local profile, see
    [duplicate configuration keys](codex-cli-setup.md#duplicate-configuration-keys).
