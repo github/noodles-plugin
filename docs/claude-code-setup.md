@@ -1,23 +1,20 @@
 # Noodles setup for Claude Code
 
-Use this for the Claude Code terminal or IDE, not a
+For the Claude Code terminal or IDE, not a
 [Claude Desktop tab](claude-desktop-setup.md). Follow the
 [shared setup guidance](setup-auth.md) and Claude Code's native
-permissions.
+permissions. Run commands with no secret output yourself, with approval.
+Claude can read its integrated terminal, so have the user run
+[user-run commands](setup-auth.md#who-runs-each-command) in a terminal
+outside Claude. Don't use the integrated terminal, `!`, or `@terminal`
+for that output, or change Claude's settings to hide it.
 
-Keep the user in Claude when possible. Run commands with no secret in
-their output yourself, with approval. Claude can read its integrated
-terminal, so when the
-[shared guidance](setup-auth.md#who-runs-each-command) hands a command
-to the user, have them run it in a separate terminal outside Claude.
-Don't use the integrated terminal, a `!` command, or an `@terminal`
-mention for that output, and don't change Claude's settings to hide it.
+Only the user can run slash commands such as `/mcp`, `/reload-plugins`,
+and `/plugin configure`. Ask for one at a time and what it shows (never
+a token).
 
-Slash commands such as `/mcp`, `/reload-plugins`, and `/plugin configure`
-are typed by the user in Claude Code; you can't run them through a tool.
-Ask the user to run one and tell you what it shows (never a token).
-
-1. Run `claude plugin list` and ask the user to check `/mcp`. If the plugin is missing, use
+1. Run `claude plugin list` and ask the user to check `/mcp`. If the
+   plugin is missing, use
    the [README install commands](../README.md#claude-code) with the
    user's approved marketplace source. If that source requires Git
    sign-in, follow the [GitHub CLI troubleshooting steps](setup-auth.md#use-github-cli-if-chosen)

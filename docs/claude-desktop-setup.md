@@ -4,13 +4,11 @@ Identify the active tab and where it runs before following the
 [shared setup guidance](setup-auth.md). A local Code installation does
 not configure Chat or Cowork, and does not configure a remote session.
 
-Claude can read its integrated terminal, and this guide doesn't document
-a way to block that in Claude Desktop. To keep the user in the app, run
-commands with no secret in their output yourself and prefer the
-no-output token pipeline or masked configuration in the Claude Code
-flow below. Only for commands the
-[shared guidance](setup-auth.md#who-runs-each-command) hands to the user,
-have them use a separate terminal outside Claude.
+Run commands with no secret output yourself, with approval, and prefer
+the no-output token pipeline or masked configuration in the Claude Code
+flow below. Claude can read its integrated terminal, so have the user
+run [user-run commands](setup-auth.md#who-runs-each-command) in a
+terminal outside Claude.
 
 ## Local Code
 

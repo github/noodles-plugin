@@ -1,39 +1,28 @@
 # Noodles setup for ChatGPT desktop (experimental)
 
-Use this only for the ChatGPT desktop app's **local** Codex sessions.
-Hosted ChatGPT and the [Codex CLI](codex-cli-setup.md) use different
-setup; if you can't tell whether this is a desktop chat or a terminal
-`codex` session, ask. Use the [shared setup guidance](setup-auth.md); if the desktop
-app's version does not expose the necessary controls, use a supported
-client.
+Only for **local** Codex sessions in ChatGPT desktop, not hosted ChatGPT
+or the [Codex CLI](codex-cli-setup.md); ask if unclear. Follow the
+[shared setup guidance](setup-auth.md); use a supported client if the
+app's version lacks the controls below.
 
-Run setup commands yourself through the app's approval whenever their
-output contains no secret. Only for commands the
-[shared guidance](setup-auth.md#who-runs-each-command) hands to the
-user, have them open the app's integrated terminal with Ctrl+`, then
-paste and run the exact command there. The app's agent can't read
-that terminal's output, so the user can stay in the app. Never ask them
-to paste its output, token, or sign-in code into chat; ask them to reply
-when it's done.
+Run commands with no secret output yourself, with approval. Do the setup
+with the `codex` CLI, which shares the app's local profile; the app blocks
+computer use and screen control of its settings. Leave only credential
+entry and server restart to the user. For other
+[user-run commands](setup-auth.md#who-runs-each-command), have them use
+the integrated terminal (Ctrl+`), which the agent can't read. Send exact
+steps in the same turn and ask them to reply when done, without pasting
+output, tokens, or codes. Stop only for a failed privacy check, or when
+the user declines both escalation and running the command there.
 
-Don't operate the app's own settings with computer use or screen
-control; the app blocks it. Do the setup with the `codex` CLI instead.
-It shares MCP configuration with the desktop app on the same machine
-and profile. Leave only the credential entry and server restart below
-to the user. If a step needs the user, send them its exact steps in the
-same turn and wait, rather than ending setup as blocked. Stop only for
-a failed privacy check, or when the user declines both escalation and
-running the command in the integrated terminal.
-
-1. First confirm that the agent's shell runs on the app's machine and
-   uses its profile (the same `CODEX_HOME`, `~/.codex` by default). A
-   terminal on another host does not configure the app. Then run
-   `codex plugin list` and `codex mcp list`. If `noodles-remote` already
-   has a credential (`Auth` shows `Bearer token` or OAuth, or
-   `Bearer Token Env Var` names a variable) and a read works, skip to
-   [finish the original request](setup-auth.md#finish-the-original-request);
-   don't register it again or save another header. Otherwise, with
-   approval, add any missing pieces yourself, one at a time:
+1. Confirm the shell runs on the app's machine and uses its profile
+   (same `CODEX_HOME`, default `~/.codex`); a terminal on another host
+   doesn't configure the app. Run `codex plugin list` and
+   `codex mcp list`. A credential exists if `Auth` shows `Bearer token`
+   or OAuth, or `Bearer Token Env Var` names a variable. If one exists
+   and a read works, skip to
+   [finish the original request](setup-auth.md#finish-the-original-request).
+   Otherwise, with approval, add only missing pieces, one at a time:
 
    ```sh
    codex plugin marketplace add SOURCE
@@ -41,31 +30,23 @@ running the command in the integrated terminal.
    codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles
    ```
 
-   These commands write to the Codex profile, which is outside the
-   workspace, and a Git source also needs network access. `gh` status
-   checks need network access too, and sign-in also saves its login
-   outside the workspace. The
-   app's default sandbox blocks both: the commands fail with
+   The sandbox blocks profile writes outside the workspace and network
+   access (Git sources and `gh` status and sign-in), so these fail with
    `Read-only file system` or a network error. Request escalation for
-   each command; if the shell tool accepts `sandbox_permissions`, set it
-   to `require_escalated` with a one-line justification. That request is
-   the user's approval prompt. A sandbox error is not a refusal, so don't
-   switch to asking the user to configure settings. Only if the user
-   declines escalation, give them the same commands for the integrated
-   terminal.
+   each; if the shell tool accepts `sandbox_permissions`, set it to
+   `require_escalated` with a one-line justification. That request is
+   the user's approval prompt. A sandbox error isn't a refusal, so don't
+   switch to asking the user to configure settings. Only if escalation
+   is declined, give the same commands for the integrated terminal.
 
    Replace `SOURCE` with the approved marketplace source, quoted. Run
-   `codex mcp add` if `noodles-remote` isn't listed, or if
-   `codex mcp list` shows it with no credential (`Bearer Token Env Var`
-   is `-` and `Auth` isn't `Bearer token` or OAuth), as it does right
-   after the plugin installs. That same-name entry takes precedence over the
-   plugin's bundled server, so the header below is saved on it. Don't
-   run it on an entry that already has a credential: it replaces that
-   entry. It adds the server without a credential and prints
-   `Added global MCP server 'noodles-remote'`. It then tries OAuth and
-   exits with `Dynamic client registration not supported`. That error is
-   expected: the server is saved, so confirm with `codex mcp list` and
-   continue. Don't retry the command or run `codex mcp login`.
+   `codex mcp add` only if `noodles-remote` is missing or has no
+   credential, as right after the plugin installs; on an entry with a
+   credential it replaces that entry. The same-name entry overrides the
+   bundled server, so the header below is saved on it. After
+   `Added global MCP server 'noodles-remote'`, the OAuth error
+   `Dynamic client registration not supported` is expected. Confirm with
+   `codex mcp list` and continue; don't retry or run `codex mcp login`.
 2. The app saves the header in plaintext in `config.toml`, where agent
    tools running as the user can read it, so a Doc with injected
    instructions could try to get an agent to reveal it. Tell the user

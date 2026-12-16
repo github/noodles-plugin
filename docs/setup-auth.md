@@ -19,38 +19,30 @@ then resume at the blocked step when the user returns.
 
 ## Who runs each command
 
-Prefer to run setup commands yourself, through the host's approval, when
-their output contains no secret. Show one native command at a time and
-say what it does. For example: `gh --version`,
-`gh auth status --active --hostname github.com`, package manager
-installs, and client checks such as `claude plugin list`,
-`codex plugin list`, or `codex mcp list`. Don't write ad hoc shell
-scripts, wrapper functions, or config-file edits in their place; if a
-native command or the client's settings can't do a step, explain the
-manual step.
+Run commands whose output contains no secret yourself, with host
+approval. Show and explain one native command at a time (for example,
+`gh --version`, `gh auth status --active --hostname github.com`,
+package installs, or `claude plugin list` and `codex mcp list`). Don't
+substitute scripts, wrappers, or config edits; if native commands or
+settings can't do a step, explain the manual step.
 
-Hand a command to the user only when it would reveal a credential,
-needs a private prompt, starts the client session they'll use, or the
-host can't run it. The one-time code that `gh auth login` and
-`gh auth refresh` print isn't a credential: it only approves the
-sign-in that the waiting `gh` process started, and the token goes to
-that process. Run these commands yourself, with network access and
-approval, and relay the code and <https://github.com/login/device>.
-Relay only a code from a sign-in you started; never ask the user for a
-code or token. If the host can't grant network access, the user
-declines escalation, or the host can't keep the command running while
-the user approves, give the user the command for a private terminal.
+Hand a command to the user only if it would reveal a credential, needs
+a private prompt, starts the client session they'll use, or the host
+can't run it. Run `gh auth login` and `gh auth refresh` yourself, with
+network access and approval. Their one-time code isn't a credential: it
+only approves the sign-in your waiting `gh` process started, so relay it
+with <https://github.com/login/device>. Never ask the user for a code or
+token. If network access or escalation is unavailable or declined, or
+the host can't keep the command waiting, give the user the command for
+a private terminal.
 
-A private terminal is one whose output the agent can't read. Use the
-client guide to choose one. An integrated terminal is private only if
-the client guide says the agent can't read it. Otherwise, use a
-terminal outside the client.
+A private terminal is one the agent can't read: outside the client,
+unless the client guide says its integrated terminal is private.
 
-Unsetting variables (for example, with `env -u`) doesn't change what a
-command prints: `gh auth token` always outputs the token, so never run
-it in agent tooling with its output visible. The only exception is a
-client guide's pipeline that sends the token straight into the client's
-own credential storage and prints nothing secret.
+`gh auth token` prints the token even with `env -u`, so never run it in
+agent tooling with its output visible. The only exception is a client
+guide's pipeline that sends it straight into the client's credential
+store and prints nothing secret.
 
 ## Choose a credential
 
@@ -88,34 +80,26 @@ paste full client config or unredacted debug logs into chat.
    new terminal if `PATH` did not refresh. Do not replace a user-local
    `gh` symlink or overwrite its target; use the manager that owns it or
    ask the user to choose a separate installation.
-2. Run `gh auth status`, `gh auth login`, and `gh auth refresh`
-   yourself, as described in [who runs each command](#who-runs-each-command).
-   In a POSIX shell, prefix each one with
-   `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG` rather than
-   writing a script: `GH_TOKEN` and `GITHUB_TOKEN` override the stored
-   login (and `gh auth refresh` can't update them), and the debug
-   variables can log credentials. A private terminal is only for
-   commands the user runs; there, have them turn off shell tracing and
-   unset the same variables first. Run
-   `gh auth status --active --hostname github.com` (without `--show-token`)
-   to confirm the intended account and check its scopes. These commands
-   need network access. Without it (for example, in a sandbox), the status
-   check reports a valid token as invalid. If it shows a DNS or connection
-   error, rerun it with network access, escalating where the host
-   sandboxes commands, before treating the login as invalid.
+2. Run `gh` auth commands yourself with network access, as in
+   [who runs each command](#who-runs-each-command). In a POSIX shell,
+   prefix each with `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG`;
+   elsewhere, unset those variables first. Token variables override the
+   stored login (and `gh auth refresh` can't update them); debug
+   variables can log credentials. For user-run commands, also turn off
+   shell tracing. Confirm the account and scopes with
+   `gh auth status --active --hostname github.com` (never `--show-token`).
+   Without network access (for example, in a sandbox) it reports a valid
+   token as invalid: on a DNS or connection error, rerun it with network
+   access, escalating if sandboxed, before treating the login as invalid.
 3. If signed out, run
    `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth login --hostname github.com --scopes write:noodles`.
    If signed in but missing the scope, run
    `env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth refresh --hostname github.com --scopes write:noodles`.
-   In other shells, unset the same variables first. Without a terminal,
-   `gh` prints the one-time code and URL, then waits; it doesn't need
-   Enter. Allow it several minutes (or use a background session the host
-   supports), send the user the code and URL, and wait for their reply.
-   Then check the command's exit status and rerun the status check. If
-   network access or escalation is unavailable or declined, or the host
-   stops the command before approval, give the user the same command for
-   a private terminal. Do not force a Git protocol:
-   if prompted, have the user keep their existing preference (check with
+   Without a terminal, `gh` prints a code and URL and waits; it doesn't
+   need Enter. Allow several minutes (or use a supported background
+   session), relay both, and wait for the user's reply. Then check the
+   exit status and rerun the status check. Don't force a Git protocol:
+   if prompted, have the user keep their preference (check with
    `gh config get git_protocol --host github.com`) or choose one.
 4. If a private GitHub marketplace still cannot clone, check that Git is
    using the intended account and protocol. For HTTPS only, discuss
@@ -151,20 +135,16 @@ shared with the conversation. Stop if retrieval fails or yields no token.
 
 ## Finish the original request
 
-Confirm the Noodles tools are available and make a read-only call to the
-requested Noodle. A saved credential or a server listed in settings
-doesn't establish that it works. Report failures without credentials.
+Verify access with a read of the requested Noodle; a saved credential
+or listed server isn't proof. Report failures without credentials.
 
-After the read succeeds, continue with the user's original request.
-Setup is a step toward it, not the end. For example, create the
-requested page with `noodle_create_doc` once and share its link,
-following the skill's approval rules for writes.
+After the read succeeds, continue the original request: setup is a step
+toward it, not the end. For example, create the requested page with
+`noodle_create_doc` once and share its link, following the skill's write
+approval rules. Setup approval doesn't authorize unrelated work, pushes,
+or PRs.
 
-If setup needs a new session, first give the user a short prompt to
-paste there that restates the original request and destination
-(Noodle and Doc URLs) and contains no credentials. Where the client can
-resume a conversation (`claude --continue`,
-`codex --no-daemon fork --last`), it keeps the original request; check
+Before switching sessions, give the user a credential-free prompt that
+restates the original request and its Noodle and Doc URLs. If resuming
+with `claude --continue` or `codex --no-daemon fork --last`, confirm
 it's the intended conversation before continuing.
-
-Setup approval does not authorize unrelated work, pushes, or PRs.

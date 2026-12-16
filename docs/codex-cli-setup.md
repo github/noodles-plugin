@@ -39,11 +39,10 @@ fully supported; use a supported client if blocked.
    profile using the
    [Codex MCP configuration reference](https://developers.openai.com/codex/mcp).
    Never run `codex mcp get --json`; it can print credentials.
-3. Only if `noodles-remote` uses `GITHUB_PAT` (`Bearer Token Env Var`
-   in `codex mcp list`, including the entry from step 2): agent shells
-   inherit it by default, so a routine `env` check could reveal it.
-   Before the first launch, have the user privately add this to their
-   Codex `config.toml`:
+3. If `Bearer Token Env Var` isn't `GITHUB_PAT` and another credential
+   works, skip to step 4. Otherwise agent shells inherit `GITHUB_PAT`,
+   so an `env` check could reveal it. Before launching, have the user
+   privately add this to their Codex `config.toml`:
 
    ```toml
    [shell_environment_policy.filters]
@@ -52,18 +51,15 @@ fully supported; use a supported client if blocked.
 
    If `[shell_environment_policy]` already uses `exclude` or
    `include_only`, add `"GITHUB_PAT"` to its `exclude` list instead:
-   mixing the two forms stops Codex from loading. Don't use a `-c`
-   override, which replaces existing exclusions. This applies to every
-   launch below, including `fork`, and affects only agent-run shell
-   commands. If the user can't add it, use a private method that already
-   works or a supported client, not a plaintext header. If the entry
-   uses another working credential method, skip this step, including
-   the relaunch below, and go to step 4.
+   mixing the forms stops Codex from loading, and a `-c` override
+   replaces existing exclusions. The filter affects only agent shells
+   and covers every launch below, including `fork`. If the user can't
+   add it, use a working private method or a supported client, not a
+   plaintext header.
 
-   For an environment-based credential, launch from the same private
-   user terminal where the credential is available. If the user chooses
-   their stored GitHub CLI token and uses a POSIX shell, they can run
-   the following after confirming the account and scope:
+   Launch from the private terminal where the credential is available.
+   For the stored GitHub CLI token in a POSIX shell, after confirming
+   the account and scope, the user can run:
 
    ```sh
    (

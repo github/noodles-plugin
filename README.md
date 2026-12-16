@@ -68,14 +68,12 @@ follow the matching guide:
 | ChatGPT desktop app, local Codex sessions only (experimental) | [ChatGPT desktop](docs/chatgpt-app-setup.md) |
 | Pi | [Pi setup](docs/pi.md) |
 
-Agents: follow the [shared setup and troubleshooting guidance](docs/setup-auth.md)
-before running commands or handling authorization. The current client takes
-precedence over the source of a pasted handoff. If your installed copy of
-this README doesn't list your client, or a linked guide is missing, it may
-be out of date: read the current
-[agent-assisted setup](https://github.com/github/noodles-plugin#agent-assisted-setup)
-and offer to update the plugin with the client's update command before
-concluding the client is unsupported.
+Agents: follow the [shared setup guidance](docs/setup-auth.md) before
+running commands or handling authorization. Use the active client, not the
+handoff's source. If this copy doesn't list the client or a guide is
+missing, read the
+[hosted router](https://github.com/github/noodles-plugin#agent-assisted-setup)
+and offer the client's plugin update command before calling it unsupported.
 
 ### Copilot CLI and Copilot App
 
