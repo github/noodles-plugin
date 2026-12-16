@@ -58,7 +58,12 @@ function normalizeNoodleWebUrl(rawUrl) {
 
 export function resolveOverviewErrorSyncLabel(error) {
     const status = error?.status;
-    if (status === 401 || status === 403 || error?.authRequired === true || error?.data?.authRequired === true) {
+    const explicitAuthRequired = typeof error?.authRequired === "boolean"
+        ? error.authRequired
+        : typeof error?.data?.authRequired === "boolean"
+            ? error.data.authRequired
+            : undefined;
+    if (explicitAuthRequired === true || (explicitAuthRequired !== false && (status === 401 || status === 403))) {
         return "Auth required";
     }
     if (typeof status === "number" && status >= 400 && status < 500) return "Error";
@@ -2157,7 +2162,7 @@ function initViewerApp() {
         if (!response.ok) {
             const err = new Error(data.error || `Request failed (${response.status})`);
             err.status = response.status;
-            if (data.authRequired === true) err.authRequired = true;
+            if (typeof data.authRequired === "boolean") err.authRequired = data.authRequired;
             err.data = data;
             throw err;
         }

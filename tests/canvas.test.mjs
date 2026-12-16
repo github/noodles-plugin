@@ -1047,9 +1047,67 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
         const normal404Json = await normal404Res.json();
         assert.equal("authRequired" in normal404Json, false);
         assert.equal(resolveOverviewErrorSyncLabel({ status: 404, data: normal404Json }), "Error");
+
+        loopbackErr = new NoodleApiError("GitHub rate limit exceeded.", 403, { authRequired: false });
+        const rateLimitRes = await fetch(`${loopbackAuthServer.origin}/api/noodle`, {
+            headers: { [canvasTokenHeader]: loopbackAuthServer.token },
+        });
+        assert.equal(rateLimitRes.status, 403);
+        const rateLimitJson = await rateLimitRes.json();
+        assert.equal(rateLimitJson.authRequired, false);
+        assert.equal(resolveOverviewErrorSyncLabel({ status: 403, data: rateLimitJson }), "Error");
     } finally {
         await loopbackAuthServer.close();
     }
+
+    // Rate-limit 403s (X-RateLimit-Remaining: 0 or Retry-After) and 429s keep auth cache intact, render "Error", and degrade optional collections to null.
+    workstreamStatus = 403;
+    const beforeRateLimitClears = clearCacheCalls;
+    for (const headers of [
+        { "X-RateLimit-Remaining": "0", "X-OAuth-Scopes": "repo" },
+        { "Retry-After": "45-secret-header", "X-OAuth-Scopes": "repo" },
+    ]) {
+        workstreamHeaders = headers;
+        await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+            assert.ok(err instanceof NoodleApiError);
+            assert.equal(err.status, 403);
+            assert.equal(err.authRequired, false);
+            assert.equal(err.message, "GitHub rate limit exceeded while trying to read Noodle metadata. Wait a moment and retry.");
+            assert.doesNotMatch(err.message, /45-secret-header/);
+            assert.equal(resolveOverviewErrorSyncLabel(err), "Error");
+            return true;
+        });
+    }
+    workstreamStatus = 429;
+    workstreamHeaders = {};
+    await assert.rejects(client.fetchNoodleOverview(target), (err) => {
+        assert.equal(err.status, 429);
+        assert.equal(err.authRequired, false);
+        assert.equal(err.message, "GitHub rate limit exceeded while trying to read Noodle metadata. Wait a moment and retry.");
+        assert.equal(resolveOverviewErrorSyncLabel(err), "Error");
+        return true;
+    });
+    assert.equal(clearCacheCalls, beforeRateLimitClears);
+
+    const rateLimitedOptionalClient = createNoodleApiClient({
+        authResolver: { resolveToken: async () => "test-token" },
+        fetchImpl: async (url) => {
+            const path = new URL(url).pathname;
+            if (path === "/users/example-org") return Response.json({ type: "Organization" });
+            if (path === "/orgs/example-org/workstreams/42") return Response.json({ id: "ws-42", number: 42, title: "Org Noodle" });
+            if (path.endsWith("/starred-docs") || path.endsWith("/agent-participations")) {
+                return new Response("Rate limit", { status: 403, headers: { "X-RateLimit-Remaining": "0" } });
+            }
+            return Response.json([]);
+        },
+    });
+    const rateLimitedOverview = await rateLimitedOptionalClient.fetchNoodleOverview(target);
+    assert.equal(rateLimitedOverview.starred_document_ids, null);
+    assert.equal(rateLimitedOverview.agentParticipations, null);
+    await assert.rejects(rateLimitedOptionalClient.fetchAgentParticipations(target), {
+        status: 403,
+        authRequired: false,
+    });
 
     // A surfaced 403 invalidates cachedCliToken without auto-retrying writes, while optional allowForbidden 403/404s keep the cache warm.
     const cliTokens = ["gho_old_readonly_token\n", "gho_refreshed_write_token\n"];
@@ -1104,6 +1162,7 @@ test("Noodle API client and viewer distinguish 401, missing write:noodles scope,
 
     assert.equal(resolveOverviewErrorSyncLabel({ status: 401 }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 403 }), "Auth required");
+    assert.equal(resolveOverviewErrorSyncLabel({ status: 403, authRequired: false }), "Error");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 404, authRequired: true }), "Auth required");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 404 }), "Error");
     assert.equal(resolveOverviewErrorSyncLabel({ status: 429 }), "Error");
