@@ -32,9 +32,12 @@ needs a private prompt, starts the client session they'll use, or the
 host can't run it. The one-time code that `gh auth login` and
 `gh auth refresh` print isn't a credential: it only approves the
 sign-in that the waiting `gh` process started, and the token goes to
-that process. Run these commands yourself and relay the code and
-<https://github.com/login/device>, unless the host can't keep the
-command running while the user approves.
+that process. Run these commands yourself, with network access and
+approval, and relay the code and <https://github.com/login/device>.
+Relay only a code from a sign-in you started; never ask the user for a
+code or token. If the host can't grant network access, the user
+declines escalation, or the host can't keep the command running while
+the user approves, give the user the command for a private terminal.
 
 A private terminal is one whose output the agent can't read. Use the
 client guide to choose one. An integrated terminal is private only if
@@ -103,8 +106,9 @@ paste full client config or unredacted debug logs into chat.
    Enter. Allow it several minutes (or use a background session the host
    supports), send the user the code and URL, and wait for their reply.
    Then check the command's exit status and rerun the status check. If
-   the host stops the command before approval, give the user the same
-   command for a private terminal. Do not force a Git protocol:
+   network access or escalation is unavailable or declined, or the host
+   stops the command before approval, give the user the same command for
+   a private terminal. Do not force a Git protocol:
    if prompted, have the user keep their existing preference (check with
    `gh config get git_protocol --host github.com`) or choose one.
 4. If a private GitHub marketplace still cannot clone, check that Git is
