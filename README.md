@@ -5,7 +5,9 @@ spec, or implement a change from a Doc.
 
 ## Prerequisites
 
-- A supported host: Copilot CLI, Copilot App, Claude Code, or Pi.
+- A supported host: Copilot CLI, Copilot App, Claude Code, Claude Desktop,
+  or Pi. Codex CLI and the ChatGPT desktop app's local Codex sessions are
+  experimental; see [Agent-assisted setup](#agent-assisted-setup).
 - GitHub.com credentials with access to the Noodle and any linked repositories.
 
 ### Authorization
