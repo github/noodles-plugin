@@ -18,9 +18,10 @@ when it's done.
 Don't operate the app's own settings with computer use or screen
 control; the app blocks it. Do the setup with the `codex` CLI instead.
 It shares MCP configuration with the desktop app on the same machine
-and profile. Leave only the credential entry below to the user. If a
-step needs the user, send them its exact steps in the same turn and
-wait. Don't end setup as blocked.
+and profile. Leave only the credential entry and server restart below
+to the user. If a step needs the user, send them its exact steps in the
+same turn and wait, rather than ending setup as blocked. Stop only for
+a failed privacy check or a denied command.
 
 1. First confirm that the agent's shell runs on the app's machine and
    uses its profile (the same `CODEX_HOME`, `~/.codex` by default). A
@@ -41,7 +42,18 @@ wait. Don't end setup as blocked.
    exits with `Dynamic client registration not supported`. That error is
    expected: the server is saved, so confirm with `codex mcp list` and
    continue. Don't retry the command or run `codex mcp login`.
-2. The only step for the user is entering the credential. After they
+2. The app saves the header in plaintext in `config.toml`. Tell the user
+   this before they choose a credential, then confirm the profile is
+   private before they enter one. Check permissions without reading the
+   file's contents: on macOS or Linux, run
+   `ls -lde "${CODEX_HOME:-$HOME/.codex}" "${CODEX_HOME:-$HOME/.codex}/config.toml"`
+   (on Linux, `ls -ld`). Both must belong to the user, with no group or
+   other access and no extra ACL entries. If not, ask to run
+   `chmod 700` on the directory and `chmod 600` on the file, then
+   recheck. On Windows, run `icacls` on both paths, which must grant
+   access only to the user, SYSTEM, and Administrators. If you can't
+   confirm privacy, stop before credential entry and explain why.
+3. The only step for the user is entering the credential. After they
    choose one, send these steps and wait. In the app, open
    **Settings > MCP servers** (in some versions,
    **Settings > Integrations > Plugins > MCPs**). Select `noodles-remote`
@@ -49,10 +61,8 @@ wait. Don't end setup as blocked.
    `https://api.githubcopilot.com/mcp/x/noodles`. Under headers, save one
    `Authorization` header with value `Bearer YOUR_TOKEN` (a space after
    `Bearer`), editing an existing header rather than adding a second.
-   The app saves this header in plaintext in `config.toml`; tell the user
-   before they choose. Don't assume the app inherits a terminal's
-   `GITHUB_PAT`.
-3. Ask the user to select **Restart** for the server, or start a new
+   Don't assume the app inherits a terminal's `GITHUB_PAT`.
+4. Ask the user to select **Restart** for the server, or start a new
    local chat if the current one lacks the tools. Recheck
    `codex mcp list`, then verify a read. If it fails, use
    [shared recovery](setup-auth.md#troubleshoot-the-connection); for a
