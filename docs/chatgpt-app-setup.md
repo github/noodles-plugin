@@ -49,8 +49,13 @@ a failed privacy check or a denied command.
    terminal.
 
    Replace `SOURCE` with the approved marketplace source, quoted. Run
-   `codex mcp add` only if `noodles-remote` isn't listed: it replaces an
-   existing entry. It adds the server without a credential and prints
+   `codex mcp add` if `noodles-remote` isn't listed, or if
+   `codex mcp list` shows it with no credential (`Bearer Token Env Var`
+   is `-` and `Auth` isn't `Bearer token`), as it does right after the
+   plugin installs. That same-name entry takes precedence over the
+   plugin's bundled server, so the header below is saved on it. Don't
+   run it on an entry that already has a credential: it replaces that
+   entry. It adds the server without a credential and prints
    `Added global MCP server 'noodles-remote'`. It then tries OAuth and
    exits with `Dynamic client registration not supported`. That error is
    expected: the server is saved, so confirm with `codex mcp list` and
@@ -79,7 +84,11 @@ a failed privacy check or a denied command.
    `https://api.githubcopilot.com/mcp/x/noodles`. Under headers, save one
    `Authorization` header with value `Bearer YOUR_TOKEN` (a space after
    `Bearer`), editing an existing header rather than adding a second.
-   Don't assume the app inherits a terminal's `GITHUB_PAT`.
+   Don't assume the app inherits a terminal's `GITHUB_PAT`. If Settings
+   shows `noodles-remote` as provided by the plugin and won't save a
+   header, recheck that step 1 added the same-name entry, then restart
+   the app. If headers still can't be saved, say so and use a supported
+   client; don't edit `config.toml` for the user.
 4. Ask the user to select **Restart** for the server, or start a new
    local chat if the current one lacks the tools. Recheck
    `codex mcp list` and that `config.toml` is still `600`, then verify a

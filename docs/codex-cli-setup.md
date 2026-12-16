@@ -18,20 +18,43 @@ fully supported; use a supported client if blocked.
    accepts `sandbox_permissions`, set it to `require_escalated` with a
    short justification. Treat `Read-only file system` or a network
    error as a reason to escalate, not as a refusal.
-2. If the server is **not already registered**, you can register it
-   with Codex's native command to read a bearer token from the process
-   environment, without saving the token in `config.toml`:
+2. Check `codex mcp list`. Installing the plugin lists a bundled
+   `noodles-remote` with no credential: `Bearer Token Env Var` is `-`
+   and `Auth` isn't `Bearer token` or OAuth. In that case, or if it isn't
+   listed, register a same-name entry. It takes precedence over the
+   bundled one and reads a bearer token from the process environment,
+   without saving the token in `config.toml`:
 
    ```sh
    codex mcp add noodles-remote --url https://api.githubcopilot.com/mcp/x/noodles --bearer-token-env-var GITHUB_PAT
    ```
 
-   Do not use `mcp add` to replace an existing entry; it can discard
-   settings. Reuse an existing working credential method. If changing
-   it is necessary, get approval and have the user edit only the Noodles
-   entry in their private profile using the
+   `codex mcp remove noodles-remote` restores the bundled entry. If the
+   listed entry already has a credential, don't use `mcp add`: it
+   replaces that entry and can discard settings. Reuse an existing
+   working credential method. If changing it is necessary, get approval
+   and have the user edit only the Noodles entry in their private
+   profile using the
    [Codex MCP configuration reference](https://developers.openai.com/codex/mcp).
-3. For an environment-based credential, launch from the same private
+   Never run `codex mcp get --json`; it can print credentials.
+3. Agent shells inherit `GITHUB_PAT` by default, so a routine `env`
+   check could reveal it. Before the first launch, have the user
+   privately add this to their Codex `config.toml`:
+
+   ```toml
+   [shell_environment_policy.filters]
+   GITHUB_PAT = "exclude"
+   ```
+
+   If `[shell_environment_policy]` already uses `exclude` or
+   `include_only`, add `"GITHUB_PAT"` to its `exclude` list instead:
+   mixing the two forms stops Codex from loading. Don't use a `-c`
+   override, which replaces existing exclusions. This applies to every
+   launch below, including `fork`, and affects only agent-run shell
+   commands. If the user can't add it, use a private method that already
+   works or a supported client, not a plaintext header.
+
+   For an environment-based credential, launch from the same private
    user terminal where the credential is available. If the user chooses
    their stored GitHub CLI token and uses a POSIX shell, they can run
    the following after confirming the account and scope:
