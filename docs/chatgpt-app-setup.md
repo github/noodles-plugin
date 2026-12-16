@@ -22,8 +22,11 @@ and the user won't run the command there.
    (same `CODEX_HOME`, default `~/.codex`); a terminal on another host
    doesn't configure the app. Run `codex plugin list` and
    `codex mcp list`. A credential exists if `Auth` shows `Bearer token`
-   or OAuth, or `Bearer Token Env Var` names a variable. If one exists
-   and a read works, skip to
+   or OAuth, or `Bearer Token Env Var` names a variable. Any other value
+   (such as `Unknown`, `Not logged in`, or `-`) means no credential. The
+   plugin's bundled entry never has one, so a listed, enabled
+   `noodles-remote` at the right URL can still need `codex mcp add`. If a
+   credential exists and a read works, skip to
    [finish the original request](setup-auth.md#finish-the-original-request).
    Otherwise, with approval, add only missing pieces, one at a time:
 
@@ -78,7 +81,9 @@ and the user won't run the command there.
    access only to the user, SYSTEM, and Administrators. If you can't
    confirm privacy, stop before credential entry and explain why.
 3. Only if step 1 found no working credential, the user enters one.
-   After they choose one, send these steps and wait. In the app, open
+   Wait until step 1's `codex mcp add` has succeeded (before that,
+   Settings shows the plugin's entry with no header control) and they've
+   chosen a credential, then send these steps and wait. In the app, open
    **Settings > MCP servers** (in some versions,
    **Settings > Integrations > Plugins > MCPs**). Select `noodles-remote`
    and confirm its URL is exactly
@@ -87,9 +92,9 @@ and the user won't run the command there.
    `Bearer`), editing an existing header rather than adding a second.
    Don't assume the app inherits a terminal's `GITHUB_PAT`. If Settings
    shows `noodles-remote` as provided by the plugin and won't save a
-   header, recheck that step 1 added the same-name entry, then restart
-   the app. If headers still can't be saved, say so and use a supported
-   client; don't edit `config.toml` for the user.
+   header, run step 1's `codex mcp add` now if it hasn't run, then
+   restart the app. If headers still can't be saved, say so and use a
+   supported client; don't edit `config.toml` for the user.
 4. Ask the user to select **Restart** for the server. If the current
    chat still lacks the tools, give them the prompt from
    [finish the original request](setup-auth.md#finish-the-original-request)
