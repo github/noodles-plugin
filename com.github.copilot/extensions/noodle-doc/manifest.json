@@ -1,6 +1,6 @@
 {
   "id": "com.github.noodles",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "engines": {
     "github-app": "^0.2.0"
   },
