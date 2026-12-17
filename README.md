@@ -5,7 +5,9 @@ spec, or implement a change from a Doc.
 
 ## Prerequisites
 
-- A supported host: Copilot CLI, Copilot App, Claude Code, or Pi.
+- A supported host: Copilot CLI, Copilot App, Claude Code, Claude Desktop,
+  or Pi. Codex CLI and the ChatGPT desktop app's local Codex sessions are
+  experimental; see [Agent-assisted setup](#agent-assisted-setup).
 - GitHub.com credentials with access to the Noodle and any linked repositories.
 
 ### Authorization
@@ -35,7 +37,9 @@ re-authenticate. Follow the prompt, or update access:
   ```
 
   This uses the refreshed credential instead of a stored Copilot sign-in.
-  See [Copilot CLI authentication](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+  Commands Copilot runs in that session may be able to read the
+  variable, so don't print the environment (for example with `env`)
+  there. See [Copilot CLI authentication](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
   for credential precedence.
 - **Personal access token:** Update your
   [classic token](https://github.com/settings/tokens) with `write:noodles`
@@ -48,6 +52,28 @@ re-authenticate. Follow the prompt, or update access:
 The `repo` scope may also be needed for linked issues and pull requests.
 
 ## Install
+
+### Agent-assisted setup
+
+Installation does not run Noodles onboarding scripts. If you ask an agent
+for help connecting the MCP, it should identify your active client and
+follow the matching guide:
+
+| Client | Guide |
+| --- | --- |
+| Copilot CLI or Copilot App | [Install](#copilot-cli-and-copilot-app) and [authorize](#authorization) |
+| Claude Code terminal or IDE | [Claude Code](docs/claude-code-setup.md) |
+| Claude Desktop (local Code, Chat, or Cowork) | [Claude Desktop](docs/claude-desktop-setup.md) |
+| Codex CLI (experimental) | [Codex CLI](docs/codex-cli-setup.md) |
+| ChatGPT desktop app, local Codex sessions only (experimental) | [ChatGPT desktop](docs/chatgpt-app-setup.md) |
+| Pi | [Pi setup](docs/pi.md) |
+
+Agents: follow the [shared setup guidance](docs/setup-auth.md) before
+running commands or handling authorization. Use the active client, not the
+handoff's source. If this copy doesn't list the client or a guide is
+missing, read the
+[hosted router](https://github.com/github/noodles-plugin#agent-assisted-setup)
+and offer the client's plugin update command before calling it unsupported.
 
 ### Copilot CLI and Copilot App
 

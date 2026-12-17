@@ -21,6 +21,10 @@ implementation, use the Doc, relevant linked sources, and workspace to
 identify the destination. Get explicit user confirmation of the repository,
 source branch, and target branch before pushing commits or opening a PR.
 
+Noodle edits (for example, adding a page) aren't code implementation: use
+the Noodles tools and the skill's write approval rules. Confirm repository
+and branches only before pushing commits or opening a PR.
+
 Once the PR is open, link its URL beside the item it implements in the source
 Doc. Use the [Markdown edit rules](../SKILL.md#editing-markdown)
 and preserve checklist status and surrounding text. Reuse an existing link

@@ -30,6 +30,14 @@ relevant `link` items with the native tool for the destination.
 
 ## Handoffs and setup
 
+When Noodles tools are missing or the user asks for help connecting, use
+the [setup router](../../README.md#agent-assisted-setup) for the active
+client. If this copy's router doesn't list the client, read the current
+[hosted router](https://github.com/github/noodles-plugin#agent-assisted-setup)
+and offer to update the plugin. Setup is opt-in: guide the user through
+the client's own controls and commands, verify a read, then
+[finish the original request](../../docs/setup-auth.md#finish-the-original-request).
+
 For new or resumed handoffs, follow the [Doc handoff steps](reference/context-assembly.md#doc-implementation-handoffs).
 For other multi-source tasks, see [linked sources](reference/context-assembly.md#linked-sources).
 Identify the code repository from the Doc, related context, and workspace;
@@ -100,7 +108,13 @@ says not to retry, stop and report it. Use the same rules for decision Markdown.
 Noodles requires `write:noodles` (`read:noodles` for read-only), so standard
 GitHub calls can succeed while `noodles-remote` or Noodle Canvas fails with
 `re-authentication required`, `401`, `403`, or a `404` when the token lacks
-Noodles scope. Give the recovery steps for the active host:
+Noodles scope. On the first such error, identify the active client and
+follow the [setup router](../../README.md#agent-assisted-setup) and
+[shared recovery steps](../../docs/setup-auth.md#troubleshoot-the-connection).
+Use only `noodles-remote` tools. Don't infer read-only access from
+capability labels or tool lists; only an approved write that fails shows
+it, so report that write's exact error. These host notes are reminders,
+not replacements for those steps:
 
 - **Copilot App:** Enable **Settings > Experimental > Noodles**. If Noodles
   still asks to re-authenticate while signed in, open **Settings > Accounts**
