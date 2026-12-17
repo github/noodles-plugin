@@ -26,12 +26,23 @@ a token).
      the user the `Token scopes:` line from `gh auth status` and offer a
      narrower browser-created token instead. Only if they choose the CLI
      token, and `gh auth status` confirms the intended account and
-     `write:noodles`, you can run this yourself with approval in a POSIX
-     shell (requires `jq` and Claude Code v2.1.285 or newer). The token
-     goes straight into Claude's credential store and is never printed:
+     `write:noodles`, you can run this yourself with approval in Bash
+     or zsh (requires `jq` and Claude Code v2.1.285 or newer). The token
+     goes to Claude's credential store without being printed. If token
+     retrieval fails or yields no token, Claude is not invoked:
 
-     ```sh
-     env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth token --hostname github.com | jq -Rc '{github_token: .}' | claude plugin configure noodles@github-noodles --values-stdin
+     ```bash
+     (
+       set +x
+       set -o pipefail
+       unset noodles_config_json
+       noodles_config_json=$(
+         env -u GH_TOKEN -u GITHUB_TOKEN -u GH_DEBUG -u DEBUG gh auth token --hostname github.com |
+           jq -eRc 'select(length > 0) | {github_token: .}'
+       ) &&
+         printf '%s\n' "$noodles_config_json" |
+           claude plugin configure noodles@github-noodles --values-stdin
+     )
      ```
 
      If it fails, report the error without retrying in another form.
